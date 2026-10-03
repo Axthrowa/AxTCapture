@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Builds & Binaries
+dist/
+dist-electron/
+dist-installer/
+*.exe.blockmap
+AxTCapture_logs/
+
+# User Data & Clips (keep folder structure, exclude large video files)
+data/clips/*.mp4
+data/recordings/*.mp4
+data/screenshots/*.jpg
+data/temp_buffer/*
+data/*.log
+
+# Operating System
+Thumbs.db
+.DS_Store
+*.tmp

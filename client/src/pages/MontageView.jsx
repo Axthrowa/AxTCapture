@@ -1,0 +1,215 @@
+import React, { useState } from 'react';
+import { 
+  Sparkles, 
+  Film, 
+  Play, 
+  CheckSquare, 
+  Square, 
+  Download, 
+  Clock, 
+  HardDrive,
+  Zap
+} from 'lucide-react';
+
+export default function MontageView({ clips = [], onSelectClip }) {
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [title, setTitle] = useState('Espor Sezon Özeti & Kill Montajı');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generatedMontage, setGeneratedMontage] = useState(null);
+  const [errorMsg, setErrorMsg] = useState(null);
+
+  const killClips = clips.filter(c => c.eventType === 'kill' || c.eventType === 'ace' || c.eventType === 'headshot');
+
+  const toggleSelect = (id) => {
+    if (selectedIds.includes(id)) {
+      setSelectedIds(selectedIds.filter(i => i !== id));
+    } else {
+      setSelectedIds([...selectedIds, id]);
+    }
+  };
+
+  const selectAll = () => {
+    if (selectedIds.length === killClips.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(killClips.map(c => c.id));
+    }
+  };
+
+  const handleGenerateMontage = async () => {
+    const idsToUse = selectedIds.length > 0 ? selectedIds : killClips.map(c => c.id);
+    if (idsToUse.length === 0) {
+      setErrorMsg('Montaj oluşturmak için en az 1 adet klip bulunmalıdır.');
+      return;
+    }
+
+    setIsGenerating(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/montage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clipIds: idsToUse,
+          title: title || 'Espor Kill Montajı'
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Montaj oluşturulamadı');
+      }
+
+      setGeneratedMontage(data.montage);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="p-8 space-y-6 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="border-b border-slate-800/80 pb-5">
+        <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
+          <Sparkles className="w-6 h-6 text-indigo-400" />
+          <span>Akıllı Espor Montajlayıcı</span>
+        </h1>
+        <p className="text-sm text-slate-400 mt-1">
+          Tüm vuruş ve kill anlarınızı tek tuşla sıfır render süresiyle birleştirerek YouTube Shorts ve TikTok formatında montaj videosu üretir.
+        </p>
+      </div>
+
+      {/* Generated Montage Result Card */}
+      {generatedMontage && (
+        <div className="p-6 rounded-2xl bg-gradient-to-r from-indigo-950/60 to-slate-900 border border-indigo-500/40 space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2 text-emerald-400 font-bold text-sm">
+              <Zap className="w-5 h-5 fill-emerald-400" />
+              <span>Montaj Başarıyla Hazırlandı!</span>
+            </div>
+            <button
+              onClick={() => onSelectClip(generatedMontage)}
+              className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1"
+            >
+              <Play className="w-4 h-4 fill-indigo-400" />
+              <span>Oynat & İncele</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-white">{generatedMontage.title}</h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Süre: {generatedMontage.duration}s • Dosya Boyutu: {(generatedMontage.fileSize / 1024 / 1024).toFixed(1)} MB
+              </p>
+            </div>
+            <a
+              href={generatedMontage.videoUrl}
+              download
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center space-x-2 shadow-lg shadow-indigo-600/30 transition"
+            >
+              <Download className="w-4 h-4" />
+              <span>Montajı İndir (.mp4)</span>
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* Montage Configuration Bar */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
+        <div className="flex-1">
+          <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+            Montaj Başlığı
+          </label>
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+            placeholder="Montaj için başlık girin..."
+          />
+        </div>
+
+        <div className="flex items-end space-x-3">
+          <button
+            onClick={selectAll}
+            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center space-x-2 transition"
+          >
+            {selectedIds.length === killClips.length && killClips.length > 0 ? (
+              <>
+                <CheckSquare className="w-4 h-4 text-indigo-400" />
+                <span>Seçimi Kaldır</span>
+              </>
+            ) : (
+              <>
+                <Square className="w-4 h-4 text-slate-500" />
+                <span>Tümünü Seç ({killClips.length})</span>
+              </>
+            )}
+          </button>
+
+          <button
+            onClick={handleGenerateMontage}
+            disabled={isGenerating || killClips.length === 0}
+            className="px-6 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 disabled:opacity-40 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-indigo-600/25 transition active:scale-95"
+          >
+            <Sparkles className={`w-4 h-4 ${isGenerating ? 'animate-spin' : ''}`} />
+            <span>{isGenerating ? 'Montaj Birleştiriliyor...' : 'Tek Tıkla Montaj Üret'}</span>
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Selectable Clips Grid */}
+      <div className="space-y-3">
+        <h2 className="text-sm font-bold text-slate-300">
+          Kullanılabilir Kill & Vuruş Klipleri ({killClips.length})
+        </h2>
+
+        {killClips.length === 0 ? (
+          <div className="text-center py-12 bg-slate-900/30 rounded-2xl border border-dashed border-slate-800">
+            <p className="text-xs text-slate-500">Montaja eklenebilecek kill klibi henüz yok.</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {killClips.map((clip) => {
+              const isSelected = selectedIds.includes(clip.id);
+              return (
+                <div
+                  key={clip.id}
+                  onClick={() => toggleSelect(clip.id)}
+                  className={`group relative rounded-xl overflow-hidden border cursor-pointer transition-all p-3 space-y-2 select-none ${
+                    isSelected 
+                      ? 'bg-indigo-950/40 border-indigo-500 ring-2 ring-indigo-500/50' 
+                      : 'bg-slate-900/80 border-slate-800/80 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white line-clamp-1">{clip.title}</span>
+                    {isSelected ? (
+                      <CheckSquare className="w-4 h-4 text-indigo-400 shrink-0 ml-1" />
+                    ) : (
+                      <Square className="w-4 h-4 text-slate-600 shrink-0 ml-1" />
+                    )}
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
+                    <span>{clip.game}</span>
+                    <span>{clip.duration}s</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
