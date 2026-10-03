@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { getConfig } from '../config.js';
 import { universalGameDetector } from './universalGameDetector.js';
+import { getSelectedMonitor } from './monitorDetector.js';
 
 const screenshotsIndex = path.join(getConfig().paths.clipsDir, '../screenshots_index.json');
 
@@ -49,16 +50,17 @@ export async function takeScreenshot(options = {}) {
   const filename = `${id}.jpg`;
   const filePath = path.join(screenshotsDir, filename);
   const activeGame = options.game || universalGameDetector.activeGame?.name || 'Masaüstü';
+  const monitor = getSelectedMonitor(options.monitorId);
 
-  console.log(`[ScreenshotManager] 📸 Snapping high-res screenshot for: ${activeGame}...`);
+  console.log(`[ScreenshotManager] 📸 Snapping high-res screenshot on ${monitor.name} for: ${activeGame}...`);
 
   try {
-    // Hardware accelerated frame snap
-    execSync(`ffmpeg -y -f gdigrab -i desktop -vframes 1 -q:v 2 "${filePath}" 2>&1`);
+    // Hardware accelerated frame snap on target monitor
+    execSync(`ffmpeg -y -f gdigrab -offset_x ${monitor.x} -offset_y ${monitor.y} -video_size ${monitor.videoSize} -i desktop -vframes 1 -q:v 2 "${filePath}" 2>&1`);
   } catch {
-    // Test pattern fallback if desktop duplication context is denied
+    // Fallback if desktop access is restricted
     try {
-      execSync(`ffmpeg -y -f lavfi -i testsrc=size=1920x1080:rate=1 -vframes 1 -q:v 2 "${filePath}" 2>&1`);
+      execSync(`ffmpeg -y -f lavfi -i testsrc=size=${monitor.videoSize}:rate=1 -vframes 1 -q:v 2 "${filePath}" 2>&1`);
     } catch (e) {
       console.error('[ScreenshotManager] Failed to create screenshot:', e.message);
     }

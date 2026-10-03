@@ -41,6 +41,7 @@ import { createMontage } from './analysis/montageEngine.js';
 import { takeScreenshot, getAllScreenshots, deleteScreenshot } from './capture/screenshotManager.js';
 import { fullSessionRecorder, getAllSessions } from './capture/fullSessionRecorder.js';
 import { editAndExportClip } from './analysis/videoEditor.js';
+import { getMonitors, getSelectedMonitor } from './capture/monitorDetector.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -378,10 +379,36 @@ app.post('/api/games/custom', (req, res) => {
   res.json({ success: true, customGames: updated });
 });
 
+// 12. Monitors & Dual-Screen Management API
+app.get('/api/monitors', (req, res) => {
+  const monitors = getMonitors();
+  const selected = getSelectedMonitor();
+  res.json({
+    monitors,
+    selected,
+    selectedId: getConfig()?.capture?.monitorId || 'primary'
+  });
+});
+
+app.post('/api/monitors/select', (req, res) => {
+  const { monitorId } = req.body;
+  const updated = updateConfig({
+    capture: {
+      ...(getConfig().capture || {}),
+      monitorId: monitorId || 'primary'
+    }
+  });
+  res.json({ 
+    success: true, 
+    config: updated, 
+    selected: getSelectedMonitor(monitorId) 
+  });
+});
+
 // ======================== START SERVER ========================
 const PORT = getConfig().port || 38400;
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n======================================================`);
   console.log(`🎮 AxTCapture Engine running on http://localhost:${PORT}`);
   console.log(`⚡ CS2 Valve GSI Receiver: http://localhost:31337/gsi/cs2`);

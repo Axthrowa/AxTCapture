@@ -4,6 +4,7 @@ import fs from 'fs';
 import { getConfig } from '../config.js';
 import { detectGpuAndEncoders } from './gpuDetector.js';
 import { universalGameDetector } from './universalGameDetector.js';
+import { getFfmpegScreenCaptureArgs } from './monitorDetector.js';
 
 const sessionsIndex = path.join(getConfig().paths.clipsDir, '../sessions_index.json');
 
@@ -71,15 +72,10 @@ class FullSessionRecorder {
     this.bookmarks = [];
     this.isRecording = true;
 
-    console.log(`[FullSessionRecorder] 🔴 Starting Full Session Recording: ${filename} (${this.activeGame})...`);
+    const { monitor, inputArgs } = getFfmpegScreenCaptureArgs(fps, options.monitorId);
+    this.activeMonitor = monitor;
 
-    let inputArgs = ['-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop'];
-    // Fallback if desktop access is restricted
-    try {
-      inputArgs = ['-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop'];
-    } catch {
-      inputArgs = ['-f', 'lavfi', '-i', `testsrc=size=${res}:rate=${fps}`];
-    }
+    console.log(`[FullSessionRecorder] 🔴 Starting Full Session Recording on ${monitor.name}: ${filename} (${this.activeGame})...`);
 
     const args = [
       '-y',
@@ -138,6 +134,7 @@ class FullSessionRecorder {
       id: this.activeSessionId,
       title: `${this.activeGame} - Tam Oturum Kaydı`,
       game: this.activeGame,
+      monitor: this.activeMonitor?.name || 'Birincil Oyun Ekranı',
       duration: durationSeconds,
       fileSize,
       filePath: this.currentOutputPath,

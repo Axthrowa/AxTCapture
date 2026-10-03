@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Sliders, 
   Cpu, 
@@ -9,7 +9,8 @@ import {
   DownloadCloud, 
   Settings as SettingsIcon,
   Volume2,
-  HardDrive
+  HardDrive,
+  Monitor
 } from 'lucide-react';
 
 export default function SettingsView({ config, gpu, onSaveConfig }) {
@@ -24,6 +25,9 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
       durationSeconds: config?.buffer?.durationSeconds || 60,
       preRollSeconds: config?.buffer?.preRollSeconds || 15,
       postRollSeconds: config?.buffer?.postRollSeconds || 5
+    },
+    capture: {
+      monitorId: config?.capture?.monitorId || 'primary'
     },
     autoCapture: {
       cs2: {
@@ -44,9 +48,27 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
     }
   });
 
+  const [monitorsData, setMonitorsData] = useState({ monitors: [], selected: null, selectedId: 'primary' });
   const [saving, setSaving] = useState(false);
   const [cs2InstallResult, setCs2InstallResult] = useState(null);
   const [copiedCfg, setCopiedCfg] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/monitors')
+      .then(res => res.json())
+      .then(data => {
+        if (data.monitors) {
+          setMonitorsData(data);
+          if (data.selectedId) {
+            setFormData(prev => ({
+              ...prev,
+              capture: { ...(prev.capture || {}), monitorId: data.selectedId }
+            }));
+          }
+        }
+      })
+      .catch(console.error);
+  }, []);
 
   const handleSave = async () => {
     setSaving(true);
@@ -103,6 +125,74 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
         <p className="text-xs text-slate-400 leading-relaxed">
           Sisteminizde bulunan <span className="text-slate-200 font-semibold">{gpu?.nvencGen || '9th Gen Dual NVENC'}</span> donanım bloğu sayesinde kayıt işlemi GPU'nun oyun çizim (CUDA/Shader) çekirdeklerinden bağımsız çalışır. İşlemciye (CPU) ve FPS'e %0.0 yük biner.
         </p>
+      </div>
+
+      {/* Dual-Monitor / Screen Selection Card */}
+      <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 shadow-xl">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white flex items-center space-x-2">
+              <Monitor className="w-4 h-4 text-cyan-400" />
+              <span>Kayıt Alınacak Ekran / Monitör (Çift Ekran İzolasyonu)</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Birden fazla monitör kullanıyorsanız yalnızca oyun ekranınızı kaydeder; ikinci ekrandaki Discord, tarayıcı veya sohbet pencereleri kayda girmez.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 whitespace-nowrap">
+            {monitorsData.monitors.length > 1 ? `${monitorsData.monitors.length} Monitör Algılandı` : 'Tek Monitör'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          {monitorsData.monitors.map((mon) => {
+            const isSelected = formData.capture?.monitorId === mon.id || (!formData.capture?.monitorId && mon.isPrimary) || (formData.capture?.monitorId === 'primary' && mon.isPrimary);
+            return (
+              <div
+                key={mon.id}
+                onClick={() => {
+                  setFormData(prev => ({
+                    ...prev,
+                    capture: { ...(prev.capture || {}), monitorId: mon.id }
+                  }));
+                  fetch('/api/monitors/select', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ monitorId: mon.id })
+                  }).catch(console.error);
+                }}
+                className={`p-4 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+                  isSelected 
+                    ? 'bg-cyan-950/30 border-cyan-500/60 shadow-lg shadow-cyan-950/50' 
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-400'
+                }`}
+              >
+                <div className="flex items-center space-x-3">
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isSelected ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-500'}`}>
+                    <Monitor className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center space-x-1.5">
+                      <span>Monitör {mon.index + 1}</span>
+                      {mon.isPrimary && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-semibold">
+                          Oyun Ekranı (Ana)
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                      {mon.width}x{mon.height} • Konum: ({mon.x}, {mon.y})
+                    </div>
+                  </div>
+                </div>
+
+                <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${isSelected ? 'border-cyan-400 bg-cyan-500' : 'border-slate-700'}`}>
+                  {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-slate-950" />}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Video Encoder & Buffer Settings */}

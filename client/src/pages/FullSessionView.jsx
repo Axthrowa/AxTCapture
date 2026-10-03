@@ -7,15 +7,17 @@ import {
   HardDrive, 
   Play, 
   Download, 
-  Calendar,
-  Layers,
-  Sparkles
+  Calendar, 
+  Layers, 
+  Sparkles,
+  Monitor
 } from 'lucide-react';
 
 export default function FullSessionView({ activeGame }) {
   const [sessionStatus, setSessionStatus] = useState({ isRecording: false, durationSeconds: 0, bookmarks: [] });
   const [sessions, setSessions] = useState([]);
   const [elapsed, setElapsed] = useState(0);
+  const [activeMonitor, setActiveMonitor] = useState(null);
 
   const fetchStatus = async () => {
     try {
@@ -43,6 +45,10 @@ export default function FullSessionView({ activeGame }) {
   useEffect(() => {
     fetchStatus();
     fetchSessions();
+    fetch('/api/monitors')
+      .then(r => r.json())
+      .then(d => setActiveMonitor(d.selected))
+      .catch(console.error);
 
     const interval = setInterval(() => {
       fetchStatus();
@@ -135,9 +141,14 @@ export default function FullSessionView({ activeGame }) {
             <div className="text-3xl font-extrabold text-white font-mono mt-0.5 tracking-tight">
               {formatTimer(elapsed)}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Oyun: <span className="text-slate-300 font-semibold">{activeGame || 'Tüm Ekran'}</span>
-            </p>
+            <div className="flex items-center space-x-2 text-xs text-slate-400 mt-1">
+              <span>Oyun: <strong className="text-slate-200">{activeGame || 'Tüm Ekran'}</strong></span>
+              <span>•</span>
+              <span className="flex items-center space-x-1 text-cyan-400 font-medium">
+                <Monitor className="w-3.5 h-3.5" />
+                <span>{activeMonitor?.name || 'Monitör 1 (Birincil Oyun Ekranı)'}</span>
+              </span>
+            </div>
           </div>
         </div>
 

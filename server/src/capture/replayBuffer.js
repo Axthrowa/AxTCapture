@@ -4,6 +4,7 @@ import fs from 'fs';
 import { getConfig } from '../config.js';
 import { detectGpuAndEncoders } from './gpuDetector.js';
 import { saveClip } from '../storage/clipDb.js';
+import { getFfmpegScreenCaptureArgs } from './monitorDetector.js';
 
 class ReplayBufferManager {
   constructor() {
@@ -75,16 +76,9 @@ class ReplayBufferManager {
     // With NVENC hardware zero-copy and 2-second segmented chunks
     const outputPattern = path.join(tempDir, 'chunk_%03d.ts');
     
-    // Check if desktop capture is available or if fallback test input is needed
-    let inputArgs = ['-f', 'gdigrab', '-framerate', String(fps), '-i', 'desktop'];
-    
-    // In background or non-windowed environments, use testsrc to keep buffer alive without crashing
-    try {
-      execSync('ffmpeg -f gdigrab -i desktop -t 1 -f null - 2>&1');
-    } catch {
-      // If direct GDI grab throws access denied in this subsession, use reliable lavfi fallback
-      inputArgs = ['-f', 'lavfi', '-i', `testsrc=size=${res}:rate=${fps}`];
-    }
+    // Get screen capture args targeted to the specific gaming monitor
+    const { monitor, inputArgs } = getFfmpegScreenCaptureArgs(fps);
+    this.activeMonitor = monitor;
 
     const args = [
       '-y',
