@@ -39,7 +39,7 @@ import { getAllClips, deleteClip, getClipById, saveMatch, getAllMatches } from '
 import { computeEsportsMetrics } from './analysis/matchAnalytics.js';
 import { createMontage } from './analysis/montageEngine.js';
 import { takeScreenshot, getAllScreenshots, deleteScreenshot } from './capture/screenshotManager.js';
-import { fullSessionRecorder, getAllSessions } from './capture/fullSessionRecorder.js';
+import { fullSessionRecorder, getAllSessions, deleteSession } from './capture/fullSessionRecorder.js';
 import { editAndExportClip } from './analysis/videoEditor.js';
 import { getMonitors, getSelectedMonitor } from './capture/monitorDetector.js';
 
@@ -235,7 +235,7 @@ app.post('/api/simulate-event', async (req, res) => {
   res.json({ success: true, clip });
 });
 
-// 10. Screenshots API (Medal.tv Feature: 1-Button High-Res Screenshots)
+// 10. Screenshots API (High-Res Instant Screenshots)
 app.get('/api/screenshots', (req, res) => {
   res.json(getAllScreenshots());
 });
@@ -256,7 +256,7 @@ app.delete('/api/screenshots/:id', (req, res) => {
   res.json({ success: ok });
 });
 
-// 11. Full Session Recording & Live Bookmarks API (Medal.tv Feature: Long Recording)
+// 11. Full Session Recording & Live Bookmarks API (Longplay)
 app.get('/api/session/status', (req, res) => {
   res.json(fullSessionRecorder.getStatus());
 });
@@ -277,13 +277,19 @@ app.post('/api/session/stop', (req, res) => {
   res.json({ success: true, session: saved });
 });
 
+app.delete('/api/session/:id', (req, res) => {
+  const ok = deleteSession(req.params.id);
+  broadcast({ type: 'session:deleted', id: req.params.id });
+  res.json({ success: ok });
+});
+
 app.post('/api/session/bookmark', (req, res) => {
   const bm = fullSessionRecorder.dropBookmark(req.body.label);
   broadcast({ type: 'session:bookmark', payload: bm });
   res.json({ success: true, bookmark: bm });
 });
 
-// 12. Video Editor API (Medal.tv Feature: Trim, Slow-Mo, Zoom, Memes & Multi-Track)
+// 12. Video Editor API (Trim, Slow-Mo, Zoom, Memes & Multi-Track)
 app.post('/api/editor/export', (req, res) => {
   try {
     const exported = editAndExportClip(req.body);
@@ -363,13 +369,22 @@ if (clientDist) {
   });
 }
 
-// 11. Universal Games API (100+ Games & Custom Detection)
+// 11. Universal Games API (Deduplicated Library, 2026+ Dynamic Engines & Running Process Scanner)
 app.get('/api/games/supported', (req, res) => {
   res.json({
     games: universalGameDetector.getAllSupportedGames(),
     activeGame: universalGameDetector.activeGame,
     totalCount: universalGameDetector.getAllSupportedGames().length
   });
+});
+
+app.get('/api/games/running-processes', async (req, res) => {
+  try {
+    const candidates = await universalGameDetector.getRunningCandidates();
+    res.json({ success: true, candidates });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.post('/api/games/custom', (req, res) => {

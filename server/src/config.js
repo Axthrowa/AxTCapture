@@ -55,13 +55,21 @@ const defaultConfig = {
   port: 38400,
   gsiPort: 31337,
   video: {
-    resolution: '1920x1080',
+    resolution: '2560x1440',
     fps: 60,
     encoder: 'av1_nvenc', // Priority: av1_nvenc -> hevc_nvenc -> h264_nvenc
-    bitrate: '18M',
+    bitrate: '30M',
     preset: 'p4',       // p4 / p5 = low latency high performance on NVENC
     cq: 23,             // Constant Quality (CQP)
     audioBitrate: '192k'
+  },
+  session: {
+    resolution: '2560x1440',
+    fps: 60,
+    encoder: 'av1_nvenc',
+    bitrate: '30M',
+    cq: 23,
+    separateAudio: true
   },
   buffer: {
     durationSeconds: 60, // Keep rolling 60s in circular memory buffer

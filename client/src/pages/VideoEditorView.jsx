@@ -85,7 +85,7 @@ export default function VideoEditorView({ clips = [], onSelectClip }) {
       <div className="border-b border-slate-800/80 pb-5">
         <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
           <Scissors className="w-6 h-6 text-indigo-400" />
-          <span>Medal Tarzı Dahili Video Editörü</span>
+          <span>Pro Dahili Espor Video Editörü</span>
         </h1>
         <p className="text-sm text-slate-400 mt-1">
           Harici programlara gerek kalmadan klibinizi kırpın, ağır çekim (Slow-Mo), yakınlaştırma (Zoom), yazı/meme ekleyin ve çok kanallı ses miksajı yapın.
@@ -285,7 +285,7 @@ export default function VideoEditorView({ clips = [], onSelectClip }) {
             </div>
           </div>
 
-          {/* Multi-Track Audio Mixer (Medal.tv Feature) */}
+          {/* Multi-Track Audio Mixer */}
           <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 shadow-xl">
             <h3 className="text-sm font-bold text-white flex items-center space-x-2">
               <Volume2 className="w-4 h-4 text-cyan-400" />

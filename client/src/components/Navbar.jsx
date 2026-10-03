@@ -37,7 +37,7 @@ export default function Navbar({ status, gpu, onTriggerClip, onTakeScreenshot, o
           <div>
             <div className="flex items-center space-x-1.5">
               <span className="font-extrabold text-base tracking-tight text-white font-mono">AxT<span className="text-cyan-400">CAPTURE</span></span>
-              <span className="text-[10px] font-semibold tracking-wider uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">PRO MEDAL EDITION</span>
+              <span className="text-[10px] font-semibold tracking-wider uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">PRO ESPORTS STUDIO</span>
             </div>
             <p className="text-[11px] text-slate-400 -mt-0.5">Sıfır FPS Kaybı & Evrensel Klip Stüdyosu</p>
           </div>

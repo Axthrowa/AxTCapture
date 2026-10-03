@@ -58,7 +58,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
             </span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Medal.tv tarzı tek tuşla (F7) alınan kayıpsız, yüksek çözünürlüklü oyun içi ekran görüntüleri.
+            Tek tuşla (F7) alınan donanım ivmeli, kayıpsız ve yüksek çözünürlüklü oyun içi ekran görüntüleri.
           </p>
         </div>
 

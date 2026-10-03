@@ -10,7 +10,13 @@ import {
   Calendar, 
   Layers, 
   Sparkles,
-  Monitor
+  Monitor,
+  Trash2,
+  Sliders,
+  Settings,
+  Check,
+  AlertTriangle,
+  Film
 } from 'lucide-react';
 
 export default function FullSessionView({ activeGame }) {
@@ -18,6 +24,15 @@ export default function FullSessionView({ activeGame }) {
   const [sessions, setSessions] = useState([]);
   const [elapsed, setElapsed] = useState(0);
   const [activeMonitor, setActiveMonitor] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [showConfig, setShowConfig] = useState(false);
+
+  // Quality & Encoding Settings
+  const [resolution, setResolution] = useState('2560x1440');
+  const [fps, setFps] = useState(60);
+  const [bitrate, setBitrate] = useState('30M');
+  const [encoder, setEncoder] = useState('av1_nvenc');
+  const [cq, setCq] = useState(23);
 
   const fetchStatus = async () => {
     try {
@@ -47,7 +62,26 @@ export default function FullSessionView({ activeGame }) {
     fetchSessions();
     fetch('/api/monitors')
       .then(r => r.json())
-      .then(d => setActiveMonitor(d.selected))
+      .then(d => {
+        if (d.selected) setActiveMonitor(d.selected);
+      })
+      .catch(console.error);
+
+    fetch('/api/config')
+      .then(r => r.json())
+      .then(cfg => {
+        if (cfg.session) {
+          if (cfg.session.resolution) setResolution(cfg.session.resolution);
+          if (cfg.session.fps) setFps(cfg.session.fps);
+          if (cfg.session.bitrate) setBitrate(cfg.session.bitrate);
+          if (cfg.session.encoder) setEncoder(cfg.session.encoder);
+          if (cfg.session.cq) setCq(cfg.session.cq);
+        } else if (cfg.video) {
+          if (cfg.video.resolution) setResolution(cfg.video.resolution);
+          if (cfg.video.fps) setFps(cfg.video.fps);
+          if (cfg.video.encoder) setEncoder(cfg.video.encoder);
+        }
+      })
       .catch(console.error);
 
     const interval = setInterval(() => {
@@ -76,11 +110,18 @@ export default function FullSessionView({ activeGame }) {
       fetchStatus();
       fetchSessions();
     } else {
-      // Start
+      // Start with selected quality settings
       const res = await fetch('/api/session/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ game: activeGame || 'Genel PC Oyun Oturumu' })
+        body: JSON.stringify({ 
+          game: activeGame || 'Genel PC Oyun Oturumu',
+          resolution,
+          fps,
+          bitrate,
+          encoder,
+          cq
+        })
       });
       fetchStatus();
     }
@@ -100,6 +141,19 @@ export default function FullSessionView({ activeGame }) {
     }
   };
 
+  const handleDeleteSession = async (sessionId) => {
+    try {
+      const res = await fetch(`/api/session/${sessionId}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data.success) {
+        setSessions(prev => prev.filter(s => s.id !== sessionId));
+        setConfirmDeleteId(null);
+      }
+    } catch (e) {
+      console.error('Delete session error:', e);
+    }
+  };
+
   const formatTimer = (totalSeconds) => {
     const h = Math.floor(totalSeconds / 3600);
     const m = Math.floor((totalSeconds % 3600) / 60);
@@ -110,15 +164,127 @@ export default function FullSessionView({ activeGame }) {
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="border-b border-slate-800/80 pb-5">
-        <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
-          <Disc className={`w-6 h-6 ${sessionStatus.isRecording ? 'text-red-500 animate-pulse' : 'text-indigo-400'}`} />
-          <span>Tam Oturum & Maç Kaydı (Longplay)</span>
-        </h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Kısa kliplerin ötesinde; tüm maçı veya yayın oturumunuzu kesintisiz kaydedin ve canlı Bookmark (işaretçi) bırakın.
-        </p>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/80 pb-5">
+        <div>
+          <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
+            <Disc className={`w-6 h-6 ${sessionStatus.isRecording ? 'text-red-500 animate-pulse' : 'text-indigo-400'}`} />
+            <span>Tam Oturum & Maç Kaydı (Longplay)</span>
+          </h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Kısa kliplerin ötesinde; tüm maçı veya yayın oturumunuzu kesintisiz kaydedin, anında silin veya yönetin.
+          </p>
+        </div>
+
+        <button
+          onClick={() => setShowConfig(!showConfig)}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition border ${
+            showConfig 
+              ? 'bg-indigo-600 text-white border-indigo-500' 
+              : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>Kayıt & Kalite Ayarları</span>
+        </button>
       </div>
+
+      {/* Quality Settings Panel */}
+      {showConfig && (
+        <div className="p-6 rounded-2xl bg-slate-900/95 border border-indigo-500/40 shadow-2xl space-y-4 animate-in fade-in">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center space-x-2 text-white font-bold text-sm">
+              <Settings className="w-4 h-4 text-indigo-400" />
+              <span>Oturum Kayıt Parametreleri (FPS, Çözünürlük, Bit Hızı & Kodlayıcı)</span>
+            </div>
+            <span className="text-[11px] font-mono text-cyan-400 bg-cyan-950/40 px-2.5 py-1 rounded-full border border-cyan-800/40">
+              NVIDIA RTX NVENC Donanım Hızlandırmalı
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            {/* Resolution */}
+            <div>
+              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Çözünürlük</label>
+              <select
+                value={resolution}
+                onChange={(e) => setResolution(e.target.value)}
+                disabled={sessionStatus.isRecording}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+              >
+                <option value="2560x1440">2560x1440 (2K QHD - Yerel)</option>
+                <option value="3840x2160">3840x2160 (4K UHD)</option>
+                <option value="1920x1080">1920x1080 (1080p FHD)</option>
+                <option value="1280x720">1280x720 (720p HD)</option>
+              </select>
+            </div>
+
+            {/* FPS */}
+            <div>
+              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Kare Hızı (FPS)</label>
+              <select
+                value={fps}
+                onChange={(e) => setFps(Number(e.target.value))}
+                disabled={sessionStatus.isRecording}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+              >
+                <option value={60}>60 FPS (Akıcı Espor Standardı)</option>
+                <option value={120}>120 FPS (Yüksek Yenileme Hızı)</option>
+                <option value={144}>144 FPS (Ultra Espor)</option>
+                <option value={240}>240 FPS (Maksimum Turnuva)</option>
+                <option value={30}>30 FPS (Tasarruf Modu)</option>
+              </select>
+            </div>
+
+            {/* Bitrate */}
+            <div>
+              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Bit Hızı (Bitrate)</label>
+              <select
+                value={bitrate}
+                onChange={(e) => setBitrate(e.target.value)}
+                disabled={sessionStatus.isRecording}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+              >
+                <option value="15M">15 Mbps (Dengeli / Web)</option>
+                <option value="30M">30 Mbps (Yüksek Kalite - Önerilen)</option>
+                <option value="50M">50 Mbps (Ultra ESPOR Master)</option>
+                <option value="80M">80 Mbps (Kayıpsıza Yakın / Arşiv)</option>
+              </select>
+            </div>
+
+            {/* Encoder */}
+            <div>
+              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Donanım Kodlayıcı</label>
+              <select
+                value={encoder}
+                onChange={(e) => setEncoder(e.target.value)}
+                disabled={sessionStatus.isRecording}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+              >
+                <option value="av1_nvenc">AV1 NVENC (En Yüksek Kalite / RTX)</option>
+                <option value="hevc_nvenc">HEVC / H.265 NVENC</option>
+                <option value="h264_nvenc">H.264 NVENC (Evrensel)</option>
+              </select>
+            </div>
+
+            {/* Quality CQ */}
+            <div>
+              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Kalite (CQ Puanı)</label>
+              <select
+                value={cq}
+                onChange={(e) => setCq(Number(e.target.value))}
+                disabled={sessionStatus.isRecording}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+              >
+                <option value={18}>CQ 18 (Kusursuz / Ultra Net)</option>
+                <option value={20}>CQ 20 (Çok Yüksek Kalite)</option>
+                <option value={23}>CQ 23 (Dengeli Espor - Varsayılan)</option>
+                <option value={26}>CQ 26 (Kompakt Dosya Boyutu)</option>
+                <option value={28}>CQ 28 (Maksimum Sıkıştırma)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Live Recording Control Console */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950/30 to-slate-900 border border-slate-800 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6">
@@ -141,12 +307,16 @@ export default function FullSessionView({ activeGame }) {
             <div className="text-3xl font-extrabold text-white font-mono mt-0.5 tracking-tight">
               {formatTimer(elapsed)}
             </div>
-            <div className="flex items-center space-x-2 text-xs text-slate-400 mt-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-1">
               <span>Oyun: <strong className="text-slate-200">{activeGame || 'Tüm Ekran'}</strong></span>
               <span>•</span>
               <span className="flex items-center space-x-1 text-cyan-400 font-medium">
                 <Monitor className="w-3.5 h-3.5" />
                 <span>{activeMonitor?.name || 'Monitör 1 (Birincil Oyun Ekranı)'}</span>
+              </span>
+              <span>•</span>
+              <span className="text-indigo-400 font-mono font-semibold">
+                {resolution} @ {fps} FPS • {bitrate}
               </span>
             </div>
           </div>
@@ -209,14 +379,19 @@ export default function FullSessionView({ activeGame }) {
 
       {/* Past Sessions List */}
       <div className="space-y-4">
-        <h2 className="text-base font-bold text-white tracking-tight flex items-center space-x-2">
-          <Layers className="w-4 h-4 text-indigo-400" />
-          <span>Kaydedilen Oturumlar & Maçlar ({sessions.length})</span>
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-white tracking-tight flex items-center space-x-2">
+            <Layers className="w-4 h-4 text-indigo-400" />
+            <span>Kaydedilen Oturumlar & Maçlar ({sessions.length})</span>
+          </h2>
+          <span className="text-xs text-slate-500">
+            Disk üzerindeki tam oturum videolarınızı buradan izleyebilir, indirebilir veya silebilirsiniz.
+          </span>
+        </div>
 
         {sessions.length === 0 ? (
           <div className="text-center py-16 bg-slate-900/40 rounded-2xl border border-dashed border-slate-800 text-xs text-slate-500">
-            Henüz tam oturum kaydı bulunmuyor.
+            Henüz kayıtlı tam oturum bulunmuyor. F9 tuşuna basarak veya yukarıdaki butona tıklayarak dilediğiniz zaman başlatabilirsiniz.
           </div>
         ) : (
           <div className="space-y-3">
@@ -226,8 +401,12 @@ export default function FullSessionView({ activeGame }) {
                 className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:border-slate-700 transition"
               >
                 <div>
-                  <h3 className="text-sm font-bold text-white">{sess.title}</h3>
-                  <div className="flex items-center space-x-3 text-xs text-slate-400 mt-1 font-mono">
+                  <div className="flex items-center space-x-2">
+                    <Film className="w-4 h-4 text-indigo-400" />
+                    <h3 className="text-sm font-bold text-white">{sess.title}</h3>
+                  </div>
+                  
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-1.5 font-mono">
                     <span className="flex items-center space-x-1">
                       <Clock className="w-3 h-3 text-slate-500" />
                       <span>{formatTimer(sess.duration)}</span>
@@ -237,6 +416,16 @@ export default function FullSessionView({ activeGame }) {
                       <HardDrive className="w-3 h-3" />
                       <span>{(sess.fileSize / 1024 / 1024).toFixed(1)} MB</span>
                     </span>
+                    <span>•</span>
+                    <span className="text-slate-300">
+                      {sess.resolution || '2560x1440'} @ {sess.fps || 60} FPS
+                    </span>
+                    {sess.bitrate && (
+                      <>
+                        <span>•</span>
+                        <span className="text-indigo-400 font-semibold">{sess.bitrate}</span>
+                      </>
+                    )}
                     {sess.bookmarks?.length > 0 && (
                       <>
                         <span>•</span>
@@ -255,6 +444,33 @@ export default function FullSessionView({ activeGame }) {
                     <Download className="w-3.5 h-3.5" />
                     <span>İndir</span>
                   </a>
+
+                  {confirmDeleteId === sess.id ? (
+                    <div className="flex items-center space-x-1.5 bg-red-950/40 p-1 rounded-xl border border-red-800/60">
+                      <span className="text-[11px] text-red-300 font-bold px-1.5">Silinsin mi?</span>
+                      <button
+                        onClick={() => handleDeleteSession(sess.id)}
+                        className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold transition"
+                      >
+                        Evet, Sil
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] transition"
+                      >
+                        İptal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmDeleteId(sess.id)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-transparent hover:border-red-500/30 text-xs font-semibold flex items-center space-x-1.5 transition"
+                      title="Bu oturum kaydını diskten kalıcı olarak sil"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Sil</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

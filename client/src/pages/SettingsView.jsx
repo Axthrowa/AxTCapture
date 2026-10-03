@@ -16,10 +16,17 @@ import {
 export default function SettingsView({ config, gpu, onSaveConfig }) {
   const [formData, setFormData] = useState({
     video: {
-      resolution: config?.video?.resolution || '1920x1080',
+      resolution: config?.video?.resolution || '2560x1440',
       fps: config?.video?.fps || 60,
       encoder: config?.video?.encoder || gpu?.optimalEncoder || 'av1_nvenc',
       cq: config?.video?.cq || 23
+    },
+    session: {
+      resolution: config?.session?.resolution || config?.video?.resolution || '2560x1440',
+      fps: config?.session?.fps || config?.video?.fps || 60,
+      bitrate: config?.session?.bitrate || '30M',
+      encoder: config?.session?.encoder || config?.video?.encoder || gpu?.optimalEncoder || 'av1_nvenc',
+      cq: config?.session?.cq || config?.video?.cq || 23
     },
     buffer: {
       durationSeconds: config?.buffer?.durationSeconds || 60,
@@ -201,7 +208,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
         <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 shadow-xl">
           <h2 className="text-sm font-bold text-white flex items-center space-x-2">
             <HardDrive className="w-4 h-4 text-indigo-400" />
-            <span>Video & Kodlayıcı (Encoder)</span>
+            <span>Klip Video & Kodlayıcı (Encoder)</span>
           </h2>
 
           <div className="space-y-3 text-xs">
@@ -226,9 +233,10 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                   onChange={(e) => setFormData({ ...formData, video: { ...formData.video, resolution: e.target.value } })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono focus:outline-none focus:border-indigo-500"
                 >
+                  <option value="2560x1440">1440p (2K QHD - Yerel)</option>
                   <option value="1920x1080">1080p (Full HD)</option>
-                  <option value="2560x1440">1440p (2K QHD)</option>
                   <option value="3840x2160">4K (Ultra HD)</option>
+                  <option value="1280x720">720p (HD)</option>
                 </select>
               </div>
 
@@ -242,6 +250,8 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                   <option value={60}>60 FPS (Standart)</option>
                   <option value={120}>120 FPS (Espor Ağır Çekim)</option>
                   <option value={144}>144 FPS (Ultra Akıcı)</option>
+                  <option value={240}>240 FPS (Turnuva Max)</option>
+                  <option value={30}>30 FPS (Tasarruf)</option>
                 </select>
               </div>
             </div>
@@ -291,6 +301,76 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 />
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Full Session Recording Configuration Card */}
+      <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 shadow-xl">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-white flex items-center space-x-2">
+            <Sliders className="w-4 h-4 text-indigo-400" />
+            <span>Tam Oturum & Maç Kaydı Ayarları (Longplay Quality)</span>
+          </h2>
+          <span className="text-[11px] text-cyan-400 font-mono">F9 Kısayol Tuşu ile Başlatılır</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+          <div>
+            <label className="text-slate-400 font-medium block mb-1">Oturum Çözünürlüğü</label>
+            <select
+              value={formData.session?.resolution || '2560x1440'}
+              onChange={(e) => setFormData({ ...formData, session: { ...formData.session, resolution: e.target.value } })}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono focus:outline-none focus:border-indigo-500"
+            >
+              <option value="2560x1440">2560x1440 (2K QHD - Yerel)</option>
+              <option value="3840x2160">3840x2160 (4K UHD)</option>
+              <option value="1920x1080">1920x1080 (1080p Full HD)</option>
+              <option value="1280x720">1280x720 (720p HD)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-slate-400 font-medium block mb-1">Oturum Kare Hızı (FPS)</label>
+            <select
+              value={formData.session?.fps || 60}
+              onChange={(e) => setFormData({ ...formData, session: { ...formData.session, fps: Number(e.target.value) } })}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono focus:outline-none focus:border-indigo-500"
+            >
+              <option value={60}>60 FPS (Standart Akıcı)</option>
+              <option value={120}>120 FPS (Espor Ağır Çekim)</option>
+              <option value={144}>144 FPS (Ultra Espor)</option>
+              <option value={240}>240 FPS (Turnuva Max)</option>
+              <option value={30}>30 FPS (Tasarruf Modu)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-slate-400 font-medium block mb-1">Oturum Bit Hızı (Bitrate)</label>
+            <select
+              value={formData.session?.bitrate || '30M'}
+              onChange={(e) => setFormData({ ...formData, session: { ...formData.session, bitrate: e.target.value } })}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono focus:outline-none focus:border-indigo-500"
+            >
+              <option value="15M">15 Mbps (Dengeli)</option>
+              <option value="30M">30 Mbps (Yüksek - Önerilen)</option>
+              <option value="50M">50 Mbps (Ultra ESPOR)</option>
+              <option value="80M">80 Mbps (Kayıpsız Master)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-slate-400 font-medium block mb-1">Kalite Düzeyi (CQ)</label>
+            <select
+              value={formData.session?.cq || 23}
+              onChange={(e) => setFormData({ ...formData, session: { ...formData.session, cq: Number(e.target.value) } })}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono focus:outline-none focus:border-indigo-500"
+            >
+              <option value={18}>CQ 18 (Kusursuz / Ultra Net)</option>
+              <option value={20}>CQ 20 (Çok Yüksek)</option>
+              <option value={23}>CQ 23 (Dengeli Varsayılan)</option>
+              <option value={26}>CQ 26 (Kompakt Dosya)</option>
+            </select>
           </div>
         </div>
       </div>

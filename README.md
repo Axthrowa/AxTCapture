@@ -1,6 +1,6 @@
 # 🎮 AxTCapture Pro — Standalone Zero-FPS Esports Clip & Replay Studio
 
-Medal.tv, Overwolf Outplayed ve Insights Capture alternatifi; **tamamen bağımsız (standalone)**, **sıfır FPS kaybı**, **sıfır CPU/RAM yükü**, **%100 yasal ve sıfır ban riski**, **otomatik kill/death/assist klipleme** ve **doğal, insan eli değmiş espor stüdyo arayüzü** sunan yerel Windows masaüstü uygulamasıdır.
+Geleneksel ağır ve hantal kayıt yazılımlarına modern espor alternatifi; **tamamen bağımsız (standalone)**, **sıfır FPS kaybı**, **sıfır CPU/RAM yükü**, **%100 yasal ve sıfır ban riski**, **otomatik kill/death/assist klipleme** ve **doğal, insan eli değmiş espor stüdyo arayüzü** sunan yerel Windows masaüstü uygulamasıdır.
 
 ---
 
@@ -35,7 +35,7 @@ Medal.tv, Overwolf Outplayed ve Insights Capture alternatifi; **tamamen bağıms
 
 ---
 
-## 🌟 Medal.tv Özellikleri & Profesyonel Analiz Stüdyosu
+## 🌟 Profesyonel Espor Stüdyosu & Gelişmiş Özellikler
 
 ### 1. 🎯 Otomatik An Yakalama & Tüm Oyunlar Desteği
 - **CS2:** Her kill, headshot, death, assist, MVP ve ACE anı anında klibe dönüştürülür.

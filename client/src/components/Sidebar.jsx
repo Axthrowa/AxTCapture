@@ -15,12 +15,12 @@ import {
 export default function Sidebar({ activeTab, onSelectTab, clipsCount = 0 }) {
   const navSections = [
     {
-      title: 'Medal Stüdyosu',
+      title: 'Klip & Kayıt Stüdyosu',
       items: [
         { id: 'library', label: 'Klipler & VOD', icon: Film, badge: clipsCount },
         { id: 'screenshots', label: 'Ekran Görüntüleri', icon: Camera },
         { id: 'session', label: 'Tam Oturum & Kayıt', icon: Disc },
-        { id: 'editor', label: 'Medal Video Editörü', icon: Scissors, highlight: true },
+        { id: 'editor', label: 'Pro Video Editörü', icon: Scissors, highlight: true },
       ]
     },
     {
@@ -85,7 +85,7 @@ export default function Sidebar({ activeTab, onSelectTab, clipsCount = 0 }) {
         <div className="mx-2 p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-1.5">
           <div className="flex items-center space-x-1.5 text-emerald-400 text-xs font-semibold">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Medal & Ban Koruması</span>
+            <span>Anti-Cheat & Ban Koruması</span>
           </div>
           <p className="text-[10px] text-slate-400 leading-relaxed">
             Windows Graphics Capture + Resmi Valve/Riot API sayesinde sıfır ban riski ve %0.0 FPS kaybı.
@@ -97,7 +97,7 @@ export default function Sidebar({ activeTab, onSelectTab, clipsCount = 0 }) {
       <div className="px-5 pt-3 text-xs text-slate-500 space-y-1 border-t border-slate-800/60">
         <div className="flex items-center justify-between font-mono text-[10px]">
           <span>EDITION</span>
-          <span className="text-cyan-400 font-semibold">MEDAL PRO</span>
+          <span className="text-cyan-400 font-semibold">ESPORTS PRO</span>
         </div>
         <div className="flex items-center justify-between font-mono text-[10px]">
           <span>GELİŞTİRİCİ</span>

@@ -10,7 +10,13 @@ import {
   Play, 
   Sparkles,
   Layers,
-  HelpCircle
+  HelpCircle,
+  RefreshCw,
+  Cpu,
+  Monitor,
+  Check,
+  Flame,
+  ArrowRight
 } from 'lucide-react';
 
 export default function GamesView({ activeGame }) {
@@ -23,6 +29,11 @@ export default function GamesView({ activeGame }) {
   const [isAdding, setIsAdding] = useState(false);
   const [message, setMessage] = useState(null);
 
+  // Running Process Candidates (03.10.2026+ Scanner)
+  const [scanning, setScanning] = useState(false);
+  const [runningCandidates, setRunningCandidates] = useState([]);
+  const [showScanner, setShowScanner] = useState(false);
+
   const fetchGames = async () => {
     try {
       const res = await fetch('/api/games/supported');
@@ -33,12 +44,28 @@ export default function GamesView({ activeGame }) {
     }
   };
 
+  const scanRunningProcesses = async () => {
+    setScanning(true);
+    setShowScanner(true);
+    try {
+      const res = await fetch('/api/games/running-processes');
+      const data = await res.json();
+      if (data.candidates) {
+        setRunningCandidates(data.candidates);
+      }
+    } catch (err) {
+      console.error('Scan error:', err);
+    } finally {
+      setScanning(false);
+    }
+  };
+
   useEffect(() => {
     fetchGames();
   }, []);
 
   const handleAddGame = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     if (!newProcess) return;
 
     let proc = newProcess.trim();
@@ -63,7 +90,31 @@ export default function GamesView({ activeGame }) {
         setNewName('');
         setIsAdding(false);
         fetchGames();
-        setTimeout(() => setMessage(null), 3000);
+        setTimeout(() => setMessage(null), 3500);
+      }
+    } catch (err) {
+      setMessage(`Hata: ${err.message}`);
+    }
+  };
+
+  const handleOneClickAdd = async (candidate) => {
+    try {
+      const res = await fetch('/api/games/custom', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          process: candidate.process,
+          name: candidate.name,
+          category: candidate.isEngineRecognized ? 'Gelecek Nesil (UE5/DX12)' : 'Özel Oyun'
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setMessage(`✓ "${candidate.name}" (${candidate.process}) başarıyla eklendi ve takibe alındı!`);
+        fetchGames();
+        // Update local candidate state
+        setRunningCandidates(prev => prev.map(c => c.process === candidate.process ? { ...c, isAlreadySupported: true } : c));
+        setTimeout(() => setMessage(null), 3500);
       }
     } catch (err) {
       setMessage(`Hata: ${err.message}`);
@@ -85,49 +136,156 @@ export default function GamesView({ activeGame }) {
         <div>
           <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
             <Gamepad2 className="w-6 h-6 text-indigo-400" />
-            <span>Evrensel Oyun Desteği (Tüm Oyunlar)</span>
+            <span>Evrensel Oyun Kütüphanesi</span>
             <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              {games.length}+ Oyun Hazır
+              {games.length} Güncel Oyun Hazır
             </span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            AxTCapture tüm popüler rekabetçi ve AAA oyunları otomatik tanır; dilediğiniz özel oyunu da tek tıkla ekleyebilirsiniz.
+            Tekrarlayan eski sürümlerden arındırılmış güncel kütüphane; 03.10.2026 ve sonrasında çıkacak tüm Unreal Engine 5, Unity 6 ve DX12 oyunlarını dinamik motor algılama ile anında tanır.
           </p>
         </div>
 
-        <button
-          onClick={() => setIsAdding(!isAdding)}
-          className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-indigo-600/30 transition active:scale-95"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Özel Oyun Ekle</span>
-        </button>
+        <div className="flex items-center space-x-2.5">
+          <button
+            onClick={scanRunningProcesses}
+            disabled={scanning}
+            className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-cyan-600/25 transition active:scale-95 disabled:opacity-50"
+            title="Şu anda bilgisayarınızda açık olan oyun pencerelerini tarayın ve tek tıkla ekleyin"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+            <span>{scanning ? 'Taranıyor...' : 'Çalışan Oyunları Tara'}</span>
+          </button>
+
+          <button
+            onClick={() => setIsAdding(!isAdding)}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-indigo-600/30 transition active:scale-95"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Manuel .exe Ekle</span>
+          </button>
+        </div>
       </div>
 
-      {/* Active Game Real-Time Banner */}
-      <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border border-slate-800 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4">
+      {/* 03.10.2026+ Future-Proof Engine Intelligence Banner */}
+      <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/20 to-slate-900 border border-cyan-500/30 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
-          <div className={`w-3.5 h-3.5 rounded-full ${activeGame ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'}`} />
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center">
+            <Sparkles className="w-5 h-5" />
+          </div>
           <div>
             <div className="flex items-center space-x-2">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Aktif Oyun Durumu:</span>
-              <span className="text-sm font-bold text-white font-mono">
-                {activeGame ? activeGame : 'Oyun Bekleniyor (Oyun Başlatıldığında Otomatik Algılanır)'}
+              <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider font-mono">
+                03.10.2026+ Dinamik Motor Algılama: Aktif
               </span>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Herhangi bir oyundayken <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-cyan-300">F8</kbd> tuşuna basarak son 30 saniyenin anında klibini alabilirsiniz.
+              Unreal Engine 5 (<code className="text-cyan-300 font-mono text-[11px]">*Win64-Shipping.exe</code>), Unity 6, Frostbite, Source 2 ve DX12/Vulkan ile çalışan geleceğin tüm oyunları kütüphanede olmasa dahi otomatik algılanır ve sıfır FPS kaybıyla kliplenir.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 text-xs font-mono bg-slate-950/80 px-3.5 py-2 rounded-xl border border-slate-800">
+        <div className="flex items-center space-x-2 text-xs font-mono bg-slate-950/80 px-3.5 py-2 rounded-xl border border-slate-800 whitespace-nowrap">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span className="text-slate-300">Sıfır FPS Etkisi • NVENC AV1</span>
+          <span className="text-slate-300">100% Otomatik Klip Motoru</span>
         </div>
       </div>
 
-      {/* Custom Game Add Modal/Form */}
+      {/* Active Game Real-Time Status Card */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="flex items-center space-x-3.5">
+          <div className={`w-3.5 h-3.5 rounded-full ${activeGame ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
+          <div>
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Algılanan Aktif Oyun:</span>
+              <span className="text-sm font-bold text-white font-mono">
+                {activeGame ? activeGame : 'Oyun Bekleniyor (Oyun Başlatıldığında Anında Algılanır)'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Oyundayken <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-cyan-300">F8</kbd> tuşuna basarak son 30 saniyenin anında klibini alabilir, <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-indigo-300">F9</kbd> ile tam maçı kaydedebilirsiniz.
+            </p>
+          </div>
+        </div>
+
+        {activeGame && (
+          <span className="px-3 py-1 rounded-full text-xs font-bold font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+            KAYIT & REPLAY TAMPONU AKTİF
+          </span>
+        )}
+      </div>
+
+      {/* Running Process Scanner Drawer / Modal */}
+      {showScanner && (
+        <div className="p-6 rounded-2xl bg-slate-900 border border-cyan-500/40 shadow-2xl space-y-4 animate-in fade-in">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center space-x-2">
+              <RefreshCw className={`w-4 h-4 text-cyan-400 ${scanning ? 'animate-spin' : ''}`} />
+              <h3 className="text-sm font-bold text-white">
+                Şu Anda Bilgisayarınızda Çalışan Oyun Pencereleri ({runningCandidates.length})
+              </h3>
+            </div>
+            <button
+              onClick={() => setShowScanner(false)}
+              className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-800"
+            >
+              Kapat
+            </button>
+          </div>
+
+          {scanning ? (
+            <div className="py-8 text-center text-xs text-slate-400 flex items-center justify-center space-x-2">
+              <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
+              <span>Açık pencereler ve oyun işlemleri taranıyor...</span>
+            </div>
+          ) : runningCandidates.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              Şu anda çalışan ek bir oyun penceresi bulunamadı. Bir oyun açtığınızda "Çalışan Oyunları Tara" butonuna tıklayarak tek tıkla ekleyebilirsiniz.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto pr-1">
+              {runningCandidates.map((cand, idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3 hover:border-cyan-500/40 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate">{cand.name}</div>
+                    <code className="text-[11px] text-slate-500 font-mono block truncate mt-0.5">
+                      {cand.process}
+                    </code>
+                    {cand.isEngineRecognized && (
+                      <span className="inline-block mt-1 text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono">
+                        ⚡ UE5 / DX12 Motorlu
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    {cand.isAlreadySupported ? (
+                      <span className="px-2 py-1 rounded bg-slate-800 text-slate-400 text-[10px] font-bold flex items-center space-x-1">
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span>Kayıtlı</span>
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => handleOneClickAdd(cand)}
+                        className="px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center space-x-1 shadow-sm transition active:scale-95"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Ekle</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Custom Game Add Form */}
       {isAdding && (
         <form onSubmit={handleAddGame} className="p-6 rounded-2xl bg-slate-900/90 border border-indigo-500/50 shadow-2xl space-y-4 animate-in fade-in">
           <h2 className="text-base font-bold text-white flex items-center space-x-2">
@@ -154,7 +312,7 @@ export default function GamesView({ activeGame }) {
               <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1">Oyun Başlığı</label>
               <input
                 type="text"
-                placeholder="Örn: Palworld"
+                placeholder="Örn: GTA 6"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
@@ -206,7 +364,7 @@ export default function GamesView({ activeGame }) {
             <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Oyun adı veya .exe ara (Örn: Valorant, GTA, r5apex)..."
+              placeholder="Oyun adı veya .exe ara (Örn: CS2, Valorant, GTA, Delta Force)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-medium"
