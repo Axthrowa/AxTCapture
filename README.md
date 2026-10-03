@@ -1,6 +1,14 @@
-# 🎮 AxTCapture — Zero-FPS Pro Esports Clip & Replay Engine
+# 🎮 AxTCapture Pro — Standalone Zero-FPS Esports Clip & Replay Studio
 
-Medal.tv, Overwolf Outplayed ve Insights Capture alternatifi; **sıfır FPS kaybı**, **sıfır CPU/RAM yükü**, **%100 yasal ve sıfır ban riski**, **otomatik kill/death/assist klipleme** ve **doğal, insan eli değmiş modern espor analiz arayüzü** sunan bağımsız masaüstü klip aracı.
+Medal.tv, Overwolf Outplayed ve Insights Capture alternatifi; **tamamen bağımsız (standalone)**, **sıfır FPS kaybı**, **sıfır CPU/RAM yükü**, **%100 yasal ve sıfır ban riski**, **otomatik kill/death/assist klipleme** ve **doğal, insan eli değmiş espor stüdyo arayüzü** sunan yerel Windows masaüstü uygulamasıdır.
+
+---
+
+## 🖥️ %100 Bağımsız Masaüstü Uygulaması (Tarayıcısız)
+
+- **Harici Web Tarayıcısı Açmaz:** Uygulama Chrome/Edge gibi tarayıcılarda sekme olarak değil, özel koyu espor temalı 1440x920 yerel bir Windows penceresinde açılır.
+- **Sistem Tepsisi (System Tray) Entegrasyonu:** Pencere kapatıldığında arka planda çalışmaya devam eder, oyunları otomatik algılar ve kısayol tuşlarını dinler.
+- **Tek Dosya Taşınabilir (Portable) & Kurulumcu (Setup):** İster tek tıkla kurun, ister USB'den kurulumsuz çalıştırın.
 
 ---
 
@@ -27,41 +35,48 @@ Medal.tv, Overwolf Outplayed ve Insights Capture alternatifi; **sıfır FPS kayb
 
 ---
 
-## 🌟 Öne Çıkan Özellikler
+## 🌟 Medal.tv Özellikleri & Profesyonel Analiz Stüdyosu
 
-### 1. 🎯 Otomatik Kill / Death / Assist Yakalama
+### 1. 🎯 Otomatik An Yakalama & Tüm Oyunlar Desteği
 - **CS2:** Her kill, headshot, death, assist, MVP ve ACE anı anında klibe dönüştürülür.
 - **LoL:** Şampiyon kill'leri, multikill (Double/Triple/Quadra/Penta), Ejderha, Baron ve Takım Ace'i anında kaydedilir.
-- **Genel Oyunlar / Valorant / Apex:** Global **F8** kısayol tuşu ile son 30 saniye tek dokunuşla kaydedilir.
+- **Tüm Oyunlar & Özel Oyun Ekleme:** 100+ popüler oyun otomatik algılanır veya arayüzden tek tıkla herhangi bir `.exe` eklenebilir.
 
-### 2. 🎨 Taktik Telestrator & Ağır Çekim (Espor Analiz)
+### 2. 🎮 Global Kısayol Tuşları (Tam Ekran Oyunlarda Çalışır)
+- 📸 **`F7`**: Anında 4K/Full HD oyun içi ekran görüntüsü alır.
+- ⚡ **`F8`**: Son 30 saniyelik sıfır FPS kayıplı anlık klip alır.
+- ⏱️ **`Alt + F8`**: Son 60 saniyelik uzun klip alır.
+- 🔴 **`F9`**: Tam oturum kaydını başlatır / durdurur (Full Session Recording).
+- 📌 **`F10`**: Oturum sırasında önemli anlara yer imi (bookmark) bırakır.
+
+### 3. 🎬 Dahili Video Editörü
+- **Kırpma (Trim):** Başlangıç ve bitiş saniyelerini milisaniyelik ayarlama.
+- **Ağır Çekim (Slo-Mo):** 0.25x veya 0.5x donanım ivmeli ağır çekim render.
+- **Dijital Yakınlaştırma (Zoom):** Crosshair veya hedef noktasına 1.5x / 2.0x zoom efekti.
+- **Başlık & Meme Metinleri:** Klibin üzerine özel espor metinleri ve altyazılar ekleme.
+- **Çok Kanallı Ses Mikseri (Multi-track Audio):** Oyun, Mikrofon ve Discord ses kanallarını ayrı ayrı kontrol etme veya sessize alma.
+
+### 4. 🎨 Taktik Telestrator & Ağır Çekim (Espor Analiz)
 - **Taktik Çizim Araçları:** Videoyu durdurup ekran üzerine taktik oklar, hedef daireleri, açı hatları ve serbest çizimler yapabilme.
 - **Kare Kare İlerleme (Frame-by-Frame):** 1/60 saniye hassasiyetinde ileri/geri kare sarma.
-- **Ağır Çekim (Slo-Mo):** 0.25x ve 0.5x hızlarda crosshair ve pozisyonlama incelemesi.
-- **İnteraktif Zaman Çizelgesi:** Kill, Death, Assist ve Ace pinleri ile anında istenen ana zıplama.
 
-### 3. 📊 Espor İstatistikleri & Takas (Trade) Analizi
+### 5. 📊 Espor İstatistikleri & Takas (Trade) Analizi
 - **Takas (Trade-Kill) Verimliliği:** *"Öldükten sonraki 3 saniye içinde takım arkadaşın intikamını aldı mı?"* metriği.
 - **Headshot İsabet Oranı**, K/D analizi ve Round Etki Puanı (Impact Rating 2.0).
-- **Taktik Koçluk Notları:** Kliplerin altına taktik hataları veya hatırlatıcıları yazıp kaydetme.
-
-### 4. ⚡ Akıllı Montajlayıcı (One-Click Montage)
-- Bir maçtaki veya seçtiğiniz tüm kill anlarını tek tuşla, sıfır render bekleme süresiyle birleştirerek YouTube Shorts veya TikTok formatında video oluşturur.
 
 ---
 
-## 🚀 Başlatma & Kullanım
+## 🚀 Başlatma & Dağıtım Paketleri
 
-### Tek Tıkla Başlatma:
-Klasördeki **`start-capture.bat`** dosyasına çift tıklayın veya terminalden çalıştırın:
-```bash
-cd server
-npm start
-```
-Tarayıcınızda otomatik olarak **`http://localhost:38400`** açılacaktır.
+### 1. Hazır Kurulum ve Taşınabilir Sürümler (`dist-electron/`):
+* **Kurulumcu:** `dist-electron/AxTCapture-Setup-1.0.0.exe` (Masaüstü kısayolu oluşturur)
+* **Taşınabilir:** `dist-electron/AxTCapture-Portable-1.0.0.exe` (Kurulumsuz doğrudan çalışır)
+
+### 2. Geliştirici / Proje İçi Başlatma:
+Klasördeki **`start-desktop.bat`** dosyasına çift tıklayarak yerel masaüstü penceresini açabilirsiniz.
 
 ---
 
-## 🔗 StreamAxT Entegrasyonu
+## 🔗 Gelecekteki İsteğe Bağlı Entegrasyonlar
 
-AxTCapture tamamen bağımsız bir modül olarak tasarlanmıştır. İlerleyen süreçte ana `StreamAxT` projesine tek bir iframe, Electron penceresi veya API proxy (`/api/capture/*`) ile kolayca entegre edilebilir.
+AxTCapture tamamen bağımsız, kendi başına çalışan bir üründür. İlerleyen süreçte istenirse harici yayın botları veya `StreamAxT` gibi sistemlere yerel REST API (`http://localhost:38400/api/clips`) veya WebSocket (`ws://localhost:38400/ws`) üzerinden sıfır bağımlılıkla bağlanabilir.
