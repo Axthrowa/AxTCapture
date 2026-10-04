@@ -1,0 +1,9 @@
+{
+  "identifier": "default",
+  "description": "AxT Capture varsayılan izinleri",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "opener:default"
+  ]
+}

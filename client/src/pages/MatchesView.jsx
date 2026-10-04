@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { 
+  Trash2,
   Trophy, 
   Target, 
   Crosshair, 
@@ -18,7 +19,7 @@ import {
   Sparkles
 } from 'lucide-react';
 
-export default function MatchesView({ matches = [], analytics }) {
+export default function MatchesView({ matches = [], analytics, onDeleteMatch, onClearMatches }) {
   // Default HLTV 2.0 sample data if no match selected
   const defaultHltvStats = {
     rating2: '1.38',
@@ -60,7 +61,18 @@ export default function MatchesView({ matches = [], analytics }) {
     tierLabel: '👑 MVP / S-Tier (Godlike)'
   };
 
-  const stats = analytics || defaultHltvStats;
+  const latest = matches[0];
+  const stats = {
+    ...defaultHltvStats,
+    ...(analytics || {}),
+    ...(latest ? {
+      kills: latest.kills ?? defaultHltvStats.kills,
+      deaths: latest.deaths ?? defaultHltvStats.deaths,
+      assists: latest.assists ?? defaultHltvStats.assists,
+      rating2: latest.rating2 || defaultHltvStats.rating2,
+      headshots: latest.headshots ?? defaultHltvStats.headshots
+    } : {})
+  };
   const [selectedTab, setSelectedTab] = useState('overview');
 
   const getRatingBadgeStyle = (ratingStr) => {
@@ -112,14 +124,19 @@ export default function MatchesView({ matches = [], analytics }) {
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                   {stats.tierLabel || '👑 MVP / S-Tier'}
                 </span>
-                <span className="text-xs text-slate-400 font-mono">Counter-Strike 2 • de_mirage</span>
+                <span className="text-xs text-slate-400 font-mono">{latest ? `${latest.game} • ${latest.mapName || 'harita yok'}` : 'Örnek maç • de_mirage'}</span>
               </div>
               <h2 className="text-2xl font-black text-white tracking-tight">
                 Maç Sonu Oyuncu Değerlendirmesi
               </h2>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 font-mono pt-1">
-                <span>Skor: <strong className="text-emerald-400">13 - 9 (Zafer)</strong></span>
-                <span>•</span>
+                <span className="inline-flex items-center gap-2">
+                  <span>Skor</span>
+                  <strong className="text-white">{stats.kills} / {stats.deaths} / {stats.assists}</strong>
+                </span>
+                <span className={`px-2 py-0.5 rounded border ${Number(stats.kills) >= Number(stats.deaths) ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
+                  {Number(stats.kills) > Number(stats.deaths) ? 'Zafer' : Number(stats.kills) < Number(stats.deaths) ? 'Mağlubiyet' : 'Berabere'}
+                </span>
                 <span>Round: <strong>{stats.totalRounds || 22}</strong></span>
                 <span>•</span>
                 <span>KPR: <strong className="text-white">{stats.kpr || '0.96'}</strong></span>
@@ -320,13 +337,23 @@ export default function MatchesView({ matches = [], analytics }) {
 
       {/* Match History Table */}
       <div className="space-y-4">
-        <h2 className="text-base font-bold text-white tracking-tight flex items-center space-x-2">
-          <Layers className="w-4 h-4 text-indigo-400" />
-          <span>Kayıtlı Espor Maçları & HLTV Karnesi</span>
-        </h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-white tracking-tight flex items-center space-x-2">
+            <Layers className="w-4 h-4 text-indigo-400" />
+            <span>Kayıtlı Espor Maçları & HLTV Karnesi</span>
+          </h2>
+          {matches.length > 0 && (
+            <button
+              onClick={onClearMatches}
+              className="px-3 py-1.5 rounded-lg bg-red-500/10 text-red-300 border border-red-500/30 text-xs font-semibold"
+            >
+              Kayıtlı maçların hepsini sil
+            </button>
+          )}
+        </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden shadow-xl">
-          <table className="w-full text-left text-xs">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-x-auto shadow-xl">
+          <table className="w-full min-w-[980px] text-left text-xs">
             <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 font-semibold font-mono">
               <tr>
                 <th className="p-4">Oyun & Harita</th>
@@ -338,89 +365,59 @@ export default function MatchesView({ matches = [], analytics }) {
                 <th className="p-4">KAST %</th>
                 <th className="p-4">HS %</th>
                 <th className="p-4 text-right">Klipler</th>
+                <th className="p-4 text-right">Sil</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
-              {/* Match 1 */}
-              <tr className="hover:bg-slate-800/30 transition">
-                <td className="p-4 font-medium text-white flex items-center space-x-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <div>
-                    <span className="font-bold">Counter-Strike 2</span>
-                    <span className="text-slate-500 ml-1.5 font-mono">de_mirage</span>
+              {(matches.length ? matches : [
+                { id: 'sample-1', game: 'Counter-Strike 2', mapName: 'de_mirage', date: 'Örnek', score: '22 / 11 / 6', result: 'Zafer', rating2: '1.38', kills: 22, deaths: 11, adr: '89.4', kast: 78, hs: 64, highlights: 12 },
+                { id: 'sample-2', game: 'Counter-Strike 2', mapName: 'de_inferno', date: 'Örnek', score: '19 / 14 / 4', result: 'Zafer', rating2: '1.21', kills: 19, deaths: 14, adr: '81.2', kast: 72, hs: 58, highlights: 9 },
+                { id: 'sample-3', game: 'League of Legends', mapName: "Summoner's Rift", date: 'Örnek', score: '11 / 3 / 14', result: 'Zafer', rating2: 'MVP', kills: 11, deaths: 3, adr: '685', kast: 88, hs: null, highlights: 8 }
+              ]).map((match) => (
+              <tr key={match.id} className="hover:bg-slate-800/30 transition">
+                <td className="p-4">
+                  <div className="flex items-center gap-2 font-medium text-white">
+                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-bold truncate">{match.game}</div>
+                      <div className="text-slate-500 font-mono truncate">{match.mapName || match.map || '—'}</div>
+                    </div>
                   </div>
                 </td>
-                <td className="p-4 text-slate-400 font-mono">Bugün, 14:30</td>
+                <td className="p-4 text-slate-400 font-mono whitespace-nowrap">{match.date ? String(match.date).slice(0, 16) : '—'}</td>
                 <td className="p-4">
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-bold border border-emerald-500/20 font-mono">
-                    13 - 9 (Zafer)
-                  </span>
+                  <div className="flex flex-col items-start gap-1">
+                    <span className="font-mono text-white whitespace-nowrap">{match.score || `${match.kills ?? 0} / ${match.deaths ?? 0} / ${match.assists ?? 0}`}</span>
+                    <span className={`px-2 py-0.5 rounded font-bold border font-mono whitespace-nowrap ${match.result === 'Mağlubiyet' ? 'bg-red-500/10 text-red-400 border-red-500/20' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'}`}>
+                      {match.result || 'Berabere'}
+                    </span>
+                  </div>
                 </td>
                 <td className="p-4 font-mono">
                   <span className="px-2.5 py-1 rounded-lg font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    1.38
+                    {match.rating2 || '—'}
                   </span>
                 </td>
-                <td className="p-4 font-mono font-semibold text-emerald-400">22 - 11 (+11)</td>
-                <td className="p-4 font-mono font-semibold text-white">89.4</td>
-                <td className="p-4 font-mono text-cyan-400 font-semibold">%78</td>
-                <td className="p-4 font-mono text-emerald-400 font-semibold">%64</td>
-                <td className="p-4 text-right font-mono text-indigo-400 font-bold">12 Klip</td>
+                <td className="p-4 font-mono font-semibold text-emerald-400 whitespace-nowrap">{match.kills ?? 0} / {match.deaths ?? 0}</td>
+                <td className="p-4 font-mono font-semibold text-white">{match.adr || '—'}</td>
+                <td className="p-4 font-mono text-cyan-400 font-semibold">{match.kast != null ? `%${match.kast}` : '—'}</td>
+                <td className="p-4 font-mono text-emerald-400 font-semibold">{match.hs != null ? `%${match.hs}` : (match.headshots != null ? match.headshots : '—')}</td>
+                <td className="p-4 text-right font-mono text-indigo-400 font-bold whitespace-nowrap">{match.highlights || 0} Klip</td>
+                <td className="p-4 text-right">
+                  {String(match.id).startsWith('sample') ? (
+                    <span className="text-[10px] text-slate-600">örnek</span>
+                  ) : (
+                    <button
+                      onClick={() => onDeleteMatch?.(match.id)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-red-300 hover:bg-red-500/10"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Sil
+                    </button>
+                  )}
+                </td>
               </tr>
-
-              {/* Match 2 */}
-              <tr className="hover:bg-slate-800/30 transition">
-                <td className="p-4 font-medium text-white flex items-center space-x-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                  <div>
-                    <span className="font-bold">Counter-Strike 2</span>
-                    <span className="text-slate-500 ml-1.5 font-mono">de_inferno</span>
-                  </div>
-                </td>
-                <td className="p-4 text-slate-400 font-mono">Dün, 22:15</td>
-                <td className="p-4">
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-bold border border-emerald-500/20 font-mono">
-                    13 - 11 (Zafer)
-                  </span>
-                </td>
-                <td className="p-4 font-mono">
-                  <span className="px-2.5 py-1 rounded-lg font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
-                    1.21
-                  </span>
-                </td>
-                <td className="p-4 font-mono font-semibold text-cyan-400">19 - 14 (+5)</td>
-                <td className="p-4 font-mono font-semibold text-white">81.2</td>
-                <td className="p-4 font-mono text-cyan-400 font-semibold">%72</td>
-                <td className="p-4 font-mono text-emerald-400 font-semibold">%58</td>
-                <td className="p-4 text-right font-mono text-indigo-400 font-bold">9 Klip</td>
-              </tr>
-
-              {/* Match 3 */}
-              <tr className="hover:bg-slate-800/30 transition">
-                <td className="p-4 font-medium text-white flex items-center space-x-2.5">
-                  <div className="w-2.5 h-2.5 rounded-full bg-indigo-400" />
-                  <div>
-                    <span className="font-bold">League of Legends</span>
-                    <span className="text-slate-500 ml-1.5 font-mono">Summoner's Rift</span>
-                  </div>
-                </td>
-                <td className="p-4 text-slate-400 font-mono">2 gün önce</td>
-                <td className="p-4">
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-bold border border-emerald-500/20 font-mono">
-                    32 - 18 (Zafer)
-                  </span>
-                </td>
-                <td className="p-4 font-mono">
-                  <span className="px-2.5 py-1 rounded-lg font-bold bg-purple-500/20 text-purple-400 border border-purple-500/30">
-                    MVP
-                  </span>
-                </td>
-                <td className="p-4 font-mono font-semibold text-emerald-400">11 / 3 / 14</td>
-                <td className="p-4 font-mono text-slate-400 font-semibold">685 DPM</td>
-                <td className="p-4 font-mono text-cyan-400 font-semibold">%88 KP</td>
-                <td className="p-4 font-mono text-slate-500">-</td>
-                <td className="p-4 text-right font-mono text-indigo-400 font-bold">8 Klip</td>
-              </tr>
+              ))}
             </tbody>
           </table>
         </div>

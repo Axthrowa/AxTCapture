@@ -18,8 +18,9 @@ export default function LibraryView({ clips = [], onSelectClip, onDeleteClip, on
   const [selectedGame, setSelectedGame] = useState('all');
   const [selectedEvent, setSelectedEvent] = useState('all');
 
+  const gameNames = [...new Set(clips.map((clip) => clip.game).filter(Boolean))];
   const filteredClips = clips.filter(c => {
-    if (selectedGame !== 'all' && !c.game?.toLowerCase().includes(selectedGame)) return false;
+    if (selectedGame !== 'all' && c.game !== selectedGame) return false;
     if (selectedEvent !== 'all' && c.eventType !== selectedEvent) return false;
     return true;
   });
@@ -84,12 +85,10 @@ export default function LibraryView({ clips = [], onSelectClip, onDeleteClip, on
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Game Tabs */}
-        <div className="flex items-center space-x-1.5 bg-slate-900/80 border border-slate-800 p-1 rounded-xl">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-900/80 border border-slate-800 p-1 rounded-xl">
           {[
             { id: 'all', label: 'Tüm Oyunlar' },
-            { id: 'cs2', label: 'Counter-Strike 2' },
-            { id: 'lol', label: 'League of Legends' },
-            { id: 'valorant', label: 'VALORANT' }
+            ...gameNames.map((name) => ({ id: name, label: name }))
           ].map(g => (
             <button
               key={g.id}

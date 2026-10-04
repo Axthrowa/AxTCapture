@@ -49,13 +49,10 @@ export default function TimelineScrubber({ currentTime, duration, onSeek, events
               key={idx}
               onClick={() => onSeek(evTime)}
               style={{ left: `${posPercent}%` }}
-              className={`absolute -translate-x-1/2 flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shadow-md transition-all hover:scale-110 active:scale-95 group z-10 ${colorClass} ${borderClass}`}
+              className={`absolute -translate-x-1/2 w-6 h-6 rounded-full flex items-center justify-center border shadow-md transition-all hover:scale-110 active:scale-95 group z-10 ${colorClass} ${borderClass}`}
               title={`${ev.title || ev.type} (${formatTime(evTime)})`}
             >
               <Icon className="w-3 h-3" />
-              <span className="hidden sm:inline text-[10px] tracking-tight">{ev.title || ev.type}</span>
-
-              {/* Tooltip on hover */}
               <div className="absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center pointer-events-none z-30">
                 <div className="bg-slate-900 border border-slate-700 text-slate-200 px-2.5 py-1 rounded text-[11px] font-mono whitespace-nowrap shadow-xl">
                   {ev.title || ev.type} • {formatTime(evTime)}
@@ -80,6 +77,18 @@ export default function TimelineScrubber({ currentTime, duration, onSeek, events
           {/* Thumb handle */}
           <div className="absolute right-0 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white shadow-lg ring-2 ring-indigo-500 opacity-0 group-hover:opacity-100 transition-opacity" />
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {events.map((ev, idx) => (
+          <button
+            key={`chip-${idx}`}
+            onClick={() => onSeek(ev.timeSeconds ?? 0)}
+            className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-[10px] font-semibold text-slate-200"
+          >
+            {ev.title || ev.type} · {formatTime(ev.timeSeconds ?? 0)}
+          </button>
+        ))}
       </div>
 
       {/* Timestamps */}

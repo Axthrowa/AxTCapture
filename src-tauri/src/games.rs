@@ -1,0 +1,312 @@
+use crate::models::WindowInfo;
+use windows_capture::window::Window;
+
+const KNOWN: &[(&str, &str)] = &[
+    ("cs2.exe", "Counter-Strike 2"),
+    ("valorant-win64-shipping.exe", "VALORANT"),
+    ("overwatch.exe", "Overwatch 2"),
+    ("deadlock.exe", "Deadlock"),
+    ("rainbowsix.exe", "Rainbow Six Siege"),
+    ("r5apex.exe", "Apex Legends"),
+    ("r5apex_dx12.exe", "Apex Legends"),
+    ("fortniteclient-win64-shipping.exe", "Fortnite"),
+    ("fortnite.exe", "Fortnite"),
+    ("tslgame.exe", "PUBG: BATTLEGROUNDS"),
+    ("tslgame_uc.exe", "PUBG: BATTLEGROUNDS"),
+    ("tslgame_zk.exe", "PUBG: BATTLEGROUNDS"),
+    ("tslgame_be.exe", "PUBG: BATTLEGROUNDS"),
+    ("tslgamelobby.exe", "PUBG: BATTLEGROUNDS"),
+    ("pubg.exe", "PUBG: BATTLEGROUNDS"),
+    ("pubglite.exe", "PUBG Lite"),
+    ("execpubg.exe", "PUBG: BATTLEGROUNDS"),
+    ("cod.exe", "Call of Duty"),
+    ("battlefield2042.exe", "Battlefield 2042"),
+    ("destiny2.exe", "Destiny 2"),
+    ("discovery.exe", "THE FINALS"),
+    ("haloinfinite.exe", "Halo Infinite"),
+    ("marvelrivals.exe", "Marvel Rivals"),
+    ("spectre-win64-shipping.exe", "Spectre Divide"),
+    ("deltaforce-win64-shipping.exe", "Delta Force"),
+    ("fragpunk-win64-shipping.exe", "FragPunk"),
+    ("stalker2-win64-shipping.exe", "S.T.A.L.K.E.R. 2"),
+    ("league of legends.exe", "League of Legends"),
+    ("dota2.exe", "Dota 2"),
+    ("smite2.exe", "SMITE 2"),
+    ("heroesofthestorm_x64.exe", "Heroes of the Storm"),
+    ("sc2_x64.exe", "StarCraft II"),
+    ("rocketleague.exe", "Rocket League"),
+    ("fc25.exe", "EA SPORTS FC 25"),
+    ("fc26.exe", "EA SPORTS FC 26"),
+    ("forzahorizon5.exe", "Forza Horizon 5"),
+    ("gta5.exe", "GTA V"),
+    ("cyberpunk2077.exe", "Cyberpunk 2077"),
+    ("eldenring.exe", "Elden Ring"),
+    ("rdr2.exe", "Red Dead Redemption 2"),
+    ("rustclient.exe", "Rust"),
+    ("arkascended.exe", "ARK"),
+    ("palworld-win64-shipping.exe", "Palworld"),
+    ("genshinimpact.exe", "Genshin Impact"),
+    ("starrail.exe", "Honkai: Star Rail"),
+    ("zenlesszonezero.exe", "Zenless Zone Zero"),
+    ("blackmythwukong.exe", "Black Myth: Wukong"),
+    ("monsterhunterwilds.exe", "Monster Hunter Wilds"),
+    ("minecraft.exe", "Minecraft"),
+    ("robloxplayerbeta.exe", "Roblox"),
+    ("fallguys_client.exe", "Fall Guys"),
+    ("gmod.exe", "Garry's Mod"),
+    ("terraria.exe", "Terraria"),
+    ("among us.exe", "Among Us"),
+    ("lethal company.exe", "Lethal Company"),
+];
+
+static EXTRA: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_extra(games: &[crate::models::ExtraGame]) {
+    if let Ok(mut extra) = EXTRA.lock() {
+        *extra = games
+            .iter()
+            .map(|game| (game.process.to_lowercase(), game.name.clone()))
+            .collect();
+    }
+}
+
+fn extra_name(process: &str) -> Option<String> {
+    EXTRA.lock().ok()?.iter().find(|(exe, _)| exe == process).map(|(_, name)| name.clone())
+}
+
+const IGNORED: &[&str] = &[
+    "explorer.exe",
+    "searchhost.exe",
+    "searchapp.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "textinputhost.exe",
+    "applicationframehost.exe",
+    "systemsettings.exe",
+    "lockapp.exe",
+    "discord.exe",
+    "steam.exe",
+    "steamwebhelper.exe",
+    "nvidia share.exe",
+    "nvcontainer.exe",
+    "gameoverlayui.exe",
+    "axt-capture.exe",
+    "axt capture.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "code.exe",
+    "cursor.exe",
+    "antigravity.exe",
+];
+
+pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
+    let foreground = Window::foreground().ok();
+    let fg_hwnd = foreground
+        .as_ref()
+        .map(|w| w.as_raw_hwnd() as usize as u64)
+        .unwrap_or(0);
+
+    let windows = Window::enumerate().map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for window in windows {
+        let mut process = window.process_name().unwrap_or_default();
+        let key = process.to_lowercase();
+        if IGNORED.iter().any(|name| *name == key) || key.starts_with("axtcapture") || key.starts_with("axt capture") {
+            continue;
+        }
+        let title = window.title().unwrap_or_default();
+        if title.trim().is_empty() {
+            continue;
+        }
+        let rect = window.rect().ok();
+        let area = rect
+            .map(|r| (r.right - r.left).max(0) as i64 * (r.bottom - r.top).max(0) as i64)
+            .unwrap_or(0);
+        if area < 320 * 180 {
+            continue;
+        }
+        let hwnd = window.as_raw_hwnd() as usize as u64;
+        let lower_title = title.to_lowercase();
+
+        let known_name = extra_name(&key)
+            .or_else(|| {
+                KNOWN
+                    .iter()
+                    .find(|(exe, _)| *exe == key)
+                    .map(|(_, name)| (*name).to_string())
+            })
+            .or_else(|| {
+                if key.starts_with("tslgame") || key.contains("pubg") {
+                    Some("PUBG: BATTLEGROUNDS".to_string())
+                } else if lower_title.contains("pubg")
+                    || lower_title.contains("battlegrounds")
+                    || lower_title.contains("playerunknown")
+                {
+                    if process.is_empty() {
+                        process = "TslGame.exe".to_string();
+                    }
+                    Some("PUBG: BATTLEGROUNDS".to_string())
+                } else if lower_title.contains("counter-strike 2") || lower_title.starts_with("cs2") {
+                    if process.is_empty() {
+                        process = "cs2.exe".to_string();
+                    }
+                    Some("Counter-Strike 2".to_string())
+                } else if lower_title.contains("valorant") {
+                    if process.is_empty() {
+                        process = "VALORANT-Win64-Shipping.exe".to_string();
+                    }
+                    Some("VALORANT".to_string())
+                } else if lower_title.contains("apex legends") {
+                    if process.is_empty() {
+                        process = "r5apex.exe".to_string();
+                    }
+                    Some("Apex Legends".to_string())
+                } else if lower_title.contains("fortnite") {
+                    if process.is_empty() {
+                        process = "FortniteClient-Win64-Shipping.exe".to_string();
+                    }
+                    Some("Fortnite".to_string())
+                } else if lower_title.contains("the finals") {
+                    if process.is_empty() {
+                        process = "Discovery.exe".to_string();
+                    }
+                    Some("THE FINALS".to_string())
+                } else if lower_title.contains("marvel rivals") {
+                    if process.is_empty() {
+                        process = "MarvelRivals.exe".to_string();
+                    }
+                    Some("Marvel Rivals".to_string())
+                } else if lower_title.contains("rainbow six") {
+                    if process.is_empty() {
+                        process = "RainbowSix.exe".to_string();
+                    }
+                    Some("Rainbow Six Siege".to_string())
+                } else if lower_title.contains("league of legends") {
+                    if process.is_empty() {
+                        process = "League of Legends.exe".to_string();
+                    }
+                    Some("League of Legends".to_string())
+                } else if lower_title.contains("dota 2") {
+                    if process.is_empty() {
+                        process = "dota2.exe".to_string();
+                    }
+                    Some("Dota 2".to_string())
+                } else {
+                    None
+                }
+            });
+        let known = known_name.is_some();
+        out.push(WindowInfo {
+            hwnd,
+            game: known_name.unwrap_or_else(|| clean_title(&title)),
+            title,
+            process,
+            known,
+            foreground: hwnd == fg_hwnd,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.foreground
+            .cmp(&a.foreground)
+            .then(b.known.cmp(&a.known))
+            .then(a.title.cmp(&b.title))
+    });
+    Ok(out)
+}
+
+pub fn detect_game() -> Option<WindowInfo> {
+    let windows = list_windows().ok()?;
+    if let Some(game) = windows.iter().find(|w| w.known && w.foreground) {
+        return Some(game.clone());
+    }
+    if let Some(game) = windows.iter().find(|w| w.known) {
+        return Some(game.clone());
+    }
+    windows.into_iter().find(|w| w.foreground)
+}
+
+fn clean_title(title: &str) -> String {
+    let trimmed = title.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.contains("pubg")
+        || lower.contains("battlegrounds")
+        || lower.contains("playerunknown")
+        || lower.contains("tslgame")
+    {
+        return "PUBG: BATTLEGROUNDS".into();
+    }
+    if trimmed.chars().count() > 42 {
+        trimmed.chars().take(42).collect()
+    } else if trimmed.is_empty() {
+        "Oyun".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn resolve_target(preferred: u64) -> Result<WindowInfo, String> {
+    let windows = list_windows()?;
+    if preferred != 0 {
+        if let Some(hit) = windows.into_iter().find(|w| w.hwnd == preferred) {
+            return Ok(hit);
+        }
+        return Err("Seçilen oyun penceresi kapandı.".into());
+    }
+    windows
+        .into_iter()
+        .find(|w| w.known)
+        .ok_or_else(|| {
+            "Bilinen bir oyun penceresi yok. Stüdyodan oyunun penceresini seç.".into()
+        })
+}
+
+pub fn window_from_hwnd(hwnd: u64) -> Window {
+    Window::from_raw_hwnd(hwnd as *mut std::ffi::c_void)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pubg_detection_by_process() {
+        let pubg_exes = [
+            "tslgame.exe",
+            "tslgame_uc.exe",
+            "tslgame_zk.exe",
+            "tslgame_be.exe",
+            "tslgamelobby.exe",
+            "pubg.exe",
+            "pubglite.exe",
+            "execpubg.exe",
+        ];
+        for exe in pubg_exes {
+            let matched = KNOWN.iter().find(|(e, _)| *e == exe)
+                .map(|(_, name)| *name)
+                .or_else(|| {
+                    if exe.starts_with("tslgame") || exe.contains("pubg") {
+                        Some("PUBG: BATTLEGROUNDS")
+                    } else {
+                        None
+                    }
+                });
+            assert!(matched.is_some(), "Exe {} should be recognized as PUBG", exe);
+            assert!(matched.unwrap().contains("PUBG"));
+        }
+    }
+
+    #[test]
+    fn test_pubg_detection_by_title() {
+        let titles = [
+            "PUBG: BATTLEGROUNDS",
+            "PLAYERUNKNOWN'S BATTLEGROUNDS",
+            "PUBG",
+            "TslGame Window",
+        ];
+        for title in titles {
+            let cleaned = clean_title(title);
+            assert_eq!(cleaned, "PUBG: BATTLEGROUNDS", "Title '{}' should resolve to PUBG: BATTLEGROUNDS", title);
+        }
+    }
+}

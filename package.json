@@ -1,88 +1,29 @@
 {
   "name": "axt-capture",
-  "version": "1.0.0",
-  "description": "Zero-FPS-Drop Standalone Pro Esports Game Capture & Replay Analysis Studio",
+  "version": "2.0.4",
   "private": true,
-  "main": "desktop/main.cjs",
-  "workspaces": [
-    "server",
-    "client"
-  ],
+  "type": "module",
+  "description": "Oyun penceresi kaydı — Tauri, Rust, React",
   "scripts": {
-    "dev": "npm run dev --workspaces",
-    "dev:server": "npm run dev --workspace=server",
-    "dev:client": "npm run dev --workspace=client",
-    "start": "node server/src/index.js",
-    "desktop": "electron desktop/main.cjs",
-    "build:client": "npm run build --workspace=client",
-    "build:server": "esbuild server/src/index.js --bundle --platform=node --target=node20 --format=cjs --outfile=server/dist/server.bundle.cjs",
-    "build": "npm run build:client && npm run build:server",
-    "package:app": "npm run build && electron-builder --win --dir",
-    "package:dist": "npm run build && electron-builder --win nsis portable"
+    "dev": "vite",
+    "build": "node --max-old-space-size=4096 ./node_modules/vite/bin/vite.js build",
+    "desktop": "tauri dev",
+    "package": "tauri build",
+    "preview": "vite preview"
   },
-  "build": {
-    "appId": "com.axthrowa.axtcapture",
-    "productName": "AxTCapture",
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ],
-      "icon": "desktop/icon.png"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "AxTCapture Pro",
-      "artifactName": "AxTCapture-Setup-1.0.0.exe"
-    },
-    "portable": {
-      "artifactName": "AxTCapture-Portable-1.0.0.exe"
-    },
-    "directories": {
-      "output": "dist-electron"
-    },
-    "extraResources": [
-      {
-        "from": "server",
-        "to": "server",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "bin",
-        "to": "bin",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "client/dist",
-        "to": "client/dist",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "data",
-        "to": "data",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
-    "files": [
-      "desktop/**/*",
-      "package.json"
-    ]
+  "dependencies": {
+    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-opener": "^2.2.6",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
   },
-  "author": "Axthrowa",
-  "license": "MIT",
   "devDependencies": {
-    "electron": "^44.5.1",
-    "electron-builder": "^26.15.3"
+    "@tauri-apps/cli": "^2.5.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.1.0"
   }
 }

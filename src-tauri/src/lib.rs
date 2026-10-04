@@ -1,0 +1,580 @@
+mod audio_mix;
+mod affinity;
+mod av1;
+mod cleanup;
+mod engine;
+mod games;
+mod kick_listener;
+mod models;
+mod montage;
+mod nim_namer;
+mod obs;
+mod record;
+mod scale;
+mod share;
+mod stats;
+mod telemetry;
+mod youtube;
+
+use std::sync::OnceLock;
+
+use engine::Engine;
+use models::{AppSnapshot, Clip, UserSettings, WindowInfo};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+
+#[tauri::command]
+fn snapshot(state: State<Engine>) -> AppSnapshot {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn list_windows() -> Result<Vec<WindowInfo>, String> {
+    games::list_windows()
+}
+
+#[tauri::command]
+fn select_window(state: State<Engine>, hwnd: u64) {
+    state.select_window(hwnd);
+}
+
+#[tauri::command]
+fn save_settings(app: tauri::AppHandle, state: State<Engine>, settings: UserSettings) -> Result<UserSettings, String> {
+    let saved = state.save_settings(settings)?;
+    apply_launch(saved.launch_on_startup);
+    bind_shortcuts(&app);
+    audio_mix::refresh_live_overlay(&saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+fn toggle_live_overlay(state: State<Engine>, active: bool) -> Result<bool, String> {
+    let settings = state.snapshot().settings;
+    Ok(audio_mix::set_live_overlay(&settings, active))
+}
+
+#[tauri::command]
+async fn start_replay(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().start_replay())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn start_session(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().start_session())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn stop_capture(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().stop())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn save_instant_clip(app: tauri::AppHandle, seconds: u32) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Engine>();
+        let settings = state.snapshot().settings;
+        if obs::should_delegate(&settings) {
+            obs::save_replay(&settings)?;
+            return Ok(state.adopt_file(String::new(), "OBS tamponu kaydedildi".into(), "OBS".into()));
+        }
+        let clip = state.save_clip(seconds)?;
+        finish_clip(&state, &clip);
+        Ok(clip)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn finish_clip(engine: &Engine, clip: &Clip) {
+    let settings = engine.snapshot().settings;
+    if settings.use_av1 {
+        av1::transcode_later(clip.path.clone());
+    }
+    share::queue_discord(&settings, &clip.path, &clip.title);
+    youtube::enqueue(&settings, &clip.path, &clip.title);
+    cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
+    let key = settings.nim_api_key.clone();
+    if key.is_empty() {
+        return;
+    }
+    let id = clip.id.clone();
+    let game = clip.game.clone();
+    std::thread::spawn(move || {
+        if let Some(name) = nim_namer::suggest(&key, &game) {
+            if let Some(host) = HOST.get() {
+                let _ = host.state::<Engine>().rename_clip(&id, name);
+            }
+        }
+    });
+}
+
+static HOST: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+#[tauri::command]
+fn add_bookmark(state: State<Engine>, label: String) -> Result<(), String> {
+    state.bookmark(label)
+}
+
+#[tauri::command]
+async fn take_screenshot(app: tauri::AppHandle) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Engine>();
+        let clip = state.screenshot()?;
+        finish_clip(&state, &clip);
+        Ok(clip)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn trim_clip(state: State<Engine>, id: String, start: f64, end: f64) -> Result<Clip, String> {
+    state.trim(id, start, end)
+}
+
+#[tauri::command]
+fn delete_clip(state: State<Engine>, id: String) -> Result<(), String> {
+    state.delete_clip(&id)
+}
+
+#[tauri::command]
+fn delete_match(state: State<Engine>, id: String) -> Result<(), String> {
+    state.delete_match(&id)
+}
+
+#[tauri::command]
+fn clear_matches(state: State<Engine>) {
+    state.clear_matches();
+}
+
+#[tauri::command]
+fn open_gpu_settings() {
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/c", "start", "ms-settings:display-advancedgraphics"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let _ = command.status();
+}
+
+#[tauri::command]
+fn pick_folder() -> Result<Option<String>, String> {
+    let script = r#"
+        Add-Type -AssemblyName System.Windows.Forms
+        $f = New-Object System.Windows.Forms.FolderBrowserDialog
+        $f.Description = 'AxT Capture - Kayit Klasorunu Secin'
+        $f.ShowNewFolderButton = $true
+        if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            [Console]::Out.Write($f.SelectedPath)
+        }
+    "#;
+    let mut command = std::process::Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command.output().map_err(|e| e.to_string())?;
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if path.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(path))
+    }
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let target = if path.trim().is_empty() {
+        models::default_output_dir()
+    } else {
+        std::path::PathBuf::from(path)
+    };
+    let _ = std::fs::create_dir_all(&target);
+    let mut command = std::process::Command::new("explorer");
+    command.arg(&target);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let _ = command.spawn();
+    Ok(())
+}
+
+#[tauri::command]
+fn test_microphone() -> Result<(), String> {
+    audio_mix::mic_test()
+}
+
+#[tauri::command]
+fn toggle_favorite(state: State<Engine>, id: String) -> Result<Clip, String> {
+    state.toggle_favorite(&id)
+}
+
+#[tauri::command]
+fn export_edit(
+    state: State<Engine>,
+    id: String,
+    start: f64,
+    end: f64,
+    speed: f64,
+    vertical: bool,
+    zoom: f64,
+    captions: Vec<models::Caption>,
+) -> Result<Clip, String> {
+    state.export_edit(id, start, end, speed, vertical, zoom, captions)
+}
+
+#[tauri::command]
+async fn mark_moment(app: tauri::AppHandle, kind: String) -> Result<Option<Clip>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().mark_moment(kind))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn list_monitors() -> Vec<record::MonitorInfo> {
+    record::list_monitors()
+}
+
+#[tauri::command]
+fn studio_stats(state: State<Engine>) -> stats::StudioStats {
+    let snap = state.snapshot();
+    stats::collect(&snap.clips, youtube::used_today())
+}
+
+#[tauri::command]
+fn make_montage(state: State<Engine>, ids: Vec<String>) -> Result<Clip, String> {
+    let snap = state.snapshot();
+    let chosen: Vec<_> = if ids.is_empty() {
+        snap.clips.iter().filter(|c| c.kind != "screenshot").cloned().take(8).collect()
+    } else {
+        snap.clips.iter().filter(|c| ids.contains(&c.id)).cloned().collect()
+    };
+    let dir = std::path::PathBuf::from(&snap.settings.output_dir).join("clips");
+    let _ = std::fs::create_dir_all(&dir);
+    let output = dir.join(format!("montage-{}.mp4", chrono::Local::now().timestamp()));
+    montage::build(&chosen, &output)?;
+    Ok(state.adopt_file(output.to_string_lossy().to_string(), "Oturum montajı".into(), "Montaj".into()))
+}
+
+#[tauri::command]
+fn save_coach_note(state: State<Engine>, id: String, note: String) -> Result<(), String> {
+    state.set_coach_note(&id, note)
+}
+
+#[tauri::command]
+fn store_youtube_token(token: String) -> Result<(), String> {
+    youtube::store_token(&token)
+}
+
+#[tauri::command]
+fn install_game_hooks(state: State<Engine>) -> Result<Vec<String>, String> {
+    let port = state.snapshot().settings.gsi_port;
+    telemetry::install_gsi(port)
+}
+
+fn bind_shortcuts(app: &tauri::AppHandle) {
+    let settings = app.state::<Engine>().snapshot().settings;
+    let _ = app.global_shortcut().unregister_all();
+    let map = [
+        (Shortcut::new(None, key_code(&settings.shot_hotkey, Code::F7)), Action::Shot),
+        (Shortcut::new(None, key_code(&settings.clip_hotkey, Code::F8)), Action::Clip),
+        (Shortcut::new(None, key_code(&settings.session_hotkey, Code::F9)), Action::Session),
+        (Shortcut::new(None, key_code(&settings.mark_hotkey, Code::F10)), Action::Mark),
+    ];
+    for (shortcut, action) in map {
+        let app_handle = app.clone();
+        let _ = app.global_shortcut().on_shortcut(shortcut, move |_app, _shortcut, event| {
+            if event.state != ShortcutState::Pressed {
+                return;
+            }
+            run_action(&app_handle, action);
+        });
+    }
+}
+
+fn key_code(key: &str, fallback: Code) -> Code {
+    match key {
+        "F7" => Code::F7,
+        "F8" => Code::F8,
+        "F9" => Code::F9,
+        "F10" => Code::F10,
+        "F11" => Code::F11,
+        "F12" => Code::F12,
+        _ => fallback,
+    }
+}
+
+fn apply_launch(enabled: bool) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let path = exe.to_string_lossy().to_string();
+    let mut command = std::process::Command::new("reg");
+    if enabled {
+        command.args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "AxTCapture", "/t", "REG_SZ", "/d", &path, "/f"]);
+    } else {
+        command.args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "AxTCapture", "/f"]);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let _ = command.status();
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Shot,
+    Clip,
+    Session,
+    Mark,
+}
+
+fn run_action(app: &tauri::AppHandle, action: Action) {
+    let engine = app.state::<Engine>();
+    let notice = match action {
+        Action::Shot => {
+            if !engine.snapshot().settings.screenshots_enabled {
+                "Ekran görüntüsü kapalı.".into()
+            } else {
+                match engine.screenshot() {
+                    Ok(clip) => {
+                        let _ = app.emit("clip-saved", &clip);
+                        format!("Ekran görüntüsü alındı: {}", clip.title)
+                    }
+                    Err(error) => error,
+                }
+            }
+        }
+        Action::Clip => {
+            let seconds = engine.snapshot().settings.clip_seconds;
+            match engine.save_clip(seconds) {
+                Ok(clip) => {
+                    let _ = app.emit("clip-saved", &clip);
+                    format!("Klip kaydedildi: {}", clip.title)
+                }
+                Err(error) => error,
+            }
+        }
+        Action::Session => {
+            let mode = engine.snapshot().live.mode;
+            let result = if mode == "replay" {
+                Err("Anlık tekrar açık. Oturum için önce onu durdur.".into())
+            } else if mode == "session" {
+                engine.stop()
+            } else {
+                engine.start_session()
+            };
+            match result {
+                Ok(()) => {
+                    if mode == "session" {
+                        "Oturum durdu.".into()
+                    } else {
+                        "Oturum kaydı başladı.".into()
+                    }
+                }
+                Err(error) => error,
+            }
+        }
+        Action::Mark => match engine.bookmark("Yer imi".into()) {
+            Ok(()) => "Yer imi eklendi.".into(),
+            Err(error) => error,
+        },
+    };
+    let _ = app.emit("notice", notice);
+    let _ = app.emit("state", engine.snapshot());
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("PANIC: {}\nLocation: {:?}\nBacktrace:\n{:?}", info, info.location(), std::backtrace::Backtrace::capture());
+        let dir = crate::models::default_output_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("crash.log"), &msg);
+        eprintln!("{}", msg);
+    }));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(Engine::new())
+        .setup(|app| {
+            let _ = HOST.set(app.handle().clone());
+            let handle = app.handle().clone();
+            let port = app.state::<Engine>().snapshot().settings.gsi_port;
+            let reminded = std::sync::Mutex::new(String::new());
+            telemetry::spawn(port, move |event| {
+                let engine = handle.state::<Engine>();
+                let remind = event.kind == "heartbeat" && engine.snapshot().settings.remind_clip && !engine.snapshot().settings.streamer_mode;
+                let game_name = event.game.clone();
+                if let Some(clip) = engine.ingest(event) {
+                    finish_clip(&engine, &clip);
+                    let _ = handle.emit("clip-saved", &clip);
+                    let _ = handle.emit("notice", format!("Otomatik klip: {}", clip.title));
+                } else if remind && !game_name.is_empty() {
+                    let mut last = reminded.lock().unwrap_or_else(|e| e.into_inner());
+                    if *last != game_name {
+                        *last = game_name.clone();
+                        let _ = handle.emit("notice", format!("{game_name} açık. Klip almak için kısayolu kullan."));
+                    }
+                }
+            });
+            let watcher = app.handle().clone();
+            std::thread::spawn(move || {
+                affinity::pin_background();
+                let mut was_open = false;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    let open = share::games_open();
+                    let engine = watcher.state::<Engine>();
+                    let settings = engine.snapshot().settings;
+                    cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
+                    if was_open && !open {
+                        if settings.focus_on_exit {
+                            if let Some(window) = watcher.get_webview_window("main") {
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                        let clips: Vec<_> = engine.snapshot().clips.into_iter().filter(|c| c.kind == "clip").take(6).collect();
+                        let dir = std::path::PathBuf::from(&settings.output_dir).join("clips");
+                        let output = dir.join(format!("auto-montage-{}.mp4", chrono::Local::now().timestamp()));
+                        if montage::build(&clips, &output).is_ok() {
+                            let clip = engine.adopt_file(output.to_string_lossy().to_string(), "Oyun sonu montajı".into(), "Montaj".into());
+                            let _ = watcher.emit("notice", format!("Montaj hazır: {}", clip.title));
+                        }
+                    }
+                    was_open = open;
+                }
+            });
+            let kick_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let settings = kick_app.state::<Engine>().snapshot().settings;
+                    if settings.kick_enabled {
+                        let seconds = settings.clip_seconds;
+                        let app = kick_app.clone();
+                        let _ = kick_listener::listen(&settings.kick_channel, move || {
+                            let engine = app.state::<Engine>();
+                            if let Ok(clip) = engine.save_clip(seconds) {
+                                finish_clip(&engine, &clip);
+                                let _ = app.emit("clip-saved", &clip);
+                            }
+                        }).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                }
+            });
+            let boot = app.state::<Engine>().snapshot().settings;
+            apply_launch(boot.launch_on_startup);
+            if boot.start_minimized {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            } else {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            if boot.record_on_start {
+                let engine = app.state::<Engine>();
+                let _ = if boot.recording_mode == "session" { engine.start_session() } else { engine.start_replay() };
+            }
+            bind_shortcuts(app.handle());
+            let show = MenuItem::with_id(app, "show", "AxT Capture'ı aç", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let icon = app.default_window_icon().cloned();
+            let mut tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("AxT Capture")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = icon {
+                tray = tray.icon(icon);
+            }
+            if let Err(e) = tray.build(app) {
+                eprintln!("Tray oluşturulamadı: {e}");
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let quit = window.app_handle().state::<Engine>().snapshot().settings.quit_on_close;
+                if quit {
+                    return;
+                }
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            list_windows,
+            select_window,
+            save_settings,
+            start_replay,
+            start_session,
+            stop_capture,
+            save_instant_clip,
+            add_bookmark,
+            take_screenshot,
+            trim_clip,
+            delete_clip,
+            delete_match,
+            clear_matches,
+            open_gpu_settings,
+            test_microphone,
+            mark_moment,
+            toggle_favorite,
+            export_edit,
+            install_game_hooks,
+            list_monitors,
+            studio_stats,
+            make_montage,
+            save_coach_note,
+            store_youtube_token,
+            toggle_live_overlay,
+            pick_folder,
+            open_folder
+        ])
+        .run(tauri::generate_context!())
+        .expect("AxT Capture başlatılamadı");
+}

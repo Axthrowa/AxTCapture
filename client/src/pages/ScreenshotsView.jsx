@@ -5,6 +5,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
   const [screenshots, setScreenshots] = useState([]);
   const [selectedShot, setSelectedShot] = useState(null);
   const [snapping, setSnapping] = useState(false);
+  const [selectedGame, setSelectedGame] = useState('all');
 
   const fetchScreenshots = async () => {
     try {
@@ -73,8 +74,20 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
         </button>
       </div>
 
+      <div className="flex flex-wrap gap-1.5">
+        {['all', ...new Set(screenshots.map((shot) => shot.game).filter(Boolean))].map((game) => (
+          <button
+            key={game}
+            onClick={() => setSelectedGame(game)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium ${selectedGame === game ? 'bg-cyan-600 text-white' : 'bg-slate-900 text-slate-400 border border-slate-800'}`}
+          >
+            {game === 'all' ? 'Tüm oyunlar' : game}
+          </button>
+        ))}
+      </div>
+
       {/* Grid */}
-      {screenshots.length === 0 ? (
+      {screenshots.filter((shot) => selectedGame === 'all' || shot.game === selectedGame).length === 0 ? (
         <div className="text-center py-20 rounded-2xl border border-dashed border-slate-800 bg-slate-900/20 space-y-3">
           <ImageIcon className="w-12 h-12 text-slate-700 mx-auto" />
           <h3 className="text-sm font-bold text-white">Henüz Ekran Görüntüsü Yok</h3>
@@ -84,7 +97,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {screenshots.map((shot) => (
+          {screenshots.filter((shot) => selectedGame === 'all' || shot.game === selectedGame).map((shot) => (
             <div
               key={shot.id}
               className="group rounded-2xl overflow-hidden bg-slate-900/80 border border-slate-800 hover:border-cyan-500/50 transition-all flex flex-col justify-between shadow-lg"
@@ -94,7 +107,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
                 className="relative aspect-video bg-black cursor-pointer overflow-hidden"
               >
                 <img
-                  src={shot.url}
+                  src={shot.thumbnailUrl || shot.url}
                   alt={shot.title}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />

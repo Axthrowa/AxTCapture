@@ -29,12 +29,24 @@ export default function ReviewView({ clip, onBack }) {
   const [notes, setNotes] = useState(clip?.notes || '');
   const [savedNote, setSavedNote] = useState(false);
 
-  // Default event pin for the clip
+  const eventTitle = (type) => {
+    if (type === 'death') return 'Ölüm';
+    if (type === 'assist') return 'Asist';
+    if (type === 'ace') return 'Ace';
+    if (type === 'clutch') return 'Clutch';
+    if (type === 'kill' || type === 'headshot') return 'Öldürme';
+    return 'An';
+  };
   const clipEvents = [
+    ...((clip?.bookmarks || []).map((mark) => ({
+      timeSeconds: mark.seconds,
+      type: /ölüm|death/i.test(mark.label) ? 'death' : /asist|assist/i.test(mark.label) ? 'assist' : /ace/i.test(mark.label) ? 'ace' : 'kill',
+      title: mark.label
+    }))),
     {
-      timeSeconds: (clip?.duration || 18) * 0.7, // Moment of impact
+      timeSeconds: Math.max(0.4, (clip?.duration || duration || 8) * 0.62),
       type: clip?.eventType || 'kill',
-      title: clip?.title || 'Impact Event'
+      title: eventTitle(clip?.eventType)
     }
   ];
 

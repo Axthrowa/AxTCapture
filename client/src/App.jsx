@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import LibraryView from './pages/LibraryView';
@@ -21,6 +21,8 @@ export default function App() {
   const [config, setConfig] = useState(null);
   const [notification, setNotification] = useState(null);
   const [isSessionRecording, setIsSessionRecording] = useState(false);
+  const notifyRef = useRef(true);
+  notifyRef.current = config?.clipOptions?.notifyClips !== false;
 
   // Fetch initial data
   const fetchData = async () => {
@@ -59,7 +61,9 @@ export default function App() {
           setConfig(data.config);
         } else if (data.type === 'clip:saved') {
           setClips(prev => [data.payload, ...prev]);
-          showNotification(`🎮 Yeni Klip Kaydedildi: ${data.payload.title}`);
+          if (notifyRef.current) {
+            showNotification(`Yeni klip: ${data.payload.title}`);
+          }
         } else if (data.type === 'screenshot:taken') {
           showNotification(`📸 Ekran Görüntüsü Alındı!`);
         } else if (data.type === 'session:started') {
@@ -275,6 +279,14 @@ export default function App() {
           {activeTab === 'matches' && (
             <MatchesView
               matches={matches}
+              onDeleteMatch={async (id) => {
+                await fetch(`/api/matches/${id}`, { method: 'DELETE' });
+                setMatches((prev) => prev.filter((match) => match.id !== id));
+              }}
+              onClearMatches={async () => {
+                await fetch('/api/matches', { method: 'DELETE' });
+                setMatches([]);
+              }}
             />
           )}
 

@@ -4,6 +4,10 @@ import {
   ArrowUpRight, 
   Circle, 
   Minus, 
+  Square,
+  Type,
+  SunMedium,
+  Hash,
   RotateCcw, 
   Trash2, 
   Eye, 
@@ -13,7 +17,9 @@ import {
 export default function TelestratorCanvas({ videoRef, isPaused }) {
   const canvasRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
-  const [tool, setTool] = useState('arrow'); // 'pen' | 'arrow' | 'circle' | 'line'
+  const [tool, setTool] = useState('arrow');
+  const [label, setLabel] = useState('Buradan');
+  const [marker, setMarker] = useState(1);
   const [color, setColor] = useState('#facc15'); // Neon yellow default
   const [lineWidth, setLineWidth] = useState(3);
   const [elements, setElements] = useState([]);
@@ -81,11 +87,35 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
       ctx.beginPath();
       ctx.arc(el.x1, el.y1, radius, 0, 2 * Math.PI);
       ctx.stroke();
-    } else if (el.tool === 'line') {
+    } else if (el.tool === 'line' || el.tool === 'dashed') {
       ctx.beginPath();
+      ctx.setLineDash(el.tool === 'dashed' ? [8, 6] : []);
       ctx.moveTo(el.x1, el.y1);
       ctx.lineTo(el.x2, el.y2);
       ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (el.tool === 'rect') {
+      ctx.strokeRect(el.x1, el.y1, el.x2 - el.x1, el.y2 - el.y1);
+    } else if (el.tool === 'spotlight') {
+      const radius = Math.sqrt(Math.pow(el.x2 - el.x1, 2) + Math.pow(el.y2 - el.y1, 2));
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.arc(el.x1, el.y1, radius, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.stroke();
+    } else if (el.tool === 'text') {
+      ctx.font = `700 ${16 + el.width * 2}px sans-serif`;
+      ctx.fillText(el.text || '', el.x1, el.y1);
+    } else if (el.tool === 'number') {
+      ctx.beginPath();
+      ctx.arc(el.x1, el.y1, 14, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(el.marker || 1), el.x1, el.y1);
     }
   };
 
@@ -122,11 +152,18 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
 
     if (tool === 'pen') {
       setCurrentElement({ tool: 'pen', points: [{ x, y }], color, width: lineWidth });
+    } else if (tool === 'text') {
+      setElements(prev => [...prev, { tool: 'text', x1: x, y1: y, text: label || 'Not', color, width: lineWidth }]);
+      setIsDrawing(false);
+    } else if (tool === 'number') {
+      setElements(prev => [...prev, { tool: 'number', x1: x, y1: y, marker, color, width: lineWidth }]);
+      setMarker((value) => (value % 9) + 1);
+      setIsDrawing(false);
     }
   };
 
   const handleMouseMove = (e) => {
-    if (!isDrawing) return;
+    if (!isDrawing || tool === 'text' || tool === 'number') return;
     const { x, y } = getCanvasCoords(e);
 
     if (tool === 'pen') {
@@ -203,10 +240,62 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
           <button
             onClick={() => setTool('line')}
             className={`p-1.5 rounded-lg transition-colors ${tool === 'line' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
-            title="Görüş Hattı (Line of Sight)"
+            title="Görüş hattı"
           >
             <Minus className="w-4 h-4" />
           </button>
+          <button
+            onClick={() => setTool('dashed')}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'dashed' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            title="Kesik görüş hattı"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setTool('rect')}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'rect' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            title="Alan"
+          >
+            <Square className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setTool('spotlight')}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'spotlight' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            title="Vurgu"
+          >
+            <SunMedium className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setTool('text')}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'text' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            title="Yazı"
+          >
+            <Type className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setTool('number')}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'number' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            title="Numara"
+          >
+            <Hash className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center space-x-1.5 border-r border-slate-700/80 pr-2.5">
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+            placeholder="Yazı"
+          />
+          <input
+            type="range"
+            min="2"
+            max="8"
+            value={lineWidth}
+            onChange={(e) => setLineWidth(Number(e.target.value))}
+            title="Kalınlık"
+          />
         </div>
 
         {/* Color Palette */}
