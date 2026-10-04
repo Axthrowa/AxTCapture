@@ -100,6 +100,35 @@ const IGNORED: &[&str] = &[
     "antigravity.exe",
 ];
 
+pub fn safe_process_name(hwnd: u64) -> String {
+    use windows::Win32::Foundation::{HWND, CloseHandle};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    use windows::core::PWSTR;
+
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as _), Some(&mut pid)) };
+    if pid == 0 { return String::new(); }
+    
+    let handle = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        Ok(h) => h,
+        Err(_) => return String::new(),
+    };
+    
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    let name = unsafe {
+        if QueryFullProcessImageNameW(handle, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut size).is_ok() {
+            let path = String::from_utf16_lossy(&buf[..size as usize]);
+            std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+        } else {
+            String::new()
+        }
+    };
+    let _ = unsafe { CloseHandle(handle) };
+    name
+}
+
 pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
     let foreground = Window::foreground().ok();
     let fg_hwnd = foreground
@@ -110,7 +139,8 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
     let windows = Window::enumerate().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for window in windows {
-        let mut process = window.process_name().unwrap_or_default();
+        let hwnd = window.as_raw_hwnd() as usize as u64;
+        let mut process = safe_process_name(hwnd);
         let key = process.to_lowercase();
         if IGNORED.iter().any(|name| *name == key) || key.starts_with("axtcapture") || key.starts_with("axt capture") {
             continue;
@@ -126,7 +156,6 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
         if area < 320 * 180 {
             continue;
         }
-        let hwnd = window.as_raw_hwnd() as usize as u64;
         let lower_title = title.to_lowercase();
 
         let known_name = extra_name(&key)
