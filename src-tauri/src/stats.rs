@@ -1,5 +1,5 @@
 use serde::Serialize;
-use sysinfo::System;
+
 
 use crate::models::Clip;
 
@@ -14,15 +14,19 @@ pub struct StudioStats {
 }
 
 pub fn collect(clips: &[Clip], youtube_used: u32) -> StudioStats {
-    let mut system = System::new();
-    let pid = sysinfo::get_current_pid().ok();
-    if let Some(pid) = pid {
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+    let mut ram_mb = 0.0;
+    
+    // We remove sysinfo completely to prevent anti-cheat from getting angry.
+    // Use windows GetProcessMemoryInfo instead to get RAM.
+    unsafe {
+        use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        if windows::Win32::System::ProcessStatus::K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb).as_bool() {
+            ram_mb = counters.WorkingSetSize as f64 / 1024.0 / 1024.0;
+        }
     }
-    let ram_mb = pid
-        .and_then(|pid| system.process(pid))
-        .map(|p| p.memory() as f64 / 1024.0 / 1024.0)
-        .unwrap_or(0.0);
     let disk: u64 = clips.iter().filter_map(|c| std::fs::metadata(&c.path).ok()).map(|m| m.len()).sum();
     let mut last7 = [0u32; 7];
     let now = chrono::Local::now();
