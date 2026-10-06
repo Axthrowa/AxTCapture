@@ -1,23 +1,11 @@
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::models::UserSettings;
-
-pub struct Session {
-    stop: Arc<AtomicBool>,
-    tracks: Vec<Track>,
-    overlay: Vec<Arc<AtomicIsize>>,
-}
-
-struct Track {
-    name: String,
-    path: PathBuf,
-    join: Option<std::thread::JoinHandle<()>>,
-}
 
 pub fn mic_test() -> Result<(), String> {
     let path = std::env::temp_dir().join("axt-mic-test.wav");
@@ -45,155 +33,7 @@ pub fn mic_test() -> Result<(), String> {
     Ok(())
 }
 
-pub fn start(user: &UserSettings, hwnd: u64, game_name: &str, video: &Path) -> Session {
-    let stop = Arc::new(AtomicBool::new(false));
-    let stem = video.with_extension("");
-    let mut tracks = Vec::new();
-    let game_pid = process_id(hwnd);
-    if user.audio_game && game_pid != 0 {
-        let g_name = game_name.to_string();
-        push_track(&mut tracks, &stop, &stem, "game", move |path, stop| {
-            let _ = capture_process(game_pid, &g_name, &path, &stop);
-        });
-    }
-    if user.audio_discord {
-        let discord = discord_pid();
-        if discord != 0 {
-            push_track(&mut tracks, &stop, &stem, "discord", move |path, stop| {
-                let _ = capture_process(discord, "discord", &path, &stop);
-            });
-        }
-    }
-    if user.audio_desktop {
-        let exclude = if user.audio_game { game_pid } else if user.audio_discord { discord_pid() } else { 0 };
-        push_track(&mut tracks, &stop, &stem, "desktop", move |path, stop| {
-            if exclude != 0 {
-                let _ = capture_process_mode(exclude, "", true, &path, &stop);
-            }
-            if !path.exists() || std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) < 64 {
-                let _ = capture_endpoint(false, &path, &stop, false, "");
-            }
-        });
-    }
-    if user.audio_mic {
-        let ptt = user.push_to_talk;
-        let key = user.ptt_hotkey.clone();
-        let noise = user.noise_suppression;
-        let mono = user.mono_mic;
-        push_track(&mut tracks, &stop, &stem, "mic", move |path, stop| {
-            let _ = capture_endpoint(true, &path, &stop, ptt, &key);
-            if noise {
-                denoise(&path);
-            }
-            if mono {
-                fold_mono(&path);
-            }
-        });
-    }
-    let overlay = spawn_overlay(user, hwnd, Arc::clone(&stop));
-    Session { stop, tracks, overlay }
-}
-
-#[derive(Clone)]
-struct TrackInfo {
-    name: String,
-    path: PathBuf,
-}
-
-fn push_track<F>(tracks: &mut Vec<Track>, stop: &Arc<AtomicBool>, stem: &Path, name: &str, work: F)
-where
-    F: FnOnce(PathBuf, Arc<AtomicBool>) + Send + 'static,
-{
-    let path = stem.with_extension(format!("{name}.wav"));
-    let stop = Arc::clone(stop);
-    let file = path.clone();
-    let join = std::thread::spawn(move || work(file, stop));
-    tracks.push(Track { name: name.into(), path, join: Some(join) });
-}
-
-impl Session {
-    pub fn finish_mux(mut self, video: &Path, separate: bool) {
-        self.stop.store(true, Ordering::Relaxed);
-        for hwnd in &self.overlay {
-            let handle = hwnd.load(Ordering::Relaxed);
-            if handle != 0 {
-                unsafe { PostMessageW(handle, 0x0010, 0, 0); }
-            }
-        }
-        for track in &mut self.tracks {
-            if let Some(join) = track.join.take() {
-                let _ = join.join();
-            }
-        }
-        let ready: Vec<TrackInfo> = self.tracks.iter().filter(|track| track.path.exists() && std::fs::metadata(&track.path).map(|meta| meta.len()).unwrap_or(0) > 64).map(|track| TrackInfo { name: track.name.clone(), path: track.path.clone() }).collect();
-        if ready.is_empty() || !video.exists() {
-            for track in &ready {
-                let _ = std::fs::remove_file(&track.path);
-            }
-            return;
-        }
-        let mixed = video.with_extension("mux.mp4");
-        let mut command = hidden();
-        command.arg("-y").arg("-i").arg(video);
-        for track in &ready {
-            command.arg("-i").arg(&track.path);
-        }
-        if separate || ready.len() == 1 {
-            command.arg("-map").arg("0:v:0");
-            for index in 1..=ready.len() {
-                command.arg("-map").arg(format!("{index}:a:0"));
-            }
-            command.args(["-c:v", "copy", "-c:a", "aac", "-b:a", "160k"]);
-            for (index, track) in ready.iter().enumerate() {
-                command.args(["-metadata:s:a:".to_string() + &index.to_string(), format!("title={}", track.name)]);
-            }
-        } else {
-            let inputs: Vec<_> = (0..ready.len()).map(|index| format!("[{}:a]", index + 1)).collect();
-            let filter = format!("{}amix=inputs={}:duration=longest:dropout_transition=0[a]", inputs.join(""), ready.len());
-            command.args(["-filter_complex", &filter, "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k"]);
-        }
-        command.arg(&mixed);
-        if command.status().map(|status| status.success()).unwrap_or(false) && mixed.exists() {
-            let _ = std::fs::remove_file(video);
-            let _ = std::fs::rename(&mixed, video);
-        } else {
-            let _ = std::fs::remove_file(&mixed);
-        }
-        for track in &ready {
-            let _ = std::fs::remove_file(&track.path);
-        }
-    }
-}
-
-fn hidden() -> std::process::Command {
-    let mut command = std::process::Command::new("ffmpeg");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    command
-}
-
-fn denoise(path: &Path) {
-    let out = path.with_extension("clean.wav");
-    let ok = hidden().args(["-y", "-i"]).arg(path).args(["-af", "afftdn", "-c:a", "pcm_s16le"]).arg(&out).status().map(|s| s.success()).unwrap_or(false);
-    if ok && out.exists() {
-        let _ = std::fs::remove_file(path);
-        let _ = std::fs::rename(out, path);
-    }
-}
-
-fn fold_mono(path: &Path) {
-    let out = path.with_extension("mono.wav");
-    let ok = hidden().args(["-y", "-i"]).arg(path).args(["-ac", "1", "-c:a", "pcm_s16le"]).arg(&out).status().map(|s| s.success()).unwrap_or(false);
-    if ok && out.exists() {
-        let _ = std::fs::remove_file(path);
-        let _ = std::fs::rename(out, path);
-    }
-}
-
-fn discord_pid() -> u32 {
+pub(crate) fn discord_pid() -> u32 {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::core::BOOL;
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId};
@@ -223,11 +63,7 @@ fn discord_pid() -> u32 {
     state.pid
 }
 
-fn process_name(pid: u32) -> String {
-    String::new() // Not needed anymore, we'll pass the name explicitly
-}
-
-fn process_id(hwnd: u64) -> u32 {
+pub(crate) fn process_id(hwnd: u64) -> u32 {
     if hwnd == 0 {
         return 0;
     }
@@ -236,14 +72,6 @@ fn process_id(hwnd: u64) -> u32 {
         GetWindowThreadProcessId(hwnd as isize, &mut pid);
         pid
     }
-}
-
-fn capture_process(pid: u32, name: &str, path: &Path, stop: &AtomicBool) -> Result<(), String> {
-    capture_process_mode(pid, name, false, path, stop)
-}
-
-fn capture_process_mode(pid: u32, name: &str, exclude: bool, path: &Path, stop: &AtomicBool) -> Result<(), String> {
-    unsafe { capture_wasapi(Some((pid, exclude, name.to_string())), false, path, stop, false, "") }
 }
 
 fn capture_endpoint(mic: bool, path: &Path, stop: &AtomicBool, ptt: bool, key: &str) -> Result<(), String> {
@@ -264,7 +92,7 @@ unsafe fn capture_wasapi(process: Option<(u32, bool, String)>, mic: bool, path: 
     let process_is_some = process.is_some();
     let client = if let Some((pid, exclude, name)) = process {
         let name = name.to_lowercase();
-        if name.is_empty() || name.contains("tslgame") || name.contains("valorant") || name.contains("r5apex") || name.contains("pubg") {
+        if name.is_empty() || name.contains("tslgame") || name.contains("valorant") || name.contains("r5apex") || name.contains("pubg") || name.contains("cs2") || name.contains("counter-strike") || name.contains("league") || name.contains("dota") {
             let flow = if mic { eCapture } else { eRender };
             let fallback = enumerator.GetDefaultAudioEndpoint(flow, eConsole).map_err(|e| e.to_string())?;
             fallback.Activate::<IAudioClient>(CLSCTX_ALL, None).map_err(|e| e.to_string())?
@@ -312,7 +140,7 @@ unsafe fn capture_wasapi(process: Option<(u32, bool, String)>, mic: bool, path: 
     Ok(())
 }
 
-unsafe fn activate_process(pid: u32, exclude: bool) -> Result<windows::Win32::Media::Audio::IAudioClient, String> {
+pub(crate) unsafe fn activate_process(pid: u32, exclude: bool) -> Result<windows::Win32::Media::Audio::IAudioClient, String> {
     use windows::core::{implement, Interface, IUnknown, Ref, HRESULT};
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -321,17 +149,25 @@ unsafe fn activate_process(pid: u32, exclude: bool) -> Result<windows::Win32::Me
     struct Handler {
         slot: std::sync::Arc<std::sync::Mutex<Option<IAudioClient>>>,
         _params: Box<AUDIOCLIENT_ACTIVATION_PARAMS>,
-        _blob: Box<PROPVARIANT>,
+        // ManuallyDrop: PROPVARIANT düşerse PropVariantClear, Rust Box'ını CoTaskMemFree ile
+        // serbest bırakmaya çalışır ve yığın bozulur (0xc0000374).
+        _blob: Box<std::mem::ManuallyDrop<PROPVARIANT>>,
     }
     impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
         fn ActivateCompleted(&self, operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
             unsafe {
-                let mut result = HRESULT(0);
-                let mut unknown: Option<IUnknown> = None;
-                operation.unwrap().GetActivateResult(&mut result, &mut unknown)?;
-                result.ok()?;
-                if let Some(unknown) = unknown {
-                    *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(unknown.cast()?);
+                if let Some(op) = operation.as_ref() {
+                    let mut result = HRESULT(0);
+                    let mut unknown: Option<IUnknown> = None;
+                    if op.GetActivateResult(&mut result, &mut unknown).is_ok() {
+                        if result.is_ok() {
+                            if let Some(unknown) = unknown {
+                                if let Ok(client) = unknown.cast() {
+                                    *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(client);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Ok(())
@@ -346,13 +182,13 @@ unsafe fn activate_process(pid: u32, exclude: bool) -> Result<windows::Win32::Me
             },
         },
     });
-    let mut blob = Box::new(PROPVARIANT::default());
+    let mut blob = Box::new(std::mem::ManuallyDrop::new(PROPVARIANT::default()));
     let inner = std::ops::DerefMut::deref_mut(&mut blob.Anonymous.Anonymous);
     inner.vt = VT_BLOB;
     inner.Anonymous.blob.cbSize = std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32;
     inner.Anonymous.blob.pBlobData = params.as_mut() as *mut _ as *mut u8;
     
-    let blob_ptr = blob.as_ref() as *const PROPVARIANT;
+    let blob_ptr = &**blob as *const PROPVARIANT;
     let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
     let handler: IActivateAudioInterfaceCompletionHandler = Handler {
         slot: std::sync::Arc::clone(&slot),
@@ -424,7 +260,7 @@ fn wav_header(channels: u16, rate: u32, bits: u16, data_bytes: u32) -> Vec<u8> {
     header
 }
 
-fn key_code(key: &str) -> i32 {
+pub(crate) fn key_code(key: &str) -> i32 {
     match key.trim().to_ascii_uppercase().as_str() {
         "F1" => 0x70, "F2" => 0x71, "F3" => 0x72, "F4" => 0x73,
         "F5" => 0x74, "F6" => 0x75, "F7" => 0x76, "F8" => 0x77,
@@ -434,7 +270,7 @@ fn key_code(key: &str) -> i32 {
     }
 }
 
-fn key_down(vk: i32) -> bool {
+pub(crate) fn key_down(vk: i32) -> bool {
     unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
 }
 
@@ -879,16 +715,33 @@ fn read_pad() -> (i16, i16, i16, i16, u16, u8, u8) {
 }
 
 unsafe fn keycap(dc: HDC, x: i32, y: i32, w: i32, h: i32, label: &str, down: bool) {
-    let (bg_color, border_color, text_color) = if down {
-        (COLORREF(0x00FFFFFF), COLORREF(0x00FFFFFF), COLORREF(0x00101014))
+    let (top_bg, bot_bg, border, text_color, y_offset) = if down {
+        // Pressed state: lower, flat, bright
+        (COLORREF(0x00E0E0E0), COLORREF(0x00D0D0D0), COLORREF(0x00FFFFFF), COLORREF(0x00101014), 3)
     } else {
-        (COLORREF(0x0018181C), COLORREF(0x003E3E48), COLORREF(0x00E2E2E8))
+        // Unpressed state: dark top, darker bottom for 3D depth
+        (COLORREF(0x002A2A30), COLORREF(0x00121215), COLORREF(0x003E3E48), COLORREF(0x00FFFFFF), 0)
     };
-    let brush = CreateSolidBrush(bg_color);
-    let pen = CreatePen(PS_SOLID, 1, border_color);
+
+    // Draw bottom/shadow layer first (for 3D effect)
+    if !down {
+        let shadow_brush = CreateSolidBrush(bot_bg);
+        let shadow_pen = CreatePen(PS_SOLID, 1, border);
+        let old_brush = SelectObject(dc, shadow_brush.into());
+        let old_pen = SelectObject(dc, shadow_pen.into());
+        let _ = RoundRect(dc, x, y + 4, x + w, y + h, 8, 8);
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        let _ = DeleteObject(shadow_brush.into());
+        let _ = DeleteObject(shadow_pen.into());
+    }
+
+    // Draw top layer
+    let brush = CreateSolidBrush(top_bg);
+    let pen = CreatePen(PS_SOLID, 1, border);
     let old_brush = SelectObject(dc, brush.into());
     let old_pen = SelectObject(dc, pen.into());
-    let _ = RoundRect(dc, x, y, x + w, y + h, 6, 6);
+    let _ = RoundRect(dc, x, y + y_offset, x + w, y + h - 4 + y_offset, 8, 8);
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);
     let _ = DeleteObject(brush.into());
@@ -897,7 +750,7 @@ unsafe fn keycap(dc: HDC, x: i32, y: i32, w: i32, h: i32, label: &str, down: boo
     if !label.is_empty() {
         SetTextColor(dc, text_color);
         let mut wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut text = RECT { left: x, top: y, right: x + w, bottom: y + h };
+        let mut text = RECT { left: x, top: y + y_offset, right: x + w, bottom: y + h - 4 + y_offset };
         let _ = DrawTextW(dc, &mut wide, &mut text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 }
@@ -944,3 +797,29 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Kayıt sürdükçe ekranda kalan giriş katmanı; düşürülünce pencereler kapanır.
+pub struct OverlayGuard {
+    stop: Arc<AtomicBool>,
+    slots: Vec<Arc<AtomicIsize>>,
+}
+
+pub fn start_overlay(user: &UserSettings, hwnd: u64) -> OverlayGuard {
+    let stop = Arc::new(AtomicBool::new(false));
+    let slots = spawn_overlay(user, hwnd, Arc::clone(&stop));
+    OverlayGuard { stop, slots }
+}
+
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for slot in &self.slots {
+            let handle = slot.load(Ordering::Relaxed);
+            if handle != 0 {
+                unsafe {
+                    PostMessageW(handle, 0x0010, 0, 0);
+                }
+            }
+        }
+    }
+}

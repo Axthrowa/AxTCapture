@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { 
   Sliders, 
   Scissors, 
@@ -376,3 +377,5 @@ export default function VideoEditorView({ clips = [], onSelectClip }) {
     </div>
   );
 }
+
+

@@ -1,28 +1,30 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Local;
 
+use crate::capture::{self, Segment, SEGMENT_SECONDS};
 use crate::games::resolve_target;
 use crate::models::{
     AppSnapshot, Bookmark, Caption, Clip, FeedItem, LiveState, MatchRecord,
-    Scoreboard, UserSettings, default_output_dir,
+    Scoreboard, UserSettings, WindowInfo, default_output_dir,
 };
-use crate::record::{self, Pulse};
 use crate::telemetry::GameEvent;
 
 struct SaveRequest {
-    seconds: u32,
+    before: u32,
+    after: u32,
     title: String,
     event_type: String,
     detail: String,
+    requested: SystemTime,
     reply: Sender<Result<Clip, String>>,
 }
 
@@ -30,11 +32,9 @@ enum Cmd {
     Stop,
     Save(SaveRequest),
     Bookmark(String),
-}
-
-struct Chunk {
-    path: PathBuf,
-    seconds: f64,
+    SessionStart,
+    SessionStop,
+    Restart,
 }
 
 struct Worker {
@@ -52,6 +52,9 @@ pub struct Engine {
     gsi: Mutex<String>,
     open_match: Mutex<Option<MatchRecord>>,
     last_clip: Mutex<HashMap<String, Instant>>,
+    replay_wanted: AtomicBool,
+    /// Kullanıcı tamponu elle kapattıysa otomatik başlatma yapılmaz.
+    paused: AtomicBool,
 }
 
 impl Engine {
@@ -74,6 +77,8 @@ impl Engine {
             gsi: Mutex::new("Oyun verisi bekleniyor".into()),
             open_match: Mutex::new(None),
             last_clip: Mutex::new(HashMap::new()),
+            replay_wanted: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
         }
     }
 
@@ -89,16 +94,26 @@ impl Engine {
     }
 
     pub fn save_settings(&self, next: UserSettings) -> Result<UserSettings, String> {
-        if self.worker.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            return Err("Kayıt sürerken ayar değişmez. Önce kaydı durdur.".into());
-        }
         let root = PathBuf::from(&next.output_dir);
         fs::create_dir_all(root.join("clips")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("buffer")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("shots")).map_err(|e| e.to_string())?;
         crate::games::set_extra(&next.extra_games);
-        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        let previous = std::mem::replace(&mut *self.settings.lock().unwrap_or_else(|e| e.into_inner()), next.clone());
         save_settings_file(&next);
+        if self.worker_alive() {
+            let moved = previous.output_dir != next.output_dir || previous.buffer_storage_mode != next.buffer_storage_mode;
+            let in_session = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode == "session";
+            if moved && !in_session {
+                let wanted = self.replay_wanted.load(Ordering::Relaxed);
+                self.stop()?;
+                if wanted {
+                    self.start_replay()?;
+                }
+            } else if capture_key(&previous) != capture_key(&next) {
+                let _ = self.send(Cmd::Restart);
+            }
+        }
         Ok(next)
     }
 
@@ -107,10 +122,7 @@ impl Engine {
         if let Ok(target) = resolve_target(hwnd) {
             let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             if live.mode == "idle" {
-                live.message = format!(
-                    "{} seçildi. Kayıt yalnızca bu pencereyi alır.",
-                    target.game
-                );
+                live.message = format!("{} seçildi.", target.game);
                 live.game = target.game;
                 live.process = target.process;
                 live.hwnd = target.hwnd;
@@ -126,15 +138,78 @@ impl Engine {
         }
     }
 
+    fn worker_alive(&self) -> bool {
+        self.worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|worker| !worker.handle.is_finished())
+    }
+
+    /// Kayıt döngüsünü gerekiyorsa başlatır; yeni başlatıldıysa true döner.
+    fn ensure_worker(&self) -> bool {
+        let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|worker| !worker.handle.is_finished()) {
+            return false;
+        }
+        if let Some(dead) = guard.take() {
+            let _ = dead.handle.join();
+        }
+        let (tx, rx) = mpsc::channel();
+        let settings = Arc::clone(&self.settings);
+        let clips = Arc::clone(&self.clips);
+        let live = Arc::clone(&self.live);
+        let preferred = Arc::clone(&self.preferred);
+        let root = self.output_root();
+        let handle = thread::Builder::new()
+            .name("axt-capture".into())
+            .spawn(move || capture_worker(rx, settings, clips, live, preferred, root))
+            .expect("kayıt iş parçacığı");
+        *guard = Some(Worker { tx, handle });
+        true
+    }
+
+    fn send(&self, cmd: Cmd) -> Result<(), String> {
+        let guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        let worker = guard.as_ref().ok_or("Kayıt kapalı.")?;
+        worker.tx.send(cmd).map_err(|_| "Kayıt döngüsü kapandı.".to_string())
+    }
+
     pub fn start_replay(&self) -> Result<(), String> {
-        self.spawn(Mode::Replay)
+        self.paused.store(false, Ordering::Relaxed);
+        self.replay_wanted.store(true, Ordering::Relaxed);
+        self.ensure_worker();
+        Ok(())
     }
 
     pub fn start_session(&self) -> Result<(), String> {
-        self.spawn(Mode::Session)
+        if self.live.lock().unwrap_or_else(|e| e.into_inner()).mode == "session" {
+            return Err("Oturum zaten kaydediliyor.".into());
+        }
+        self.ensure_worker();
+        self.send(Cmd::SessionStart)
+    }
+
+    /// Oturumu bitirir; anlık tekrar açıksa tampon çalışmaya devam eder.
+    pub fn stop_session(&self) -> Result<(), String> {
+        if !self.replay_wanted.load(Ordering::Relaxed) {
+            return self.stop();
+        }
+        self.send(Cmd::SessionStop)
+    }
+
+    /// Kullanıcı isteğiyle kapatma: oyun algılansa da kendiliğinden açılmaz.
+    pub fn pause_replay(&self) -> Result<(), String> {
+        self.paused.store(true, Ordering::Relaxed);
+        self.stop()
+    }
+
+    pub fn replay_enabled(&self) -> bool {
+        self.replay_wanted.load(Ordering::Relaxed) && self.worker_alive()
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.replay_wanted.store(false, Ordering::Relaxed);
         let worker = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(worker) = worker else {
             return Ok(());
@@ -145,37 +220,14 @@ impl Engine {
     }
 
     pub fn save_clip(&self, seconds: u32) -> Result<Clip, String> {
-        let tx = {
-            let guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_ref()
-                .map(|w| w.tx.clone())
-                .ok_or("Anlık tekrar kapalı. Önce tekrar arabelleğini aç.")?
-        };
-        let (reply_tx, reply_rx) = mpsc::channel();
-        tx.send(Cmd::Save(SaveRequest {
-            seconds,
-            title: String::new(),
-            event_type: "manual".into(),
-            detail: String::new(),
-            reply: reply_tx,
-        }))
-        .map_err(|_| "Kayıt döngüsü kapandı.".to_string())?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(8))
-            .map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())?
+        self.save_labeled(seconds, 0, String::new(), "manual".into(), String::new())
     }
 
     pub fn bookmark(&self, label: String) -> Result<(), String> {
-        let tx = {
-            let guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_ref()
-                .map(|w| w.tx.clone())
-                .ok_or("Yer imi için oturum kaydı açık olmalı.")?
-        };
-        tx.send(Cmd::Bookmark(label))
-            .map_err(|_| "Kayıt döngüsü kapandı.".to_string())
+        if self.live.lock().unwrap_or_else(|e| e.into_inner()).mode != "session" {
+            return Err("Yer imi için oturum kaydı açık olmalı.".into());
+        }
+        self.send(Cmd::Bookmark(label))
     }
 
     pub fn screenshot(&self) -> Result<Clip, String> {
@@ -183,14 +235,13 @@ impl Engine {
         if !settings.screenshots_enabled {
             return Err("Ekran görüntüsü ayarlardan kapalı.".into());
         }
-        let game = resolve_target(*self.preferred.lock().unwrap_or_else(|e| e.into_inner()))
-            .map(|w| w.game)
-            .unwrap_or_else(|_| "Ekran".into());
+        let target = pick_target(&settings, *self.preferred.lock().unwrap_or_else(|e| e.into_inner()));
         let id = new_id();
         let path = PathBuf::from(&settings.output_dir)
             .join("shots")
-            .join(format!("{id}.png"));
-        record::capture_screenshot(settings.monitor_index, &path, settings.capture_cursor)?;
+            .join(format!("{id}.jpg"));
+        capture::screenshot(&settings, target.hwnd, &path)?;
+        let game = target.game;
         let clip = Clip {
             id,
             title: format!("{game} ekran görüntüsü"),
@@ -208,8 +259,7 @@ impl Engine {
             uploaded: false,
             thumbnail_path: path.to_string_lossy().to_string(),
         };
-        self.push_clip(clip.clone());
-        Ok(clip)
+        Ok(self.push_clip(clip))
     }
 
     pub fn trim(&self, id: String, start: f64, end: f64) -> Result<Clip, String> {
@@ -278,15 +328,17 @@ impl Engine {
             uploaded: false,
             thumbnail_path: String::new(),
         };
-        self.push_clip(clip.clone());
-        Ok(clip)
+        Ok(self.push_clip(clip))
     }
 
     pub fn delete_clip(&self, id: &str) -> Result<(), String> {
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(index) = clips.iter().position(|c| c.id == id) {
             let clip = clips.remove(index);
-            let _ = fs::remove_file(clip.path);
+            let _ = fs::remove_file(&clip.path);
+            if clip.kind != "screenshot" && !clip.thumbnail_path.is_empty() {
+                let _ = fs::remove_file(&clip.thumbnail_path);
+            }
             save_clips(&self.output_root(), &clips);
         }
         Ok(())
@@ -296,36 +348,8 @@ impl Engine {
         PathBuf::from(&self.settings.lock().unwrap_or_else(|e| e.into_inner()).output_dir)
     }
 
-    fn push_clip(&self, mut clip: Clip) {
-        if clip.kind != "screenshot" && clip.thumbnail_path.is_empty() {
-            if let Some(thumb) = make_thumbnail(Path::new(&clip.path)) {
-                clip.thumbnail_path = thumb.to_string_lossy().to_string();
-            }
-        }
-        self.finish_clip(&clip);
-        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
-        clips.insert(0, clip);
-        save_clips(&self.output_root(), &clips);
-    }
-
-    fn finish_clip(&self, clip: &Clip) {
-        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if settings.allow_sounds && !settings.streamer_mode && sound_for(&settings, clip) {
-            beep();
-        }
-        if settings.copy_on_save {
-            copy_text(&clip.path);
-        }
-        if !settings.sync_dir.trim().is_empty() {
-            let dest_dir = PathBuf::from(&settings.sync_dir);
-            let _ = fs::create_dir_all(&dest_dir);
-            let name = Path::new(&clip.path)
-                .file_name()
-                .map(|name| dest_dir.join(name));
-            if let Some(dest) = name {
-                let _ = fs::copy(&clip.path, dest);
-            }
-        }
+    fn push_clip(&self, clip: Clip) -> Clip {
+        store_clip(&self.settings, &self.clips, &self.output_root(), clip)
     }
 
     pub fn set_coach_note(&self, id: &str, note: String) -> Result<(), String> {
@@ -375,8 +399,7 @@ impl Engine {
             uploaded: false,
             thumbnail_path: String::new(),
         };
-        self.push_clip(clip.clone());
-        clip
+        self.push_clip(clip)
     }
 
     pub fn toggle_favorite(&self, id: &str) -> Result<Clip, String> {
@@ -486,8 +509,7 @@ impl Engine {
             uploaded: false,
             thumbnail_path: String::new(),
         };
-        self.push_clip(clip.clone());
-        Ok(clip)
+        Ok(self.push_clip(clip))
     }
 
     pub fn ingest(&self, event: GameEvent) -> Option<Clip> {
@@ -552,31 +574,28 @@ impl Engine {
             }
         }
         if !self.clip_allowed(&settings, &event) {
-            if settings.auto_buffer && event.in_match && self.worker.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            if settings.auto_buffer && event.in_match && !self.paused.load(Ordering::Relaxed) && !self.worker_alive() {
                 let _ = self.start_for_mode(&settings);
             }
             return None;
         }
-        if self.worker.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-            if settings.auto_buffer {
+        if !self.worker_alive() {
+            if settings.auto_buffer && !self.paused.load(Ordering::Relaxed) {
                 let _ = self.start_for_mode(&settings);
             }
             return None;
         }
         let mode = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
         if mode == "session" {
-            let _ = self.bookmark(event.title);
-            self.mark_clipped(&event.kind);
-            self.add_highlight();
-            return None;
+            let _ = self.bookmark(event.title.clone());
         }
         self.mark_clipped(&event.kind);
-        let seconds = if event.source == "manual" {
-            event.seconds.max(5)
+        let (before, after) = if event.source == "manual" {
+            (event.seconds.max(5), 0)
         } else {
-            settings.pre_roll_seconds.saturating_add(settings.post_roll_seconds).max(8)
+            (settings.pre_roll_seconds.max(3), settings.post_roll_seconds.min(30))
         };
-        match self.save_labeled(seconds, event.title, event.kind, event.detail) {
+        match self.save_labeled(before, after, event.title, event.kind, event.detail) {
             Ok(clip) => {
                 self.add_highlight();
                 Some(clip)
@@ -648,15 +667,9 @@ impl Engine {
                 hwnd: 0,
             }));
         }
-        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let id = new_id();
-        let path = PathBuf::from(&settings.output_dir).join("clips").join(format!("{id}.mp4"));
-        record::record_for(0, "Ekran", &settings, &path, Duration::from_secs(2), || crate::record::Pulse::Continue)?;
-        Ok(Some(self.adopt_file(
-            path.to_string_lossy().to_string(),
-            format!("İşaret · {label}"),
-            if game == "Oyun" { "Counter-Strike 2".into() } else { game },
-        )))
+        self.start_replay()?;
+        let _ = (game, map, kills, deaths, assists, headshots, seconds);
+        Err("Anlık tekrar şimdi açıldı. Birkaç saniye sonra tekrar dene.".into())
     }
 
     fn clip_allowed(&self, settings: &UserSettings, event: &GameEvent) -> bool {
@@ -739,7 +752,7 @@ impl Engine {
                 }
             }
         }
-        if open.is_none() && event.in_match {
+        if open.is_none() && event.in_match && event.source != "pencere" {
             *open = Some(MatchRecord {
                 id: new_id(),
                 game: event.game.clone(),
@@ -802,155 +815,150 @@ impl Engine {
         save_matches(&root, &matches);
     }
 
-    fn save_labeled(&self, seconds: u32, title: String, event_type: String, detail: String) -> Result<Clip, String> {
-        let tx = {
-            let guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().map(|worker| worker.tx.clone()).ok_or("Tekrar kapalı")?
-        };
+    fn save_labeled(&self, before: u32, after: u32, title: String, event_type: String, detail: String) -> Result<Clip, String> {
+        self.paused.store(false, Ordering::Relaxed);
+        self.replay_wanted.store(true, Ordering::Relaxed);
+        if self.ensure_worker() {
+            return Err("Anlık tekrar şimdi açıldı. Birkaç saniye sonra tekrar klip al.".into());
+        }
+        let buffer = self.settings.lock().unwrap_or_else(|e| e.into_inner()).buffer_seconds.max(15);
         let (reply_tx, reply_rx) = mpsc::channel();
-        tx.send(Cmd::Save(SaveRequest {
-            seconds,
+        self.send(Cmd::Save(SaveRequest {
+            before: before.clamp(3, buffer),
+            after,
             title,
             event_type,
             detail,
+            requested: SystemTime::now(),
             reply: reply_tx,
-        }))
-        .map_err(|_| "Kayıt döngüsü kapandı.".to_string())?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(8))
-            .map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())?
+        }))?;
+        let clip = reply_rx
+            .recv_timeout(Duration::from_secs(after as u64 + 40))
+            .map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())??;
+        Ok(self.push_clip(clip))
     }
+}
 
-    fn spawn(&self, mode: Mode) -> Result<(), String> {
-        if self.worker.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            return Err("Zaten bir kayıt açık.".into());
+/// Kayıt ayarlarından hattı yeniden başlatmayı gerektirenler.
+fn capture_key(s: &UserSettings) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        s.fps, s.bitrate_mbps, s.cq, s.encoder, s.use_av1, s.resolution, s.aspect_mode,
+        s.capture_cursor, s.watermark, s.watermark_position, s.monitor_index,
+        s.force_window_capture, s.advanced_window, s.audio_game, s.audio_desktop,
+        s.audio_discord, s.audio_mic, s.audio_separate, s.push_to_talk, s.ptt_hotkey,
+        s.overlay_inputs, s.buffer_seconds
+    )
+}
+
+/// Kaydı kütüphaneye ekler: küçük resim, süre, ses/kopyalama/eşitleme ve kalıcı liste.
+fn store_clip(settings: &Mutex<UserSettings>, clips: &Mutex<Vec<Clip>>, root: &Path, mut clip: Clip) -> Clip {
+    if clip.kind != "screenshot" {
+        let path = Path::new(&clip.path);
+        if clip.thumbnail_path.is_empty() {
+            if let Some(thumb) = capture::thumbnail(path) {
+                clip.thumbnail_path = thumb.to_string_lossy().to_string();
+            }
         }
-        let (tx, rx) = mpsc::channel();
-        let settings = Arc::clone(&self.settings);
-        let clips = Arc::clone(&self.clips);
-        let live = Arc::clone(&self.live);
-        let preferred = Arc::clone(&self.preferred);
-        let root = self.output_root();
-        let handle = thread::spawn(move || worker(mode, rx, settings, clips, live, preferred, root));
-        *self.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(Worker { tx, handle });
-        Ok(())
+        if clip.duration_secs <= 0.0 {
+            clip.duration_secs = capture::probe_duration(path).unwrap_or(0.0);
+        }
+    }
+    let settings = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    after_save(&settings, &clip);
+    let mut list = clips.lock().unwrap_or_else(|e| e.into_inner());
+    list.insert(0, clip.clone());
+    save_clips(root, &list);
+    clip
+}
+
+fn after_save(settings: &UserSettings, clip: &Clip) {
+    if settings.allow_sounds && !settings.streamer_mode && sound_for(settings, clip) {
+        beep();
+    }
+    if settings.copy_on_save {
+        copy_text(&clip.path);
+    }
+    if !settings.sync_dir.trim().is_empty() {
+        let dest_dir = PathBuf::from(&settings.sync_dir);
+        let _ = fs::create_dir_all(&dest_dir);
+        if let Some(dest) = Path::new(&clip.path).file_name().map(|name| dest_dir.join(name)) {
+            let _ = fs::copy(&clip.path, dest);
+        }
     }
 }
 
-enum Mode {
-    Replay,
-    Session,
+struct SessionState {
+    start: (u32, u32),
+    started: Instant,
+    bookmarks: Vec<Bookmark>,
 }
 
-fn worker(
-    mode: Mode,
-    rx: Receiver<Cmd>,
-    settings: Arc<Mutex<UserSettings>>,
-    clips: Arc<Mutex<Vec<Clip>>>,
-    live: Arc<Mutex<LiveState>>,
-    preferred: Arc<Mutex<u64>>,
-    root: PathBuf,
-) {
-    match mode {
-        Mode::Replay => replay_worker(rx, settings, clips, live, preferred, root),
-        Mode::Session => session_worker(rx, settings, clips, live, preferred, root),
+struct PendingSave {
+    request: SaveRequest,
+    due: Instant,
+    mark: Option<(u32, u32)>,
+    marked_at: Option<Instant>,
+}
+
+struct ClosingSession {
+    state: SessionState,
+    end: Option<(u32, u32)>,
+    marked_at: Instant,
+}
+
+fn desktop_target() -> WindowInfo {
+    WindowInfo {
+        hwnd: 0,
+        title: "Masaüstü".into(),
+        process: String::new(),
+        game: "Masaüstü".into(),
+        known: false,
+        foreground: true,
     }
 }
 
-fn replay_worker(
-    rx: Receiver<Cmd>,
-    settings: Arc<Mutex<UserSettings>>,
-    clips: Arc<Mutex<Vec<Clip>>>,
-    live: Arc<Mutex<LiveState>>,
-    preferred: Arc<Mutex<u64>>,
-    root: PathBuf,
-) {
-    let buffer_dir = if settings.lock().unwrap_or_else(|e| e.into_inner()).buffer_storage_mode == "ram" {
+/// Kaydedilecek hedef: bilinen bir oyun varsa o, pencere modunda kullanıcının seçtiği pencere,
+/// yoksa masaüstü (birincil monitör).
+fn pick_target(user: &UserSettings, preferred: u64) -> WindowInfo {
+    resolve_target(preferred)
+        .ok()
+        .filter(|target| target.known || (preferred != 0 && capture::window_mode(user)))
+        .or_else(|| resolve_target(0).ok())
+        .unwrap_or_else(desktop_target)
+}
+
+fn encoder_label(encoder: &str) -> &'static str {
+    match encoder {
+        "av1_nvenc" => "NVENC AV1",
+        "hevc_nvenc" => "NVENC HEVC",
+        "h264_nvenc" => "NVENC H.264",
+        "av1_amf" => "AMF AV1",
+        "hevc_amf" => "AMF HEVC",
+        "h264_amf" => "AMF H.264",
+        "av1_qsv" => "QSV AV1",
+        "hevc_qsv" => "QSV HEVC",
+        "h264_qsv" => "QSV H.264",
+        _ => "x264 (CPU)",
+    }
+}
+
+fn with_live(live: &Mutex<LiveState>, edit: impl FnOnce(&mut LiveState)) {
+    let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
+    edit(&mut state);
+}
+
+fn buffer_dir(user: &UserSettings, root: &Path) -> PathBuf {
+    if user.buffer_storage_mode == "ram" {
         std::env::temp_dir().join("axt_buffer")
     } else {
         root.join("buffer")
-    };
-    let _ = fs::create_dir_all(&buffer_dir);
-    clear_dir(&buffer_dir);
-    {
-        let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-        state.mode = "replay".into();
-        state.buffer_seconds = 0;
-        state.message = "Anlık tekrar açık. Yalnızca oyun penceresi kaydediliyor.".into();
     }
-    let mut chunks: Vec<Chunk> = Vec::new();
-    let mut index = 0u32;
-    loop {
-        let mut parked: Option<Cmd> = None;
-        let user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let hwnd = *preferred.lock().unwrap_or_else(|e| e.into_inner());
-        let target = resolve_target(hwnd).unwrap_or_else(|_| crate::models::WindowInfo {
-            hwnd: 0,
-            title: "Seçili ekran".into(),
-            process: String::new(),
-            game: "Seçili ekran".into(),
-            known: false,
-            foreground: true,
-        });
-        {
-            let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-            state.game = target.game.clone();
-            state.process = target.process.clone();
-            state.hwnd = target.hwnd;
-        }
-        index += 1;
-        let path = buffer_dir.join(format!("chunk_{index:04}.mp4"));
-        let started = Instant::now();
-        let recorded = record::record_for(target.hwnd, &target.game, &user, &path, Duration::from_secs(4), || {
-            match rx.try_recv() {
-                Ok(Cmd::Bookmark(_)) => Pulse::Continue,
-                Ok(cmd) => {
-                    parked = Some(cmd);
-                    Pulse::End
-                }
-                Err(mpsc::TryRecvError::Empty) => Pulse::Continue,
-                Err(mpsc::TryRecvError::Disconnected) => Pulse::End,
-            }
-        });
-        let seconds = started.elapsed().as_secs_f64();
-        if recorded.is_ok() && path.exists() {
-            chunks.push(Chunk { path, seconds });
-            let keep = user.buffer_seconds.max(15) as f64;
-            let mut total: f64 = chunks.iter().map(|c| c.seconds).sum();
-            while total > keep + 4.0 && chunks.len() > 1 {
-                if let Some(old) = chunks.first() {
-                    let _ = fs::remove_file(&old.path);
-                    total -= old.seconds;
-                    chunks.remove(0);
-                }
-            }
-            let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-            state.buffer_seconds = total.min(keep) as u32;
-            state.message = format!(
-                "{} · son {:.0} sn hazır",
-                target.game, total.min(keep)
-            );
-        } else if let Err(error) = recorded {
-            let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-            state.message = error;
-        }
-        let stop = matches!(parked, Some(Cmd::Stop));
-        if let Some(Cmd::Save(request)) = parked {
-            let result = export_chunks(&chunks, &request, &target.game, &clips, &root);
-            let _ = request.reply.send(result);
-        }
-        if stop {
-            break;
-        }
-    }
-    clear_dir(&buffer_dir);
-    let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-    state.mode = "idle".into();
-    state.buffer_seconds = 0;
-    state.message = "Anlık tekrar durdu.".into();
 }
 
-fn session_worker(
+/// Anlık tekrar + oturum kaydı döngüsü. Tek ffmpeg hattı sürekli segment yazar;
+/// klip ve oturumlar bu segmentlerden yeniden kodlamadan çıkarılır.
+fn capture_worker(
     rx: Receiver<Cmd>,
     settings: Arc<Mutex<UserSettings>>,
     clips: Arc<Mutex<Vec<Clip>>>,
@@ -958,131 +966,321 @@ fn session_worker(
     preferred: Arc<Mutex<u64>>,
     root: PathBuf,
 ) {
-    let user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let hwnd = *preferred.lock().unwrap_or_else(|e| e.into_inner());
-    let target = resolve_target(hwnd).unwrap_or_else(|_| crate::models::WindowInfo {
-        hwnd: 0,
-        title: "Seçili ekran".into(),
-        process: String::new(),
-        game: "Seçili ekran".into(),
-        known: false,
-        foreground: true,
+    let mut user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let dir = buffer_dir(&user, &root);
+    let _ = fs::create_dir_all(&dir);
+    clear_dir(&dir);
+    with_live(&live, |state| {
+        state.mode = "replay".into();
+        state.buffer_seconds = 0;
+        state.message = "Anlık tekrar başlatılıyor…".into();
     });
-    let id = new_id();
-    let path = root.join("clips").join(format!("{id}.mp4"));
-    let _ = fs::create_dir_all(path.parent().unwrap());
-    let bookmarks = Arc::new(Mutex::new(Vec::<Bookmark>::new()));
-    {
-        let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-        state.mode = "session".into();
-        state.game = target.game.clone();
-        state.process = target.process.clone();
-        state.hwnd = target.hwnd;
-        state.session_seconds = 0;
-        state.bookmarks.clear();
-        state.message = format!("{} oturumu kaydediliyor.", target.game);
-    }
-    let started = Instant::now();
-    let marks = Arc::clone(&bookmarks);
-    let live_tick = Arc::clone(&live);
-    let game_name = target.game.clone();
-    let recorded = record::record_for(target.hwnd, &game_name, &user, &path, Duration::from_secs(60 * 60 * 6), || {
-        let elapsed = started.elapsed().as_secs();
-        if let Ok(mut state) = live_tick.lock() {
-            state.session_seconds = elapsed as u32;
-        }
-        match rx.try_recv() {
-            Ok(Cmd::Bookmark(label)) => {
-                let mark = Bookmark {
-                    label,
-                    seconds: started.elapsed().as_secs_f64(),
-                };
-                if let Ok(mut state) = live_tick.lock() {
-                    state.bookmarks.push(mark.clone());
+
+    let mut generation = 0u32;
+    let mut pipeline: Option<capture::Pipeline> = None;
+    let mut failures = 0u32;
+    let mut retry_at = Instant::now();
+    let mut fallback_encoder: Option<&'static str> = None;
+    let mut pending: Vec<PendingSave> = Vec::new();
+    let mut session: Option<SessionState> = None;
+    let mut closing: Option<ClosingSession> = None;
+    let mut restart_requested = false;
+    let mut last_target_check = Instant::now();
+    let mut game = String::from("Masaüstü");
+
+    'run: loop {
+        loop {
+            match rx.try_recv() {
+                Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => break 'run,
+                Err(TryRecvError::Empty) => break,
+                Ok(Cmd::Save(request)) => {
+                    let due = Instant::now() + Duration::from_secs(request.after as u64);
+                    pending.push(PendingSave { request, due, mark: None, marked_at: None });
                 }
-                marks.lock().unwrap_or_else(|e| e.into_inner()).push(mark);
-                Pulse::Continue
+                Ok(Cmd::Bookmark(label)) => {
+                    if let Some(state) = session.as_mut() {
+                        let mark = Bookmark { label, seconds: state.started.elapsed().as_secs_f64() };
+                        with_live(&live, |s| s.bookmarks.push(mark.clone()));
+                        state.bookmarks.push(mark);
+                    }
+                }
+                Ok(Cmd::SessionStart) => {
+                    if session.is_none() && closing.is_none() {
+                        let segs = capture::list_segments(&dir);
+                        let start = match pipeline.as_ref() {
+                            Some(p) => segs
+                                .iter()
+                                .filter(|s| s.generation == p.generation)
+                                .last()
+                                .map(Segment::key)
+                                .unwrap_or((p.generation, 0)),
+                            None => (generation + 1, 0),
+                        };
+                        session = Some(SessionState { start, started: Instant::now(), bookmarks: Vec::new() });
+                        let name = game.clone();
+                        with_live(&live, |s| {
+                            s.mode = "session".into();
+                            s.session_seconds = 0;
+                            s.bookmarks.clear();
+                            s.message = format!("{name} oturumu kaydediliyor.");
+                        });
+                    }
+                }
+                Ok(Cmd::SessionStop) => {
+                    if let Some(state) = session.take() {
+                        closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                        with_live(&live, |s| {
+                            s.mode = "replay".into();
+                            s.message = "Oturum dosyası hazırlanıyor…".into();
+                        });
+                    }
+                }
+                Ok(Cmd::Restart) => restart_requested = true,
             }
-            Ok(Cmd::Stop) | Err(mpsc::TryRecvError::Disconnected) => Pulse::End,
-            Ok(Cmd::Save(request)) => {
-                let _ = request.reply.send(Err("Oturum kaydında anlık klip yerine yer imi kullan.".into()));
-                Pulse::Continue
+        }
+
+        if restart_requested && session.is_none() && closing.is_none() && pending.is_empty() {
+            restart_requested = false;
+            user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            fallback_encoder = None;
+            failures = 0;
+            pipeline = None;
+            retry_at = Instant::now();
+        }
+
+        // Hat sağlığı: ffmpeg düştüyse yeniden kur, donanım kodlayıcı açılmıyorsa yazılıma geç.
+        let crashed = pipeline.as_mut().map(|p| !p.running()).unwrap_or(false);
+        if crashed {
+            if let Some(p) = pipeline.take() {
+                let error = p.error_tail();
+                let quick = p.started.elapsed() < Duration::from_secs(8);
+                let encoder = p.encoder;
+                drop(p);
+                failures = if quick { failures + 1 } else { 0 };
+                let message = if failures >= 2 && encoder != "libx264" {
+                    fallback_encoder = Some("libx264");
+                    failures = 0;
+                    format!("{} açılamadı, yazılım kodlayıcıya geçildi. ({error})", encoder_label(encoder))
+                } else {
+                    format!("Kayıt hattı yeniden başlatılıyor: {error}")
+                };
+                with_live(&live, |s| s.message = message);
+                retry_at = Instant::now() + Duration::from_secs(if quick { 3 } else { 1 });
             }
-            Err(mpsc::TryRecvError::Empty) => Pulse::Continue,
+        }
+
+        // Yeni bir oyun açıldıysa (veya yakalanan pencere kapandıysa) hattı ona taşı.
+        if pipeline.is_some()
+            && session.is_none()
+            && closing.is_none()
+            && pending.is_empty()
+            && last_target_check.elapsed() > Duration::from_secs(2)
+        {
+            last_target_check = Instant::now();
+            let current = pipeline.as_ref().map(|p| p.hwnd).unwrap_or(0);
+            let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
+            let next = pick_target(&user, wanted);
+            let lost = current != 0 && !capture::window_alive(current);
+            if next.hwnd != current && (next.known || lost) {
+                pipeline = None;
+                retry_at = Instant::now();
+            }
+        }
+
+        if pipeline.is_none() && Instant::now() >= retry_at {
+            let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
+            let target = pick_target(&user, wanted);
+            generation += 1;
+            let encoder = fallback_encoder.unwrap_or_else(|| capture::pick_encoder(&user));
+            match capture::Pipeline::start(&user, &target, &dir, generation, encoder) {
+                Ok(p) => {
+                    game = target.game.clone();
+                    let message = format!(
+                        "{} · anlık tekrar açık · {} · {}x{}",
+                        target.game,
+                        encoder_label(encoder),
+                        p.width,
+                        p.height
+                    );
+                    let in_session = session.is_some();
+                    with_live(&live, |s| {
+                        s.game = target.game.clone();
+                        s.process = target.process.clone();
+                        s.hwnd = target.hwnd;
+                        if !in_session {
+                            s.message = message;
+                        }
+                    });
+                    pipeline = Some(p);
+                }
+                Err(error) => {
+                    failures += 1;
+                    retry_at = Instant::now() + Duration::from_secs(3);
+                    with_live(&live, |s| s.message = error);
+                }
+            }
+        }
+
+        let segs = capture::list_segments(&dir);
+        let current_generation = pipeline.as_ref().map(|p| p.generation);
+        let live_key = current_generation.map(|generation| {
+            segs.iter()
+                .filter(|s| s.generation == generation)
+                .last()
+                .map(Segment::key)
+                .unwrap_or((generation, 0))
+        });
+        let closed = |mark: (u32, u32)| {
+            segs.iter().any(|s| s.key() > mark) || current_generation != Some(mark.0)
+        };
+
+        // Bekleyen klipler: olay sonrası süre dolunca, o anki segment kapanınca dışa aktar.
+        let now = Instant::now();
+        let mut index = 0;
+        while index < pending.len() {
+            let item = &mut pending[index];
+            if now < item.due {
+                index += 1;
+                continue;
+            }
+            if item.mark.is_none() {
+                item.mark = live_key.or_else(|| segs.last().map(Segment::key));
+                item.marked_at = Some(now);
+            }
+            let ready = match item.mark {
+                None => true,
+                Some(mark) => {
+                    closed(mark)
+                        || item
+                            .marked_at
+                            .is_some_and(|t| t.elapsed() > Duration::from_secs(SEGMENT_SECONDS as u64 + 4))
+                }
+            };
+            if !ready {
+                index += 1;
+                continue;
+            }
+            let item = pending.remove(index);
+            let result = match item.mark {
+                Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &root),
+                None => Err("Tampon henüz boş. Birkaç saniye bekle.".into()),
+            };
+            let _ = item.request.reply.send(result);
+        }
+
+        let mut finished: Option<ClosingSession> = None;
+        if let Some(close) = closing.as_mut() {
+            if close.end.is_none() {
+                close.end = live_key.or_else(|| segs.last().map(Segment::key));
+                close.marked_at = Instant::now();
+            }
+            let ready = close.end.map_or(true, closed) || close.marked_at.elapsed() > Duration::from_secs(8);
+            if ready {
+                finished = closing.take();
+            }
+        }
+        if let Some(close) = finished {
+            finish_session(&segs, close.state, close.end, &game, &settings, &clips, &live, &root);
+        }
+
+        // Tampon sınırı: oturum ve bekleyen klip parçalarına dokunma.
+        if pending.is_empty() {
+            let keep = (user.buffer_seconds.clamp(15, 1200) / SEGMENT_SECONDS + 3) as usize;
+            let protect = session
+                .as_ref()
+                .map(|s| s.start)
+                .into_iter()
+                .chain(closing.as_ref().map(|c| c.state.start))
+                .min();
+            if segs.len() > keep {
+                for segment in &segs[..segs.len() - keep] {
+                    if protect.map_or(true, |p| segment.key() < p) {
+                        let _ = fs::remove_file(&segment.path);
+                    }
+                }
+            }
+        }
+
+        {
+            let buffered = pipeline.as_ref().map(|p| {
+                let count = segs.iter().filter(|s| s.generation == p.generation).count() as u32;
+                (p.started.elapsed().as_secs() as u32).min(count * SEGMENT_SECONDS)
+            });
+            let session_secs = session.as_ref().map(|s| s.started.elapsed().as_secs() as u32);
+            let limit = user.buffer_seconds;
+            with_live(&live, |s| {
+                s.buffer_seconds = buffered.unwrap_or(0).min(limit);
+                if let Some(secs) = session_secs {
+                    s.session_seconds = secs;
+                }
+            });
+        }
+
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    // Kapanış: ffmpeg'i düzgün durdur, bekleyen işleri bitir, tamponu temizle.
+    drop(pipeline.take());
+    let segs = capture::list_segments(&dir);
+    for item in pending.drain(..) {
+        let result = match item.mark.or_else(|| segs.last().map(Segment::key)) {
+            Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &root),
+            None => Err("Tampon boş.".into()),
+        };
+        let _ = item.request.reply.send(result);
+    }
+    if let Some(close) = closing.take() {
+        finish_session(&segs, close.state, close.end, &game, &settings, &clips, &live, &root);
+    }
+    if let Some(state) = session.take() {
+        finish_session(&segs, state, None, &game, &settings, &clips, &live, &root);
+    }
+    clear_dir(&dir);
+    with_live(&live, |s| {
+        s.mode = "idle".into();
+        s.buffer_seconds = 0;
+        s.session_seconds = 0;
+        s.bookmarks.clear();
+        if !s.message.starts_with("Oturum kaydedildi") {
+            s.message = "Anlık tekrar kapalı.".into();
         }
     });
-    if let Err(error) = recorded {
-        let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-        state.mode = "idle".into();
-        state.message = error;
-        return;
-    }
-    let marks = bookmarks.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let clip = Clip {
-        id,
-        title: format!("{} oturum", game_name),
-        game: game_name,
-        path: path.to_string_lossy().to_string(),
-        created_at: Local::now().to_rfc3339(),
-        thumbnail_path: make_thumbnail(&path).map(|thumb| thumb.to_string_lossy().to_string()).unwrap_or_default(),
-        kind: "session".into(),
-        duration_secs: started.elapsed().as_secs_f64(),
-        bookmarks: marks,
-        event_type: "session".into(),
-        detail: String::new(),
-        favorite: false,
-        captions: Vec::new(),
-        coach_note: String::new(),
-        uploaded: false,
-    };
-    {
-        let mut list = clips.lock().unwrap_or_else(|e| e.into_inner());
-        list.insert(0, clip);
-        save_clips(&root, &list);
-    }
-    let mut state = live.lock().unwrap_or_else(|e| e.into_inner());
-    state.mode = "idle".into();
-    state.session_seconds = 0;
-    state.bookmarks.clear();
-    state.message = "Oturum kütüphaneye eklendi. İzle ve kırp.".into();
 }
 
-fn export_chunks(
-    chunks: &[Chunk],
+fn save_from_segments(
+    segs: &[Segment],
+    mark: (u32, u32),
     request: &SaveRequest,
     game: &str,
-    clips: &Mutex<Vec<Clip>>,
     root: &Path,
 ) -> Result<Clip, String> {
-    if chunks.is_empty() {
-        return Err("Henüz tampon dolmadı. Birkaç saniye bekle.".into());
+    let wanted = request.before + request.after;
+    let mut chosen: Vec<Segment> = segs
+        .iter()
+        .filter(|s| s.generation == mark.0 && s.index <= mark.1)
+        .cloned()
+        .collect();
+    let count = (wanted / SEGMENT_SECONDS + 2) as usize;
+    if chosen.len() > count {
+        chosen.drain(..chosen.len() - count);
     }
-    let mut selected = Vec::new();
-    let mut total = 0.0;
-    for chunk in chunks.iter().rev() {
-        selected.push(chunk);
-        total += chunk.seconds;
-        if total >= request.seconds as f64 {
-            break;
-        }
-    }
-    selected.reverse();
+    let end_time = chosen.last().and_then(Segment::modified).unwrap_or_else(SystemTime::now);
+    let after_press = end_time
+        .duration_since(request.requested)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let from_end = request.before as f64 + after_press;
     let id = new_id();
     let output = root.join("clips").join(format!("{id}.mp4"));
-    let _ = fs::create_dir_all(output.parent().unwrap());
-    if selected.len() == 1 || !ffmpeg_available() {
-        fs::copy(&selected[0].path, &output).map_err(|e| e.to_string())?;
-    } else {
-        concat_copy(selected.iter().map(|c| c.path.as_path()), &output)?;
-    }
-    let clip = Clip {
+    let duration = capture::export(&chosen, &output, Some((from_end, wanted as f64)))?;
+    Ok(Clip {
         id,
         title: if request.title.is_empty() { format!("{game} klip") } else { request.title.clone() },
         game: game.into(),
         path: output.to_string_lossy().to_string(),
         created_at: Local::now().to_rfc3339(),
         kind: "clip".into(),
-        duration_secs: total.min(request.seconds as f64 + 4.0),
+        duration_secs: duration,
         bookmarks: Vec::new(),
         event_type: request.event_type.clone(),
         detail: request.detail.clone(),
@@ -1090,64 +1288,65 @@ fn export_chunks(
         captions: Vec::new(),
         coach_note: String::new(),
         uploaded: false,
-            thumbnail_path: String::new(),
-    };
-    let mut list = clips.lock().unwrap_or_else(|e| e.into_inner());
-    list.insert(0, clip.clone());
-    save_clips(root, &list);
-    Ok(clip)
+        thumbnail_path: String::new(),
+    })
 }
 
-fn concat_copy<'a>(paths: impl Iterator<Item = &'a Path>, output: &Path) -> Result<(), String> {
-    let list_path = output.with_extension("txt");
-    let mut file = File::create(&list_path).map_err(|e| e.to_string())?;
-    for path in paths {
-        let normalized = path.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
-        writeln!(file, "file '{normalized}'").map_err(|e| e.to_string())?;
+#[allow(clippy::too_many_arguments)]
+fn finish_session(
+    segs: &[Segment],
+    state: SessionState,
+    end: Option<(u32, u32)>,
+    game: &str,
+    settings: &Mutex<UserSettings>,
+    clips: &Mutex<Vec<Clip>>,
+    live: &Mutex<LiveState>,
+    root: &Path,
+) {
+    let files: Vec<Segment> = segs
+        .iter()
+        .filter(|s| s.key() >= state.start && end.map_or(true, |e| s.key() <= e))
+        .cloned()
+        .collect();
+    let id = new_id();
+    let output = root.join("clips").join(format!("{id}.mp4"));
+    match capture::export(&files, &output, None) {
+        Ok(duration) => {
+            let clip = Clip {
+                id,
+                title: format!("{game} oturum"),
+                game: game.into(),
+                path: output.to_string_lossy().to_string(),
+                created_at: Local::now().to_rfc3339(),
+                kind: "session".into(),
+                duration_secs: if duration > 0.0 { duration } else { state.started.elapsed().as_secs_f64() },
+                bookmarks: state.bookmarks,
+                event_type: "session".into(),
+                detail: String::new(),
+                favorite: false,
+                captions: Vec::new(),
+                coach_note: String::new(),
+                uploaded: false,
+                thumbnail_path: String::new(),
+            };
+            let stored = store_clip(settings, clips, root, clip);
+            crate::emit("clip-saved", &stored);
+            crate::emit("notice", format!("Oturum kaydedildi: {}", stored.title));
+            with_live(live, |s| {
+                s.session_seconds = 0;
+                s.bookmarks.clear();
+                s.message = "Oturum kaydedildi. Kütüphanede izleyip kırpabilirsin.".into();
+            });
+        }
+        Err(error) => with_live(live, |s| {
+            s.session_seconds = 0;
+            s.message = format!("Oturum kaydedilemedi: {error}");
+        }),
     }
-    let status = hidden_command("ffmpeg")
-        .args([
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            &list_path.to_string_lossy(),
-            "-c",
-            "copy",
-            &output.to_string_lossy(),
-        ])
-        .status()
-        .map_err(|e| format!("ffmpeg bulunamadı: {e}"))?;
-    let _ = fs::remove_file(list_path);
-    if !status.success() {
-        return Err("Parçalar birleştirilemedi.".into());
-    }
-    Ok(())
 }
 
 fn hidden_command(program: &str) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    command
-}
-
-fn make_thumbnail(video: &Path) -> Option<PathBuf> {
-    let thumb = video.with_extension("jpg");
-    let ok = hidden_command("ffmpeg")
-        .args(["-y", "-ss", "0", "-i"])
-        .arg(video)
-        .args(["-frames:v", "1", "-q:v", "3"])
-        .arg(&thumb)
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
-    if ok && thumb.exists() { Some(thumb) } else { None }
+    capture::hidden(program)
 }
 
 fn sound_for(settings: &UserSettings, clip: &Clip) -> bool {
@@ -1262,5 +1461,63 @@ fn clear_dir(dir: &Path) {
         for entry in entries.flatten() {
             let _ = fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    impl Engine {
+        fn for_test(settings: UserSettings) -> Self {
+            let root = PathBuf::from(&settings.output_dir);
+            let _ = fs::create_dir_all(root.join("clips"));
+            Self {
+                settings: Arc::new(Mutex::new(settings)),
+                clips: Arc::new(Mutex::new(Vec::new())),
+                live: Arc::new(Mutex::new(LiveState::default())),
+                preferred: Arc::new(Mutex::new(0)),
+                worker: Mutex::new(None),
+                matches: Arc::new(Mutex::new(Vec::new())),
+                gsi: Mutex::new(String::new()),
+                open_match: Mutex::new(None),
+                last_clip: Mutex::new(HashMap::new()),
+                replay_wanted: AtomicBool::new(false),
+                paused: AtomicBool::new(false),
+            }
+        }
+    }
+
+    /// Gerçek ekran/ses yakalar. `AXT_LIVE_TEST=<klasör>` verilmezse atlanır.
+    #[test]
+    fn replay_clip_and_session_end_to_end() {
+        let Ok(dir) = std::env::var("AXT_LIVE_TEST") else { return };
+        let mut settings = UserSettings::default();
+        settings.output_dir = dir.clone();
+        settings.audio_game = true;
+        settings.audio_mic = std::env::var("AXT_LIVE_MIC").is_ok();
+        settings.allow_sounds = false;
+        settings.encoder = std::env::var("AXT_LIVE_ENCODER").unwrap_or_default();
+        let engine = Engine::for_test(settings);
+        engine.start_replay().unwrap();
+        thread::sleep(Duration::from_secs(14));
+        println!("live: {}", engine.snapshot().live.message);
+        let started = Instant::now();
+        let clip = engine.save_clip(6).expect("klip");
+        println!("clip {} {:.2}s in {:?}", clip.path, clip.duration_secs, started.elapsed());
+        assert!(clip.duration_secs > 4.5 && clip.duration_secs < 9.0, "süre {}", clip.duration_secs);
+        engine.start_session().unwrap();
+        thread::sleep(Duration::from_secs(5));
+        engine.bookmark("test".into()).unwrap();
+        thread::sleep(Duration::from_secs(2));
+        engine.stop_session().unwrap();
+        thread::sleep(Duration::from_secs(5));
+        let session = engine.snapshot().clips.into_iter().find(|c| c.kind == "session").expect("oturum");
+        println!("session {} {:.2}s marks {:?}", session.path, session.duration_secs, session.bookmarks.len());
+        assert!(session.duration_secs > 5.0);
+        let shot = engine.screenshot().expect("ekran görüntüsü");
+        println!("shot {}", shot.path);
+        engine.stop().unwrap();
+        println!("final: {}", engine.snapshot().live.message);
     }
 }

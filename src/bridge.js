@@ -34,7 +34,7 @@ function mapClip(clip) {
 }
 
 function electronConfig(settings = {}) {
-  const encoder = settings.encoder || (settings.useAv1 ? "av1_nvenc" : "hevc_nvenc");
+  const encoder = settings.encoder || (settings.useAv1 ? "av1_nvenc" : "");
   const bitrate = `${settings.bitrateMbps || 30}M`;
   const cq = settings.cq || 23;
   return {
@@ -177,14 +177,18 @@ async function handle(url, init) {
   if (path === "/api/status" || path === "/api/config") {
     return json({
       status: {
-        isActive: live.mode === "replay",
+        isActive: live.mode !== "idle",
+        mode: live.mode || "idle",
+        message: live.message || "",
         activeGame: live.game || null,
         bufferDurationSeconds: live.bufferSeconds || 0,
+        bufferTargetSeconds: settings.bufferSeconds || 60,
+        sessionSeconds: live.sessionSeconds || 0,
         resolution: settings.resolution,
         fps: settings.fps,
-        encoder: settings.useAv1 ? "av1_nvenc" : "hevc_nvenc",
+        encoder: settings.encoder || (settings.useAv1 ? "av1_nvenc" : "otomatik"),
       },
-      gpu: { gpuName: "NVIDIA", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "hevc_nvenc", nvencGen: "Donanım" },
+      gpu: { gpuName: "GPU yakalama", optimalEncoder: settings.encoder || (settings.useAv1 ? "av1_nvenc" : "otomatik"), nvencGen: "Donanım" },
       config: electronConfig(settings),
     });
   }
@@ -220,7 +224,7 @@ async function handle(url, init) {
   if (path === "/api/settings" && method === "GET") return json(electronConfig(settings));
   if (path === "/api/settings" && method === "POST") {
     const bitrate = parseInt(String(body.session?.bitrate || body.video?.bitrate || "30"), 10);
-    const encoder = body.video?.encoder || settings.encoder || "hevc_nvenc";
+    const encoder = body.video?.encoder ?? settings.encoder ?? "";
     const options = body.clipOptions || null;
     const next = {
       ...settings,
@@ -352,22 +356,11 @@ async function handle(url, init) {
   }
   if (path === "/api/sessions") return json(sessions);
   if (path === "/api/session/start") {
-    if (body.resolution || body.fps) {
-      await invoke("save_settings", {
-        settings: {
-          ...settings,
-          resolution: body.resolution || settings.resolution,
-          fps: Number(body.fps || settings.fps),
-          bitrateMbps: parseInt(String(body.bitrate || settings.bitrateMbps), 10) || settings.bitrateMbps,
-          useAv1: body.encoder === "av1_nvenc",
-        },
-      });
-    }
     await invoke("start_session");
     return json({ success: true, status: { isRecording: true } });
   }
   if (path === "/api/session/stop") {
-    await invoke("stop_capture");
+    await invoke("stop_session");
     return json({ success: true, session: sessions[0] || null });
   }
   if (path === "/api/session/bookmark") {
@@ -440,12 +433,12 @@ async function handle(url, init) {
     return json({ success: true });
   }
   if (path === "/api/buffer/start") {
-    await invoke("start_replay");
-    return json({ success: true });
+    const active = await invoke("set_replay", { active: true });
+    return json({ success: true, active });
   }
   if (path === "/api/buffer/stop") {
-    await invoke("stop_capture");
-    return json({ success: true });
+    const active = await invoke("set_replay", { active: false });
+    return json({ success: true, active });
   }
   return json({ error: "yok" }, 404);
 }
@@ -454,7 +447,9 @@ if (tauri()) {
   const nativeFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = typeof input === "string" ? input : input?.url || "";
-    if (url.startsWith("/api") || url.startsWith("/media")) return handle(url, init);
+    if (url.startsWith("/api") || url.startsWith("/media")) {
+      return handle(url, init).catch((error) => json({ success: false, error: String(error?.message || error) }, 500));
+    }
     return nativeFetch(input, init);
   };
   const NativeSocket = window.WebSocket;
@@ -471,6 +466,9 @@ if (tauri()) {
     setTimeout(() => socket.onopen?.(), 0);
     listen("clip-saved", (event) => {
       socket.onmessage?.({ data: JSON.stringify({ type: "clip:saved", payload: mapClip(event.payload) }) });
+    });
+    listen("notice", (event) => {
+      socket.onmessage?.({ data: JSON.stringify({ type: "notice", message: String(event.payload || "") }) });
     });
     return socket;
   };

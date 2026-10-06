@@ -27,7 +27,7 @@ function present(clip) {
 }
 
 function toConfig(settings = {}) {
-  const encoder = settings.useAv1 ? "av1_nvenc" : "hevc_nvenc";
+  const encoder = settings.useAv1 ? "av1_nvenc" : "h264_nvenc";
   const bitrate = `${settings.bitrateMbps || 30}M`;
   return {
     video: {
@@ -269,9 +269,10 @@ export default function App() {
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
       <Navbar
         status={{ activeGame: live.game }}
-        gpu={{ gpuName: "Donanım HEVC", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "hevc_nvenc" }}
+        gpu={{ gpuName: "Donanım", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "h264_nvenc" }}
         activeGame={live.game}
         isSessionRecording={recording}
+        hotkeys={settings}
         onTriggerClip={() => run(() => api.saveClip(settings.clipSeconds || 30), "Klip kaydedildi")}
         onTakeScreenshot={() => run(() => api.screenshot(), "Ekran görüntüsü alındı")}
         onToggleSession={() => run(() => (recording ? api.stop() : api.startSession()), recording ? "Oturum durdu" : "Oturum başladı")}
@@ -344,7 +345,7 @@ export default function App() {
           {activeTab === "settings" && (
             <SettingsView
               config={toConfig(settings)}
-              gpu={{ gpuName: "Oyun penceresi kaydı", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "hevc_nvenc" }}
+              gpu={{ gpuName: "Oyun penceresi kaydı", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "h264_nvenc" }}
               onInstallGsi={() => api.installHooks()}
               onSaveConfig={(form) => run(() => api.saveSettings(fromConfig(form, settings)), "Ayarlar kaydedildi")}
             />

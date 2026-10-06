@@ -21,7 +21,13 @@ const NAV = [
   ]]
 ];
 
-const HOTKEYS = ['F7', 'F8', 'F9', 'F10', 'F11', 'F12'];
+const HOTKEYS = [
+  'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+  'Alt+F8', 'Alt+F9', 'Alt+F10', 'Alt+F12',
+  'Ctrl+F8', 'Ctrl+F9', 'Ctrl+F10',
+  'Shift+F8', 'Shift+F9', 'Shift+F10',
+  'Alt+C', 'Alt+X', 'Alt+Z', 'Alt+S', 'Alt+B',
+];
 
 function Row({ title, text, children }) {
   return (
@@ -71,7 +77,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
     video: {
       resolution: config?.video?.resolution || '1920x1080',
       fps: config?.video?.fps || 60,
-      encoder: config?.video?.encoder || 'hevc_nvenc',
+      encoder: config?.video?.encoder ?? '',
       cq: config?.video?.cq || 23,
       bitrate: config?.video?.bitrate || '30M'
     },
@@ -331,8 +337,20 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
         {section === 'quality' && (
           <>
             <PageTitle title="Quality" text="Manage recording resolution, frames per second, bitrate and more." />
-            <Row title="Video Encoder" text={gpu?.gpuName || 'NVENC'}>
-              <Select value={formData.video.encoder} onChange={(encoder) => setFormData({ ...formData, video: { ...formData.video, encoder } })} options={[{ value: 'av1_nvenc', label: 'AV1 NVENC' }, { value: 'hevc_nvenc', label: 'HEVC NVENC' }, { value: 'h264_nvenc', label: 'H.264 NVENC' }]} />
+            <Row title="Video Encoder" text={gpu?.gpuName || 'Video Kodlayıcı'}>
+              <Select value={formData.video.encoder} onChange={(encoder) => setFormData({ ...formData, video: { ...formData.video, encoder } })} options={[
+                { value: '', label: 'Otomatik (önerilen)' },
+                { value: 'hevc_nvenc', label: 'NVIDIA HEVC (NVENC)' },
+                { value: 'h264_nvenc', label: 'NVIDIA H.264 (NVENC)' },
+                { value: 'av1_nvenc', label: 'NVIDIA AV1 (NVENC)' },
+                { value: 'av1_amf', label: 'AMD AV1 (AMF)' },
+                { value: 'hevc_amf', label: 'AMD HEVC (AMF)' },
+                { value: 'h264_amf', label: 'AMD H.264 (AMF)' },
+                { value: 'av1_qsv', label: 'INTEL AV1 (QSV)' },
+                { value: 'hevc_qsv', label: 'INTEL HEVC (QSV)' },
+                { value: 'h264_qsv', label: 'INTEL H.264 (QSV)' },
+                { value: 'libx264', label: 'Yazılım H.264 (İşlemci / CPU)' }
+              ]} />
             </Row>
             <Row title="Resolution">
               <Select value={formData.video.resolution} onChange={(resolution) => setFormData({ ...formData, video: { ...formData.video, resolution }, session: { ...formData.session, resolution } })} options={['1280x720', '1920x1080', '2560x1440', '3840x2160'].map((value) => ({ value, label: value }))} />

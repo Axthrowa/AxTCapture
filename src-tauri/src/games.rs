@@ -149,13 +149,6 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
         if title.trim().is_empty() {
             continue;
         }
-        let rect = window.rect().ok();
-        let area = rect
-            .map(|r| (r.right - r.left).max(0) as i64 * (r.bottom - r.top).max(0) as i64)
-            .unwrap_or(0);
-        if area < 320 * 180 {
-            continue;
-        }
         let lower_title = title.to_lowercase();
 
         let known_name = extra_name(&key)

@@ -71,7 +71,7 @@ export default function TimelineScrubber({ currentTime, duration, onSeek, events
       >
         {/* Background track fill */}
         <div 
-          className="h-full bg-gradient-to-r from-indigo-500 via-indigo-400 to-cyan-400 rounded-full relative transition-all"
+          className="h-full bg-gradient-to-r from-indigo-500 via-indigo-400 to-cyan-400 rounded-full relative transition-all duration-200 ease-linear"
           style={{ width: `${progressPercent}%` }}
         >
           {/* Thumb handle */}

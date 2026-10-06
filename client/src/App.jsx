@@ -46,6 +46,18 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
+    const poll = setInterval(async () => {
+      try {
+        const [statusRes, sessionRes] = await Promise.all([
+          fetch('/api/status').then(r => r.json()),
+          fetch('/api/session/status').then(r => r.json())
+        ]);
+        if (statusRes.status) setStatus(statusRes.status);
+        setIsSessionRecording(sessionRes.isRecording || false);
+      } catch (e) {
+        // sessiz: bir sonraki turda tekrar dener
+      }
+    }, 1500);
 
     // Setup WebSocket connection
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -59,8 +71,10 @@ export default function App() {
           setStatus(data.status);
           setGpu(data.gpu);
           setConfig(data.config);
+        } else if (data.type === 'notice') {
+          if (data.message) showNotification(data.message);
         } else if (data.type === 'clip:saved') {
-          setClips(prev => [data.payload, ...prev]);
+          setClips(prev => [data.payload, ...prev.filter(c => c.id !== data.payload.id)]);
           if (notifyRef.current) {
             showNotification(`Yeni klip: ${data.payload.title}`);
           }
@@ -82,26 +96,14 @@ export default function App() {
       }
     };
 
-    // Keyboard Hotkeys: F7 (Screenshot), F8 (Clip), F9 (Full Session)
-    const handleKeyDown = (e) => {
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleTriggerClip();
-      } else if (e.key === 'F7') {
-        e.preventDefault();
-        handleTakeScreenshot();
-      } else if (e.key === 'F9') {
-        e.preventDefault();
-        handleToggleSession();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
+    // Kısayollar (F7/F8/F9…) Rust tarafında global olarak kayıtlı; burada ayrıca dinlenmez,
+    // yoksa uygulama odaktayken aynı tuş iki kez klip alır.
 
     return () => {
+      clearInterval(poll);
       ws.close();
-      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isSessionRecording]);
+  }, []);
 
   const showNotification = (msg) => {
     setNotification(msg);
@@ -113,15 +115,17 @@ export default function App() {
       const res = await fetch('/api/trigger-clip', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ duration: 30 })
+        body: JSON.stringify({ duration: config?.clipOptions?.clipSeconds || 30 })
       });
       const data = await res.json();
       if (data.clip) {
-        setClips(prev => [data.clip, ...prev]);
-        showNotification(`⚡ Klip Kaydedildi! (${data.clip.title})`);
+        setClips(prev => [data.clip, ...prev.filter(c => c.id !== data.clip.id)]);
+        showNotification(`⚡ Klip kaydedildi · ${Math.round(data.clip.duration || 0)} sn`);
+      } else if (data.error) {
+        showNotification(data.error);
       }
     } catch (e) {
-      console.error('[App] Trigger clip error:', e.message);
+      showNotification(String(e.message || e));
     }
   };
 
@@ -130,10 +134,12 @@ export default function App() {
       const res = await fetch('/api/screenshots', { method: 'POST' });
       const data = await res.json();
       if (data.screenshot) {
-        showNotification(`📸 Ekran Görüntüsü Alındı!`);
+        showNotification('📸 Ekran görüntüsü alındı');
+      } else if (data.error) {
+        showNotification(data.error);
       }
     } catch (e) {
-      console.error(e);
+      showNotification(String(e.message || e));
     }
   };
 
@@ -142,16 +148,31 @@ export default function App() {
       if (isSessionRecording) {
         const res = await fetch('/api/session/stop', { method: 'POST' });
         const data = await res.json();
+        if (data.error) return showNotification(data.error);
         setIsSessionRecording(false);
-        showNotification(`✓ Tam Oturum Kaydedildi: ${data.session?.title || ''}`);
+        showNotification('Oturum bitti, dosya hazırlanıyor…');
       } else {
         const res = await fetch('/api/session/start', { method: 'POST' });
         const data = await res.json();
+        if (data.error) return showNotification(data.error);
         setIsSessionRecording(true);
-        showNotification(`🔴 Tam Oturum Kaydı Başladı!`);
+        showNotification('🔴 Tam oturum kaydı başladı');
       }
     } catch (e) {
-      console.error(e);
+      showNotification(String(e.message || e));
+    }
+  };
+
+  const handleToggleReplay = async () => {
+    try {
+      const on = status?.isActive;
+      const res = await fetch(on ? '/api/buffer/stop' : '/api/buffer/start', { method: 'POST' });
+      const data = await res.json();
+      if (data.error) return showNotification(data.error);
+      showNotification(on ? 'Anlık tekrar kapatıldı' : 'Anlık tekrar açıldı');
+      fetchData();
+    } catch (e) {
+      showNotification(String(e.message || e));
     }
   };
 
@@ -165,7 +186,9 @@ export default function App() {
       const data = await res.json();
       if (data.clip) {
         setClips(prev => [data.clip, ...prev]);
-        showNotification(`🎯 Test ${event.toUpperCase()} Olayı Başarıyla Klipelendi!`);
+        showNotification(`🎯 Test ${event.toUpperCase()} olayı kliplendi`);
+      } else if (data.error) {
+        showNotification(data.error);
       }
     } catch (e) {
       console.error('[App] Simulate event error:', e.message);
@@ -193,8 +216,9 @@ export default function App() {
         body: JSON.stringify(newConfig)
       });
       const data = await res.json();
+      if (data.error) return showNotification(data.error);
       setConfig(data);
-      showNotification('✓ Ayarlar başarıyla güncellendi.');
+      showNotification('✓ Ayarlar kaydedildi.');
     } catch (e) {
       console.error('[App] Save config error:', e.message);
     }
@@ -220,7 +244,13 @@ export default function App() {
         onTriggerClip={handleTriggerClip}
         onTakeScreenshot={handleTakeScreenshot}
         onToggleSession={handleToggleSession}
+        onToggleReplay={handleToggleReplay}
         isSessionRecording={isSessionRecording}
+        hotkeys={{
+          clipHotkey: config?.clipOptions?.clipHotkey,
+          hotkeyScreenshot: config?.clipOptions?.shotHotkey,
+          hotkeySession: config?.clipOptions?.sessionHotkey,
+        }}
       />
 
       {/* Main Workspace (Sidebar + Dynamic View) */}
@@ -233,10 +263,16 @@ export default function App() {
           clipsCount={clips.length}
         />
 
-        <main className="flex-1 overflow-y-auto bg-gradient-to-b from-[#0b0f19] to-slate-950 relative">
+        <main className="flex-1 overflow-y-auto bg-gradient-to-b from-[#0b0f19] to-slate-950 relative pb-8">
+          {status?.message && (
+            <div className="fixed bottom-0 left-0 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-slate-800/80 bg-slate-950/95 text-[11px] text-slate-400 font-mono truncate">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.mode === 'session' ? 'bg-red-400 animate-pulse' : status.isActive ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+              <span className="truncate">{status.message}</span>
+            </div>
+          )}
           {/* Notification Toast */}
           {notification && (
-            <div className="fixed bottom-6 right-6 z-50 flex items-center space-x-2 px-4 py-3 rounded-2xl bg-indigo-600 text-white shadow-2xl shadow-indigo-500/40 border border-indigo-400 text-xs font-semibold animate-bounce">
+            <div className="fixed bottom-10 right-6 z-50 flex items-center space-x-2 px-4 py-3 rounded-2xl bg-indigo-600 text-white shadow-2xl shadow-indigo-500/40 border border-indigo-400 text-xs font-semibold">
               <span>{notification}</span>
             </div>
           )}

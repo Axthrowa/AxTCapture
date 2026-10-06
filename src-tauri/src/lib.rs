@@ -1,6 +1,7 @@
 mod audio_mix;
 mod affinity;
 mod av1;
+mod capture;
 mod cleanup;
 mod engine;
 mod games;
@@ -14,6 +15,7 @@ mod scale;
 mod share;
 mod stats;
 mod telemetry;
+mod toast;
 mod youtube;
 
 use std::sync::OnceLock;
@@ -70,6 +72,28 @@ async fn start_session(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn stop_session(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().stop_session())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_replay(app: tauri::AppHandle, active: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        if active {
+            engine.start_replay()?;
+        } else {
+            engine.pause_replay()?;
+        }
+        Ok(engine.replay_enabled())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn stop_capture(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().stop())
         .await
@@ -95,7 +119,7 @@ async fn save_instant_clip(app: tauri::AppHandle, seconds: u32) -> Result<Clip, 
 
 fn finish_clip(engine: &Engine, clip: &Clip) {
     let settings = engine.snapshot().settings;
-    if settings.use_av1 {
+    if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
         av1::transcode_later(clip.path.clone());
     }
     share::queue_discord(&settings, &clip.path, &clip.title);
@@ -117,6 +141,13 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
 }
 
 static HOST: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+/// Arka plan iş parçacıklarından arayüze olay gönderir.
+pub(crate) fn emit<S: serde::Serialize + Clone>(name: &str, payload: S) {
+    if let Some(host) = HOST.get() {
+        let _ = host.emit(name, payload);
+    }
+}
 
 #[tauri::command]
 fn add_bookmark(state: State<Engine>, label: String) -> Result<(), String> {
@@ -290,32 +321,47 @@ fn bind_shortcuts(app: &tauri::AppHandle) {
     let settings = app.state::<Engine>().snapshot().settings;
     let _ = app.global_shortcut().unregister_all();
     let map = [
-        (Shortcut::new(None, key_code(&settings.shot_hotkey, Code::F7)), Action::Shot),
-        (Shortcut::new(None, key_code(&settings.clip_hotkey, Code::F8)), Action::Clip),
-        (Shortcut::new(None, key_code(&settings.session_hotkey, Code::F9)), Action::Session),
-        (Shortcut::new(None, key_code(&settings.mark_hotkey, Code::F10)), Action::Mark),
+        (parse_hotkey(&settings.shot_hotkey, Code::F7), Action::Shot),
+        (parse_hotkey(&settings.clip_hotkey, Code::F8), Action::Clip),
+        (parse_hotkey(&settings.session_hotkey, Code::F9), Action::Session),
+        (parse_hotkey(&settings.mark_hotkey, Code::F10), Action::Mark),
     ];
     for (shortcut, action) in map {
         let app_handle = app.clone();
-        let _ = app.global_shortcut().on_shortcut(shortcut, move |_app, _shortcut, event| {
+        let bound = app.global_shortcut().on_shortcut(shortcut, move |_app, _shortcut, event| {
             if event.state != ShortcutState::Pressed {
                 return;
             }
-            run_action(&app_handle, action);
+            let app = app_handle.clone();
+            // Kısayol olay döngüsünde çalışır; kayıt işini arka plana al ki arayüz donmasın.
+            std::thread::spawn(move || run_action(&app, action));
         });
+        if let Err(error) = bound {
+            let _ = app.emit("notice", format!("Kısayol kaydedilemedi ({error}). Başka bir tuş seç."));
+        }
     }
 }
 
-fn key_code(key: &str, fallback: Code) -> Code {
-    match key {
-        "F7" => Code::F7,
-        "F8" => Code::F8,
-        "F9" => Code::F9,
-        "F10" => Code::F10,
-        "F11" => Code::F11,
-        "F12" => Code::F12,
-        _ => fallback,
+/// "F8", "Alt+F10", "Ctrl+Shift+S" gibi kısayolları çözer.
+fn parse_hotkey(key: &str, fallback: Code) -> Shortcut {
+    let text = key.trim();
+    if text.is_empty() {
+        return Shortcut::new(None, fallback);
     }
+    let normalized = text
+        .split('+')
+        .map(|part| match part.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "Control".to_string(),
+            "alt" => "Alt".to_string(),
+            "shift" => "Shift".to_string(),
+            "win" | "super" | "meta" => "Super".to_string(),
+            other => other.to_ascii_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("+");
+    normalized
+        .parse::<Shortcut>()
+        .unwrap_or_else(|_| Shortcut::new(None, fallback))
 }
 
 fn apply_launch(enabled: bool) {
@@ -345,55 +391,57 @@ enum Action {
 
 fn run_action(app: &tauri::AppHandle, action: Action) {
     let engine = app.state::<Engine>();
-    let notice = match action {
+    let settings = engine.snapshot().settings;
+    let quiet = settings.streamer_mode || !settings.notify_on_clip;
+    let (notice, good) = match action {
         Action::Shot => {
-            if !engine.snapshot().settings.screenshots_enabled {
-                "Ekran görüntüsü kapalı.".into()
+            if !settings.screenshots_enabled {
+                ("Ekran görüntüsü kapalı.".to_string(), false)
             } else {
                 match engine.screenshot() {
                     Ok(clip) => {
                         let _ = app.emit("clip-saved", &clip);
-                        format!("Ekran görüntüsü alındı: {}", clip.title)
+                        ("Ekran görüntüsü alındı".to_string(), true)
                     }
-                    Err(error) => error,
+                    Err(error) => (error, false),
                 }
             }
         }
         Action::Clip => {
-            let seconds = engine.snapshot().settings.clip_seconds;
-            match engine.save_clip(seconds) {
+            if !quiet {
+                toast::show("Klip kaydediliyor…", true);
+            }
+            match engine.save_clip(settings.clip_seconds) {
                 Ok(clip) => {
+                    finish_clip(&engine, &clip);
                     let _ = app.emit("clip-saved", &clip);
-                    format!("Klip kaydedildi: {}", clip.title)
+                    (format!("Klip kaydedildi · {:.0} sn", clip.duration_secs), true)
                 }
-                Err(error) => error,
+                Err(error) => (error, false),
             }
         }
         Action::Session => {
             let mode = engine.snapshot().live.mode;
-            let result = if mode == "replay" {
-                Err("Anlık tekrar açık. Oturum için önce onu durdur.".into())
-            } else if mode == "session" {
-                engine.stop()
-            } else {
-                engine.start_session()
-            };
-            match result {
-                Ok(()) => {
-                    if mode == "session" {
-                        "Oturum durdu.".into()
-                    } else {
-                        "Oturum kaydı başladı.".into()
-                    }
+            if mode == "session" {
+                match engine.stop_session() {
+                    Ok(()) => ("Oturum kaydı bitti, dosya hazırlanıyor…".to_string(), true),
+                    Err(error) => (error, false),
                 }
-                Err(error) => error,
+            } else {
+                match engine.start_session() {
+                    Ok(()) => ("Oturum kaydı başladı".to_string(), true),
+                    Err(error) => (error, false),
+                }
             }
         }
         Action::Mark => match engine.bookmark("Yer imi".into()) {
-            Ok(()) => "Yer imi eklendi.".into(),
-            Err(error) => error,
+            Ok(()) => ("Yer imi eklendi".to_string(), true),
+            Err(error) => (error, false),
         },
     };
+    if !quiet || !good {
+        toast::show(&notice, good);
+    }
     let _ = app.emit("notice", notice);
     let _ = app.emit("state", engine.snapshot());
 }
@@ -409,6 +457,13 @@ pub fn run() {
     }));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Engine::new())
@@ -491,9 +546,14 @@ pub fn run() {
                     let _ = window.set_focus();
                 }
             }
-            if boot.record_on_start {
+            {
                 let engine = app.state::<Engine>();
-                let _ = if boot.recording_mode == "session" { engine.start_session() } else { engine.start_replay() };
+                if boot.record_on_start && boot.recording_mode == "session" {
+                    let _ = engine.start_session();
+                } else if boot.auto_buffer || boot.record_on_start {
+                    // Medal gibi: uygulama açıkken anlık tekrar her zaman hazır.
+                    let _ = engine.start_replay();
+                }
             }
             bind_shortcuts(app.handle());
             let show = MenuItem::with_id(app, "show", "AxT Capture'ı aç", true, None::<&str>)?;
@@ -510,7 +570,10 @@ pub fn run() {
                             let _ = window.set_focus();
                         }
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let _ = app.state::<Engine>().stop();
+                        app.exit(0)
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -552,6 +615,8 @@ pub fn run() {
             save_settings,
             start_replay,
             start_session,
+            stop_session,
+            set_replay,
             stop_capture,
             save_instant_clip,
             add_bookmark,
