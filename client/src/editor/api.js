@@ -1,0 +1,60 @@
+// Editörün masaüstü (Rust) komutları.
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+const call = (cmd, args) => (isDesktop() ? invoke(cmd, args) : Promise.reject(new Error('Bu özellik masaüstü uygulamasında çalışır.')));
+
+export const fileUrl = (path) => (path && isDesktop() ? convertFileSrc(path) : path || '');
+
+export function withUrl(info) {
+  if (!info) return info;
+  return { ...info, url: fileUrl(info.path) };
+}
+
+const enc = (s) => encodeURIComponent(s);
+
+export const editorApi = {
+  probe: async (path) => withUrl(await call('editor_probe', { path })),
+  pickFiles: (filter) => call('editor_pick_files', { filter: filter || 'all' }),
+  pickFolder: () => call('pick_folder'),
+  importBytes: async (name, bytes) => withUrl(await call('editor_import_bytes', bytes, { headers: { 'x-name': enc(name) } })),
+  waveform: (path) => call('editor_waveform', { path }),
+  filmstrip: (path) => call('editor_filmstrip', { path }),
+  proxy: (path, start, end, maxW, maxH) => call('editor_proxy', { path, start, end, maxW, maxH }),
+  previewProxy: (path) => call('editor_preview_proxy', { path }),
+  renderBegin: (spec) => call('editor_render_begin', { spec }),
+  renderChunk: (token, bytes) => call('editor_render_chunk', bytes, { headers: { 'x-token': token } }),
+  renderFinish: (args) => call('editor_render_finish', { args }),
+  renderCancel: (token) => call('editor_render_cancel', { token }),
+  saveSnapshot: (bytes, name) => call('editor_save_snapshot', bytes, { headers: { 'x-name': enc(name) } }),
+  projects: () => call('editor_projects_list'),
+  saveProject: (project) => call('editor_project_save', { id: project.id, data: JSON.stringify(project) }),
+  loadProject: async (id) => JSON.parse(await call('editor_project_load', { id })),
+  deleteProject: (id) => call('editor_project_delete', { id }),
+  library: async () => {
+    try { return JSON.parse(await call('editor_library_get')); } catch (e) { return { folders: [] }; }
+  },
+  saveLibrary: (lib) => call('editor_library_save', { data: JSON.stringify(lib) }),
+  scanFolder: async (path) => (await call('editor_scan_folder', { path })).map(withUrl),
+  whisperStatus: () => call('editor_whisper_status'),
+  whisperInstall: (model) => call('editor_whisper_install', { model: model || 'base' }),
+  transcribe: (args) => call('editor_transcribe', { args }),
+  paths: () => call('editor_paths'),
+  reveal: (path) => call('reveal_file', { path }),
+};
+
+export function onProgress(handler) {
+  if (!isDesktop()) return () => {};
+  let off = () => {};
+  listen('editor-progress', (e) => handler(e.payload)).then((fn) => { off = fn; });
+  return () => off();
+}
+
+export function onFileDrop(handler) {
+  if (!isDesktop()) return () => {};
+  let off = () => {};
+  listen('tauri://drag-drop', (e) => handler(e.payload)).then((fn) => { off = fn; });
+  return () => off();
+}

@@ -1,5 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Settings as SettingsIcon } from 'lucide-react';
+import { Save, Settings as SettingsIcon, Plus, X } from 'lucide-react';
+import { call } from '../lib/desktop';
+import { GameProfilesPanel, AudioMixPanel, WebcamPanel, StoragePanel } from './settings/RecorderExtras';
+import ScreenTriggersPanel from './settings/ScreenTriggers';
+import SharePanel from './settings/SharePanel';
+
+// Kalite hazırları: çözünürlük, FPS, bit hızı (Mbps).
+const QUALITY_PRESETS = [
+  { id: 'low', label: 'Düşük', hint: '360p · 30 FPS · 3 Mbps', resolution: '640x360', fps: 30, mbps: 3 },
+  { id: 'standard', label: 'Standart', hint: '720p · 60 FPS · 10 Mbps', resolution: '1280x720', fps: 60, mbps: 10 },
+  { id: 'high', label: 'Yüksek', hint: '1080p · 60 FPS · 20 Mbps', resolution: '1920x1080', fps: 60, mbps: 20 },
+  { id: 'custom', label: 'Özel', hint: '2160p\'ye kadar, 144 FPS, 100 Mbps', resolution: null },
+];
+const RESOLUTIONS = [
+  ['640x360', '360p'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['2560x1440', '1440p'], ['3840x2160', '2160p (4K)'],
+];
+const CLIP_LENGTHS = [15, 30, 60, 120, 300];
 
 const NAV = [
   ['Kayıt', [
@@ -7,12 +23,15 @@ const NAV = [
     ['recorder', 'Recorder Settings'],
     ['quality', 'Quality'],
     ['audio', 'Audio'],
+    ['webcam', 'Kamera'],
     ['overlays', 'Video Overlays'],
     ['screen', 'Screen Recording'],
-    ['custom', 'Custom Game Settings'],
-    ['autoclip', 'Auto Clipping']
+    ['custom', 'Oyun Ayarları'],
+    ['autoclip', 'Auto Clipping'],
+    ['people', 'Kişiler & Etiketleme']
   ]],
   ['Uygulama', [
+    ['share', 'Paylaşım'],
     ['sounds', 'Sound Alerts'],
     ['overlay', 'Overlay'],
     ['notify', 'Notifications'],
@@ -110,6 +129,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
       storageDays: 30,
       cleanupEnabled: true,
       onlySessions: false,
+      useRecycleBin: false,
       shotHotkey: 'F7',
       clipHotkey: 'F8',
       sessionHotkey: 'F9',
@@ -117,6 +137,8 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
       notifyClips: true,
       mutedGames: [],
       discordWebhook: '',
+      autoTagFriends: true,
+      steamApiKey: '',
       youtubeAuto: false,
       autoAssist: true,
       autoAce: true,
@@ -211,11 +233,29 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
   const opt = formData.clipOptions;
   const setOpt = (patch) => setFormData((prev) => ({ ...prev, clipOptions: { ...prev.clipOptions, ...patch } }));
 
+  const [gpus, setGpus] = useState([]);
+  const [pluginResult, setPluginResult] = useState('');
+
   useEffect(() => {
     fetch('/api/monitors').then((res) => res.json()).then((data) => {
       if (data.monitors) setMonitors(data.monitors);
     }).catch(() => {});
+    call('list_gpus').then((list) => setGpus(Array.isArray(list) ? list : [])).catch(() => {});
   }, []);
+
+  const mbps = parseInt(String(formData.video.bitrate || formData.session.bitrate || '30'), 10) || 30;
+  const setVideo = (patch) => setFormData((prev) => ({
+    ...prev,
+    video: { ...prev.video, ...patch },
+    session: { ...prev.session, ...patch },
+  }));
+  const applyPreset = (preset) => {
+    setOpt({ qualityPreset: preset.id });
+    if (preset.resolution) setVideo({ resolution: preset.resolution, fps: preset.fps, bitrate: `${preset.mbps}M` });
+  };
+  const clipHotkeys = Array.isArray(opt.clipHotkeys) ? opt.clipHotkeys : [];
+  const setClipHotkey = (index, patch) => setOpt({ clipHotkeys: clipHotkeys.map((h, i) => (i === index ? { ...h, ...patch } : h)) });
+  const bufferSeconds = Number(formData.buffer.durationSeconds || 60);
 
   const save = async () => {
     setSaving(true);
@@ -278,6 +318,34 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Bookmark Hotkey">
               <Select value={opt.markHotkey} onChange={(markHotkey) => setOpt({ markHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
+            <Row title="Klip süresi kısayolları" text="Her kısayol farklı uzunlukta klip kaydeder (ör. Alt+F8 → 2 dk). Süre tampondan uzunsa tampon süresi kadar kaydedilir.">
+              <div className="flex flex-col items-end gap-2">
+                {clipHotkeys.map((entry, index) => (
+                  <div key={index} className="flex items-center gap-2">
+                    <Select value={entry.hotkey} onChange={(hotkey) => setClipHotkey(index, { hotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
+                    <Select
+                      value={CLIP_LENGTHS.includes(Number(entry.seconds)) ? String(entry.seconds) : 'custom'}
+                      onChange={(value) => setClipHotkey(index, { seconds: value === 'custom' ? Number(entry.seconds) || 45 : Number(value) })}
+                      options={[...CLIP_LENGTHS.map((v) => ({ value: v, label: v < 60 ? `${v} sn` : `${v / 60} dk` })), { value: 'custom', label: 'Özel' }]}
+                    />
+                    {!CLIP_LENGTHS.includes(Number(entry.seconds)) && (
+                      <input type="number" min="5" max="1200" value={entry.seconds} onChange={(e) => setClipHotkey(index, { seconds: Number(e.target.value) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+                    )}
+                    {Number(entry.seconds) > bufferSeconds && <span className="text-[10px] text-amber-400">tampon {bufferSeconds} sn</span>}
+                    <button onClick={() => setOpt({ clipHotkeys: clipHotkeys.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-slate-800"><X className="w-3.5 h-3.5" /></button>
+                  </div>
+                ))}
+                <button
+                  onClick={() => setOpt({ clipHotkeys: [...clipHotkeys, { hotkey: HOTKEYS.find((k) => ![opt.clipHotkey, opt.shotHotkey, opt.sessionHotkey, opt.markHotkey, ...clipHotkeys.map((h) => h.hotkey)].includes(k)) || 'Alt+F8', seconds: 60 }] })}
+                  className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Kısayol ekle
+                </button>
+              </div>
+            </Row>
+            <Row title="Oyun değiştirme kısayolu" text="Birden fazla oyun açıkken kaydedilen oyunu sıradakine geçirir. Elle seçilen oyun, penceresi kapanana kadar otomatik değişmez.">
+              <Select value={opt.gameSwitchHotkey || ''} onChange={(gameSwitchHotkey) => setOpt({ gameSwitchHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
+            </Row>
             <Row title="Voice Clipping (Sesle Tetiklenen Klip)" text="Mikrofondaki ani yüksek ses ve çığlık anlarında (hype/reaksiyon) otomatik klip kaydeder.">
               <div className="flex items-center gap-3">
                 <Check checked={!!opt.voiceClipping} onChange={(voiceClipping) => setOpt({ voiceClipping })} />
@@ -305,6 +373,9 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <PageTitle title="Recorder Settings" text="Determine how you want the app to capture your gameplay." />
             <Row title="Recording Mode" text="Clips keeps a replay buffer. Full Session records until you stop.">
               <Select value={opt.recordingMode} onChange={(recordingMode) => setOpt({ recordingMode })} options={[{ value: 'clips', label: 'Clips' }, { value: 'session', label: 'Full Session' }]} />
+            </Row>
+            <Row title="Oyun yokken de kaydet" text="Açıksa uygulama açılınca masaüstü kaydedilir ve oyun açılınca oyuna geçilir. Kapalıysa anlık tekrar yalnızca bir oyun açıkken çalışır.">
+              <Check checked={opt.captureWithoutGame !== false} onChange={(captureWithoutGame) => setOpt({ captureWithoutGame })} />
             </Row>
             <Row title="Automatic Game Switching" text="Follow the game window that comes to the front.">
               <Check checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
@@ -336,33 +407,62 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'quality' && (
           <>
-            <PageTitle title="Quality" text="Manage recording resolution, frames per second, bitrate and more." />
-            <Row title="Video Encoder" text={gpu?.gpuName || 'Video Kodlayıcı'}>
-              <Select value={formData.video.encoder} onChange={(encoder) => setFormData({ ...formData, video: { ...formData.video, encoder } })} options={[
+            <PageTitle title="Kalite" text="Kayıt çözünürlüğü, kare hızı, bit hızı ve kodlayıcı. Değişiklik kaydedilince anlık tekrar yeni ayarla yeniden başlar." />
+            <div className="grid grid-cols-4 gap-3 py-4 border-b border-slate-800">
+              {QUALITY_PRESETS.map((preset) => {
+                const active = (opt.qualityPreset || 'custom') === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    onClick={() => applyPreset(preset)}
+                    className={`rounded-xl border px-3 py-3 text-left transition ${active ? 'border-indigo-500 bg-indigo-500/10' : 'border-slate-700 bg-slate-950 hover:border-slate-500'}`}
+                  >
+                    <div className="text-sm font-bold text-white">{preset.label}</div>
+                    <div className="mt-1 text-[11px] text-slate-400">{preset.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+            {(opt.qualityPreset || 'custom') === 'custom' && (
+              <>
+                <Row title="Çözünürlük" text="Kaynaktan küçükse GPU'da ölçeklenir.">
+                  <Select value={formData.video.resolution} onChange={(resolution) => setVideo({ resolution })} options={RESOLUTIONS.map(([value, label]) => ({ value, label }))} />
+                </Row>
+                <Row title="Kare hızı">
+                  <Select value={String(formData.video.fps)} onChange={(value) => setVideo({ fps: Number(value) })} options={[24, 30, 60, 120, 144].map((value) => ({ value, label: `${value} FPS` }))} />
+                </Row>
+                <Row title="Bit hızı" text="Yüksek bit hızı daha net ama daha büyük dosya demektir.">
+                  <div className="flex items-center gap-3">
+                    <input type="range" min="3" max="100" value={mbps} onChange={(e) => setVideo({ bitrate: `${e.target.value}M` })} className="w-48 accent-indigo-500" />
+                    <span className="w-16 text-right font-mono text-xs text-indigo-300">{mbps} Mbps</span>
+                  </div>
+                </Row>
+                <Row title="Kayıt kalitesi (CQ)" text="Düşük değer daha keskin ve daha büyük dosya.">
+                  <Select value={String(formData.session.cq || 23)} onChange={(value) => setVideo({ cq: Number(value) })} options={[18, 20, 23, 26, 30].map((value) => ({ value, label: `CQ ${value}` }))} />
+                </Row>
+              </>
+            )}
+            <Row title="Kodlayıcı" text="GPU kodlayıcılar oyunu yavaşlatmaz; yazılım (CPU) kodlayıcı yalnızca GPU yoksa önerilir.">
+              <Select value={formData.video.encoder} onChange={(encoder) => setVideo({ encoder })} options={[
                 { value: '', label: 'Otomatik (önerilen)' },
-                { value: 'hevc_nvenc', label: 'NVIDIA HEVC (NVENC)' },
-                { value: 'h264_nvenc', label: 'NVIDIA H.264 (NVENC)' },
-                { value: 'av1_nvenc', label: 'NVIDIA AV1 (NVENC)' },
-                { value: 'av1_amf', label: 'AMD AV1 (AMF)' },
-                { value: 'hevc_amf', label: 'AMD HEVC (AMF)' },
-                { value: 'h264_amf', label: 'AMD H.264 (AMF)' },
-                { value: 'av1_qsv', label: 'INTEL AV1 (QSV)' },
-                { value: 'hevc_qsv', label: 'INTEL HEVC (QSV)' },
-                { value: 'h264_qsv', label: 'INTEL H.264 (QSV)' },
-                { value: 'libx264', label: 'Yazılım H.264 (İşlemci / CPU)' }
+                { value: 'hevc_nvenc', label: 'GPU · NVIDIA HEVC (NVENC)' },
+                { value: 'h264_nvenc', label: 'GPU · NVIDIA H.264 (NVENC)' },
+                { value: 'av1_nvenc', label: 'GPU · NVIDIA AV1 (NVENC)' },
+                { value: 'av1_amf', label: 'GPU · AMD AV1 (AMF)' },
+                { value: 'hevc_amf', label: 'GPU · AMD HEVC (AMF)' },
+                { value: 'h264_amf', label: 'GPU · AMD H.264 (AMF)' },
+                { value: 'av1_qsv', label: 'GPU · Intel AV1 (QSV)' },
+                { value: 'hevc_qsv', label: 'GPU · Intel HEVC (QSV)' },
+                { value: 'h264_qsv', label: 'GPU · Intel H.264 (QSV)' },
+                { value: 'libx264', label: 'CPU · Yazılım H.264' }
               ]} />
             </Row>
-            <Row title="Resolution">
-              <Select value={formData.video.resolution} onChange={(resolution) => setFormData({ ...formData, video: { ...formData.video, resolution }, session: { ...formData.session, resolution } })} options={['1280x720', '1920x1080', '2560x1440', '3840x2160'].map((value) => ({ value, label: value }))} />
-            </Row>
-            <Row title="Frame Rate">
-              <Select value={String(formData.video.fps)} onChange={(value) => setFormData({ ...formData, video: { ...formData.video, fps: Number(value) }, session: { ...formData.session, fps: Number(value) } })} options={[30, 60, 120, 144, 240].map((value) => ({ value, label: `${value} FPS` }))} />
-            </Row>
-            <Row title="Bitrate">
-              <Select value={formData.session.bitrate || '30M'} onChange={(bitrate) => setFormData({ ...formData, session: { ...formData.session, bitrate }, video: { ...formData.video, bitrate } })} options={['15M', '30M', '50M', '80M'].map((value) => ({ value, label: value }))} />
-            </Row>
-            <Row title="Recording Quality" text="Lower CQ is sharper and larger.">
-              <Select value={String(formData.session.cq || 23)} onChange={(value) => setFormData({ ...formData, session: { ...formData.session, cq: Number(value) }, video: { ...formData.video, cq: Number(value) } })} options={[18, 20, 23, 26].map((value) => ({ value, label: `CQ ${value}` }))} />
+            <Row title="GPU" text={gpus.length > 1 ? 'Birden fazla ekran kartı var; NVENC hangisinde çalışsın.' : 'Tek ekran kartı bulundu.'}>
+              <Select
+                value={String(opt.gpuIndex ?? -1)}
+                onChange={(value) => setOpt({ gpuIndex: Number(value) })}
+                options={[{ value: -1, label: 'Otomatik' }, ...gpus.map((name, index) => ({ value: index, label: `${index + 1}. ${name}` }))]}
+              />
             </Row>
           </>
         )}
@@ -384,6 +484,21 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
               </div>
             </Row>
             <Row title="Mono Audio Input"><Check checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
+            <AudioMixPanel opt={opt} setOpt={setOpt} />
+          </>
+        )}
+
+        {section === 'share' && (
+          <>
+            <PageTitle title="Paylaşım" text="Panoya kopyalama, Discord ve kendi depolamana yüklenen paylaşım bağlantıları." />
+            <SharePanel opt={opt} setOpt={setOpt} />
+          </>
+        )}
+
+        {section === 'webcam' && (
+          <>
+            <PageTitle title="Kamera" text="Kamerayı kayda bindir ya da ayrı iz olarak sakla. Kamera açılamazsa kayıt kamerasız devam eder." />
+            <WebcamPanel opt={opt} setOpt={setOpt} />
           </>
         )}
 
@@ -481,18 +596,8 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'custom' && (
           <>
-            <PageTitle title="Custom Game Settings" text="Checked games do not get automatic kill, death, assist, ace, or clutch clips." />
-            {['Counter-Strike 2', 'VALORANT', 'League of Legends', 'Dota 2', 'Apex Legends', 'Fortnite', 'PUBG', 'Call of Duty'].map((game) => (
-              <Row key={game} title={game} text="Don't auto-clip this game.">
-                <Check
-                  checked={(opt.mutedGames || []).includes(game)}
-                  onChange={(on) => {
-                    const current = opt.mutedGames || [];
-                    setOpt({ mutedGames: on ? [...current, game] : current.filter((item) => item !== game) });
-                  }}
-                />
-              </Row>
-            ))}
+            <PageTitle title="Oyun Ayarları" text="Her oyun için kayıt modu, klip süresi, kalite, ses kaynakları ve otomatik klip olaylarını ayrı ayarla. Boş bırakılanlar genel ayarı kullanır." />
+            <GameProfilesPanel opt={opt} setOpt={setOpt} />
           </>
         )}
 
@@ -506,9 +611,41 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Assist"><Check checked={opt.autoAssist !== false} onChange={(autoAssist) => setOpt({ autoAssist })} /></Row>
             <Row title="Ace"><Check checked={opt.autoAce !== false} onChange={(autoAce) => setOpt({ autoAce })} /></Row>
             <Row title="Clutch"><Check checked={opt.autoClutch !== false} onChange={(autoClutch) => setOpt({ autoClutch })} /></Row>
-            <Row title="Install Plugin" text="CS2 uses the local Game State file. This writes that file into the CS2 cfg folder.">
-              <button onClick={() => fetch('/api/cs2/install-cfg', { method: 'POST' })} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Install CS2</button>
+            <Row title="Ses vurguları" text="Oyun sesindeki ani yükselmeler ve mikrofonda bağırma, kliplerin zaman çizgisine “olası an” olarak işaretlenir. Mikrofonla otomatik klip için Kısayollar → Voice Clipping'i aç.">
+              <Check checked={opt.autoHighlight !== false} onChange={(autoHighlight) => setOpt({ autoHighlight })} />
             </Row>
+            <Row title="Oyun eklentilerini kur" text="CS2 ve Dota 2 için Game State dosyasını yazar, Rocket League'de resmi Stats API'yi açar (DefaultStatsAPI.ini). Oyun açıksa yeniden başlat. Oyun başına olay seçimi: Oyun Ayarları.">
+              <button
+                onClick={async () => {
+                  const res = await fetch('/api/cs2/install-cfg', { method: 'POST' }).then((r) => r.json()).catch(() => null);
+                  setPluginResult(res?.error || (res?.paths ? `${res.paths.length} dosya yazıldı` : 'Kurulamadı'));
+                }}
+                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+              >
+                Kur
+              </button>
+              {pluginResult && <p className="mt-1 max-w-[220px] text-right text-[11px] text-slate-400">{pluginResult}</p>}
+            </Row>
+            <ScreenTriggersPanel opt={opt} setOpt={setOpt} />
+          </>
+        )}
+
+        {section === 'people' && (
+          <>
+            <PageTitle title="Kişiler & Etiketleme" text="Maçtaki oyuncular kliplerde kişi önerisi olarak görünür; Steam arkadaşların otomatik etiketlenebilir." />
+            <Row title="Arkadaşları otomatik etiketle" text="Maçta bulunan Steam arkadaşları klibe kendiliğinden eklenir. Elle düzenlediğin kliplere dokunulmaz.">
+              <Check checked={opt.autoTagFriends !== false} onChange={(autoTagFriends) => setOpt({ autoTagFriends })} />
+            </Row>
+            <Row title="Steam Web API anahtarı (isteğe bağlı)" text="Lobi/parti üyelerini ve arkadaşın olmayan oyuncuların adlarını bulmak için. steamcommunity.com/dev/apikey adresinden ücretsiz alınır; yalnızca bu bilgisayarda saklanır.">
+              <input
+                type="password"
+                value={opt.steamApiKey || ''}
+                onChange={(e) => setOpt({ steamApiKey: e.target.value.trim() })}
+                placeholder="32 haneli anahtar"
+                className="w-64 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"
+              />
+            </Row>
+            <Row title="Kaynaklar" text="CS2: ölüyken izlediğin takım arkadaşları (GSI eklentisi kurulu olmalı) ve Steam'in “birlikte oynananlar” kaydı. League of Legends: canlı oyuncu listesi. Diğer Steam oyunları: birlikte oynananlar." />
           </>
         )}
 
@@ -587,6 +724,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
         {section === 'advanced' && (
           <>
             <PageTitle title="Advanced" text="Recording buffer, cursor, window capture, and storage." />
+            <StoragePanel opt={opt} setOpt={setOpt} />
             <Row title="Recording Buffer Depolama Türü" text="Tampon kaydın disk önbelleğinde mi (NVMe/SSD) yoksa RAM belleğinde mi tutulacağını belirler.">
               <Select
                 value={opt.bufferStorageMode || 'disk'}
@@ -647,6 +785,9 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             </Row>
             <Row title="Only delete Full Length Recordings">
               <Check checked={opt.onlySessions} onChange={(onlySessions) => setOpt({ onlySessions })} />
+            </Row>
+            <Row title="Use Recycle Bin" text="Silinen klipler kalıcı silinmez, Geri Dönüşüm Kutusu'na gider.">
+              <Check checked={!!opt.useRecycleBin} onChange={(useRecycleBin) => setOpt({ useRecycleBin })} />
             </Row>
             <Row title="Streamer Mode" text="Mute clip sounds and desktop clip notices.">
               <Check checked={opt.streamerMode} onChange={(streamerMode) => setOpt({ streamerMode })} />

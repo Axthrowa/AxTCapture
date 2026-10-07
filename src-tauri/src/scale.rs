@@ -2,6 +2,7 @@ pub fn target_size(src_w: u32, src_h: u32, resolution: &str) -> (u32, u32) {
     let src_w = even(src_w.max(2));
     let src_h = even(src_h.max(2));
     let (box_w, box_h) = match resolution {
+        "640x360" => (640u32, 360u32),
         "1280x720" => (1280u32, 720u32),
         "2560x1440" => (2560, 1440),
         "3840x2160" => (3840, 2160),

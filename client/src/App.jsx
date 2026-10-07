@@ -1,47 +1,73 @@
-import React, { useState, useEffect, useRef } from 'react';
-import Navbar from './components/Navbar';
-import Sidebar from './components/Sidebar';
-import LibraryView from './pages/LibraryView';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { TopBar, Rail } from './shell/Chrome';
+import ClipLibrary, { DraftGrid } from './shell/ClipLibrary';
+import ClipViewer from './shell/ClipViewer';
 import ReviewView from './pages/ReviewView';
 import MatchesView from './pages/MatchesView';
 import MontageView from './pages/MontageView';
 import SettingsView from './pages/SettingsView';
 import GamesView from './pages/GamesView';
-import ScreenshotsView from './pages/ScreenshotsView';
 import FullSessionView from './pages/FullSessionView';
-import VideoEditorView from './pages/VideoEditorView';
+import Editor from './editor/Editor';
+import { desktop } from './lib/desktop';
+import { editorApi } from './editor/api';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('library');
+  const [history, setHistory] = useState({ stack: ['library'], index: 0 });
   const [selectedClip, setSelectedClip] = useState(null);
   const [clips, setClips] = useState([]);
+  const [shots, setShots] = useState([]);
   const [matches, setMatches] = useState([]);
   const [status, setStatus] = useState(null);
   const [gpu, setGpu] = useState(null);
   const [config, setConfig] = useState(null);
   const [notification, setNotification] = useState(null);
   const [isSessionRecording, setIsSessionRecording] = useState(false);
+  const [search, setSearch] = useState('');
+  const [viewer, setViewer] = useState(null); // { ids: [], index }
+  const [libTab, setLibTab] = useState('all'); // all | me | drafts
+  const [meNames, setMeNames] = useState([]);
+  const [drafts, setDrafts] = useState([]);
+  const [editorOpen, setEditorOpen] = useState({ key: 'editor' }); // { clip?, layout?, projectId? }
   const notifyRef = useRef(true);
   notifyRef.current = config?.clipOptions?.notifyClips !== false;
 
-  // Fetch initial data
   const fetchData = async () => {
     try {
-      const [statusRes, clipsRes, matchesRes, sessionRes] = await Promise.all([
+      const [statusRes, clipsRes, shotsRes, matchesRes, sessionRes] = await Promise.all([
         fetch('/api/status').then(r => r.json()),
         fetch('/api/clips').then(r => r.json()),
+        fetch('/api/screenshots').then(r => r.json()),
         fetch('/api/matches').then(r => r.json()),
         fetch('/api/session/status').then(r => r.json())
       ]);
       setStatus(statusRes.status);
       setGpu(statusRes.gpu);
       setConfig(statusRes.config);
-      setClips(clipsRes);
-      setMatches(matchesRes);
+      if (Array.isArray(clipsRes)) setClips(clipsRes);
+      if (Array.isArray(shotsRes)) setShots(shotsRes);
+      if (Array.isArray(matchesRes)) setMatches(matchesRes);
       setIsSessionRecording(sessionRes.isRecording || false);
     } catch (e) {
       console.warn('[App] Fetch data error:', e.message);
     }
+  };
+
+  useEffect(() => {
+    desktop.tagCatalog().then((c) => setMeNames(c?.me || [])).catch(() => {});
+  }, []);
+
+  const loadDrafts = () => editorApi.projects().then((list) => setDrafts(Array.isArray(list) ? list : [])).catch(() => setDrafts([]));
+  useEffect(() => {
+    if (activeTab === 'library' && libTab === 'drafts') loadDrafts();
+  }, [activeTab, libTab]);
+
+  const openEditor = (opts = {}) => {
+    setEditorOpen({ key: `${opts.clip?.id || opts.projectId || 'editor'}-${Date.now()}`, ...opts });
+    setSelectedClip(opts.clip || null);
+    setViewer(null);
+    goTab('editor');
   };
 
   useEffect(() => {
@@ -59,37 +85,23 @@ export default function App() {
       }
     }, 1500);
 
-    // Setup WebSocket connection
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
-
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
-        if (data.type === 'init') {
-          setStatus(data.status);
-          setGpu(data.gpu);
-          setConfig(data.config);
+        if (data.type === 'library:changed') {
+          fetchData();
         } else if (data.type === 'notice') {
           if (data.message) showNotification(data.message);
         } else if (data.type === 'clip:saved') {
-          setClips(prev => [data.payload, ...prev.filter(c => c.id !== data.payload.id)]);
-          if (notifyRef.current) {
-            showNotification(`Yeni klip: ${data.payload.title}`);
+          const clip = data.payload;
+          const put = (prev) => [clip, ...prev.filter(c => c.id !== clip.id)];
+          if (clip.kind === 'screenshot') setShots(put);
+          else setClips(put);
+          if (notifyRef.current && clip.kind !== 'screenshot') {
+            showNotification(`Yeni klip: ${clip.title}`);
           }
-        } else if (data.type === 'screenshot:taken') {
-          showNotification(`📸 Ekran Görüntüsü Alındı!`);
-        } else if (data.type === 'session:started') {
-          setIsSessionRecording(true);
-          showNotification(`🔴 Tam Oturum Kaydı Başladı!`);
-        } else if (data.type === 'session:stopped') {
-          setIsSessionRecording(false);
-          showNotification(`✓ Oturum Kaydı Kaydedildi!`);
-        } else if (data.type === 'clip:deleted') {
-          setClips(prev => prev.filter(c => c.id !== data.id));
-        } else if (data.type === 'buffer:started' || data.type === 'buffer:stopped') {
-          setStatus(prev => ({ ...prev, ...(data.payload || {}) }));
         }
       } catch (err) {
         console.error('[WS] Parse error:', err);
@@ -110,23 +122,20 @@ export default function App() {
     setTimeout(() => setNotification(null), 3500);
   };
 
-  const handleTriggerClip = async () => {
-    try {
-      const res = await fetch('/api/trigger-clip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ duration: config?.clipOptions?.clipSeconds || 30 })
-      });
-      const data = await res.json();
-      if (data.clip) {
-        setClips(prev => [data.clip, ...prev.filter(c => c.id !== data.clip.id)]);
-        showNotification(`⚡ Klip kaydedildi · ${Math.round(data.clip.duration || 0)} sn`);
-      } else if (data.error) {
-        showNotification(data.error);
-      }
-    } catch (e) {
-      showNotification(String(e.message || e));
-    }
+  const goTab = (tab) => {
+    if (tab === activeTab) return;
+    setActiveTab(tab);
+    setHistory(({ stack, index }) => {
+      const next = [...stack.slice(0, index + 1), tab];
+      return { stack: next, index: next.length - 1 };
+    });
+  };
+  const moveHistory = (delta) => {
+    setHistory(({ stack, index }) => {
+      const next = Math.min(stack.length - 1, Math.max(0, index + delta));
+      setActiveTab(stack[next]);
+      return { stack, index: next };
+    });
   };
 
   const handleTakeScreenshot = async () => {
@@ -134,6 +143,7 @@ export default function App() {
       const res = await fetch('/api/screenshots', { method: 'POST' });
       const data = await res.json();
       if (data.screenshot) {
+        setShots(prev => [data.screenshot, ...prev]);
         showNotification('📸 Ekran görüntüsü alındı');
       } else if (data.error) {
         showNotification(data.error);
@@ -150,13 +160,13 @@ export default function App() {
         const data = await res.json();
         if (data.error) return showNotification(data.error);
         setIsSessionRecording(false);
-        showNotification('Oturum bitti, dosya hazırlanıyor…');
+        showNotification('Uzun kayıt bitti, dosya hazırlanıyor…');
       } else {
         const res = await fetch('/api/session/start', { method: 'POST' });
         const data = await res.json();
         if (data.error) return showNotification(data.error);
         setIsSessionRecording(true);
-        showNotification('🔴 Tam oturum kaydı başladı');
+        showNotification('🔴 Uzun kayıt başladı');
       }
     } catch (e) {
       showNotification(String(e.message || e));
@@ -176,33 +186,12 @@ export default function App() {
     }
   };
 
-  const handleSimulateEvent = async (game, event) => {
-    try {
-      const res = await fetch('/api/simulate-event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ game, event, headshot: true, weapon: 'AK-47' })
-      });
-      const data = await res.json();
-      if (data.clip) {
-        setClips(prev => [data.clip, ...prev]);
-        showNotification(`🎯 Test ${event.toUpperCase()} olayı kliplendi`);
-      } else if (data.error) {
-        showNotification(data.error);
-      }
-    } catch (e) {
-      console.error('[App] Simulate event error:', e.message);
-    }
-  };
-
   const handleDeleteClip = async (id) => {
     try {
       await fetch(`/api/clips/${id}`, { method: 'DELETE' });
       setClips(prev => prev.filter(c => c.id !== id));
-      if (selectedClip?.id === id) {
-        setSelectedClip(null);
-        setActiveTab('library');
-      }
+      setShots(prev => prev.filter(c => c.id !== id));
+      if (selectedClip?.id === id) setSelectedClip(null);
     } catch (e) {
       console.error('[App] Delete clip error:', e.message);
     }
@@ -224,91 +213,193 @@ export default function App() {
     }
   };
 
-  const handleSelectClipForReview = (clip) => {
-    setSelectedClip(clip);
-    setActiveTab('review');
+  // --- Klip görüntüleyici -------------------------------------------------
+  const allItems = [...clips, ...shots];
+  const openViewer = (list) => (clip) => setViewer({ ids: list.map(c => c.id), index: list.findIndex(c => c.id === clip.id) });
+  const viewerClip = viewer ? allItems.find(c => c.id === viewer.ids[viewer.index]) : null;
+  const navigate = useCallback((delta) => {
+    setViewer(v => (v ? { ...v, index: Math.min(v.ids.length - 1, Math.max(0, v.index + delta)) } : v));
+  }, []);
+  const replaceClip = (next) => {
+    const swap = (prev) => prev.map(c => (c.id === next.id ? { ...c, ...next } : c));
+    setClips(swap);
+    setShots(swap);
+  };
+  const toggleFavorite = async (clip) => {
+    try {
+      const raw = await desktop.favorite(clip.id);
+      replaceClip({ ...clip, favorite: raw.favorite });
+    } catch (e) {
+      showNotification(String(e));
+    }
+  };
+  const deleteFromViewer = async (clip) => {
+    await handleDeleteClip(clip.id);
+    setViewer(v => {
+      if (!v) return v;
+      const ids = v.ids.filter(id => id !== clip.id);
+      if (!ids.length) return null;
+      return { ids, index: Math.min(v.index, ids.length - 1) };
+    });
   };
 
-  const handleSelectClipForEditor = (clip) => {
-    setSelectedClip(clip);
-    setActiveTab('editor');
-  };
+  const libraryClips = clips.filter(c => c.kind !== 'session');
+  const sessionClips = clips.filter(c => c.kind === 'session');
+  const lowerMe = meNames.map((n) => n.toLowerCase());
+  const myClips = libraryClips.filter((c) => (c.people || []).some((n) => lowerMe.includes(String(n).toLowerCase())));
+
+  // Toplu işlemler
+  const bulk = (withMontage) => ({
+    remove: async (ids) => {
+      for (const id of ids) await handleDeleteClip(id);
+      showNotification(`${ids.length} klip silindi`);
+    },
+    album: async (ids, name) => {
+      for (const id of ids) {
+        const clip = allItems.find((c) => c.id === id);
+        if (!clip || (clip.albums || []).includes(name)) continue;
+        try {
+          const raw = await desktop.updateClip(id, { albums: [...(clip.albums || []), name] });
+          replaceClip({ ...clip, albums: raw.albums || [] });
+        } catch (e) {
+          showNotification(String(e));
+        }
+      }
+      showNotification(`“${name}” albümüne eklendi`);
+    },
+    // Montaj sihirbazı: seçili kliplerle editörde açılır (olay anları + geçiş + müzik)
+    montage: withMontage ? async (ids) => openEditor({ montageIds: ids }) : null,
+    export: async (ids) => {
+      try {
+        const folder = await desktop.pickFolder();
+        if (!folder) return;
+        const count = await desktop.exportClips(ids, folder);
+        showNotification(`${count} dosya kopyalandı`);
+        desktop.reveal(folder);
+      } catch (e) {
+        showNotification(String(e));
+      }
+    },
+  });
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
-      {/* Top Telemetry & Controls Navbar */}
-      <Navbar
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0c0c0d] text-slate-100">
+      <TopBar
         status={status}
-        gpu={gpu}
-        activeGame={status?.activeGame}
-        onTriggerClip={handleTriggerClip}
-        onTakeScreenshot={handleTakeScreenshot}
-        onToggleSession={handleToggleSession}
+        hotkeys={config?.clipOptions}
+        clipSeconds={config?.clipOptions?.clipSeconds}
+        canBack={history.index > 0}
+        canForward={history.index < history.stack.length - 1}
+        onBack={() => moveHistory(-1)}
+        onForward={() => moveHistory(1)}
+        search={search}
+        onSearch={(value) => {
+          setSearch(value);
+          if (value && !['library', 'screenshots', 'session'].includes(activeTab)) goTab('library');
+        }}
         onToggleReplay={handleToggleReplay}
         isSessionRecording={isSessionRecording}
-        hotkeys={{
-          clipHotkey: config?.clipOptions?.clipHotkey,
-          hotkeyScreenshot: config?.clipOptions?.shotHotkey,
-          hotkeySession: config?.clipOptions?.sessionHotkey,
-        }}
+        onToggleSession={handleToggleSession}
       />
 
-      {/* Main Workspace (Sidebar + Dynamic View) */}
       <div className="flex-1 flex overflow-hidden">
-        <Sidebar
-          activeTab={activeTab}
-          onSelectTab={(tab) => {
-            setActiveTab(tab);
-          }}
-          clipsCount={clips.length}
-        />
+        <Rail activeTab={activeTab} onSelectTab={goTab} />
 
-        <main className="flex-1 overflow-y-auto bg-gradient-to-b from-[#0b0f19] to-slate-950 relative pb-8">
+        <main className="flex-1 overflow-y-auto bg-[#111113] relative pb-8 rounded-tl-xl">
           {status?.message && (
-            <div className="fixed bottom-0 left-0 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-slate-800/80 bg-slate-950/95 text-[11px] text-slate-400 font-mono truncate">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.mode === 'session' ? 'bg-red-400 animate-pulse' : status.isActive ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+            <div className="fixed bottom-0 left-14 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-white/5 bg-[#0c0c0d]/95 text-[11px] text-white/45 font-mono truncate">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.mode === 'session' ? 'bg-red-400 animate-pulse' : status.isActive ? 'bg-lime-400' : 'bg-white/20'}`} />
               <span className="truncate">{status.message}</span>
             </div>
           )}
-          {/* Notification Toast */}
           {notification && (
-            <div className="fixed bottom-10 right-6 z-50 flex items-center space-x-2 px-4 py-3 rounded-2xl bg-indigo-600 text-white shadow-2xl shadow-indigo-500/40 border border-indigo-400 text-xs font-semibold">
+            <div className="fixed bottom-10 right-6 z-[70] flex items-center space-x-2 px-4 py-3 rounded-xl bg-[#1c1c1f] text-white shadow-2xl ring-1 ring-white/10 text-xs font-semibold">
+              <span className="w-1.5 h-1.5 rounded-full bg-lime-400" />
               <span>{notification}</span>
             </div>
           )}
 
           {activeTab === 'library' && (
-            <LibraryView
-              clips={clips}
-              onSelectClip={handleSelectClipForReview}
-              onDeleteClip={handleDeleteClip}
-              onSimulateEvent={handleSimulateEvent}
-            />
+            <ClipLibrary
+              key={libTab}
+              clips={libTab === 'me' ? myClips : libraryClips}
+              search={search}
+              onOpen={openViewer(libTab === 'me' ? myClips : libraryClips)}
+              onFavorite={toggleFavorite}
+              tabs={[
+                { id: 'all', label: 'Klipler', count: libraryClips.length },
+                { id: 'me', label: 'Bulunduğum klipler', count: myClips.length },
+                { id: 'drafts', label: 'Taslaklar', count: libTab === 'drafts' ? drafts.length : undefined },
+              ]}
+              activeTab={libTab}
+              onTab={setLibTab}
+              bulk={bulk(true)}
+              empty={libTab === 'me'
+                ? `Etiketlendiğin klip yok. Bir klipte “Kişi etiketle” ile kendi adını (${meNames.join(', ') || 'Steam adın'}) ekleyebilirsin.`
+                : undefined}
+            >
+              {libTab === 'drafts' && (
+                <DraftGrid
+                  drafts={drafts}
+                  onOpen={(draft) => openEditor({ projectId: draft.id })}
+                  onDelete={async (draft) => {
+                    await editorApi.deleteProject(draft.id).catch(() => {});
+                    await loadDrafts();
+                    showNotification('Taslak silindi (kaynak klip duruyor)');
+                  }}
+                />
+              )}
+            </ClipLibrary>
           )}
 
           {activeTab === 'screenshots' && (
-            <ScreenshotsView
-              onTakeScreenshot={handleTakeScreenshot}
+            <ClipLibrary
+              title="Ekran görüntüleri"
+              clips={shots}
+              search={search}
+              onOpen={openViewer(shots)}
+              onFavorite={toggleFavorite}
+              bulk={bulk(false)}
+              empty="Henüz ekran görüntüsü yok. Ekran görüntüsü kısayoluna bas."
             />
           )}
 
           {activeTab === 'session' && (
-            <FullSessionView
-              activeGame={status?.activeGame}
-            />
+            <>
+              <ClipLibrary
+                title="Uzun kayıtlar"
+                clips={sessionClips}
+                search={search}
+                onOpen={openViewer(sessionClips)}
+                onFavorite={toggleFavorite}
+                bulk={bulk(false)}
+                empty="Henüz uzun kayıt yok. Üst çubuktaki “Uzun kayıt” ile başlat."
+              />
+              <FullSessionView activeGame={status?.activeGame} />
+            </>
           )}
 
           {activeTab === 'editor' && (
-            <VideoEditorView
+            <Editor
+              key={editorOpen.key}
               clips={clips}
-              onSelectClip={handleSelectClipForReview}
+              initialClip={editorOpen.clip}
+              initialLayout={editorOpen.layout}
+              initialProjectId={editorOpen.projectId}
+              initialMontage={editorOpen.montageIds}
+              onExit={() => {
+                setSelectedClip(null);
+                setEditorOpen({ key: 'editor' });
+                goTab('library');
+              }}
+              onExported={() => fetchData()}
             />
           )}
 
           {activeTab === 'review' && (
             <ReviewView
               clip={selectedClip || clips[0]}
-              onBack={() => setActiveTab('library')}
+              onBack={() => goTab('library')}
             />
           )}
 
@@ -329,14 +420,12 @@ export default function App() {
           {activeTab === 'montage' && (
             <MontageView
               clips={clips}
-              onSelectClip={handleSelectClipForReview}
+              onSelectClip={(clip) => openViewer(clips)(clip)}
             />
           )}
 
           {activeTab === 'games' && (
-            <GamesView
-              activeGame={status?.activeGame}
-            />
+            <GamesView activeGame={status?.activeGame} />
           )}
 
           {activeTab === 'settings' && (
@@ -348,6 +437,20 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {viewerClip && (
+        <ClipViewer
+          clip={viewerClip}
+          index={viewer.index}
+          total={viewer.ids.length}
+          onClose={() => setViewer(null)}
+          onNavigate={navigate}
+          onDelete={deleteFromViewer}
+          onChanged={replaceClip}
+          onNotify={showNotification}
+          onOpenEditor={(clip, opts = {}) => openEditor({ clip, layout: opts.layout })}
+        />
+      )}
     </div>
   );
 }

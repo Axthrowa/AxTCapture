@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,7 +13,7 @@ use chrono::Local;
 use crate::capture::{self, Segment, SEGMENT_SECONDS};
 use crate::games::resolve_target;
 use crate::models::{
-    AppSnapshot, Bookmark, Caption, Clip, FeedItem, LiveState, MatchRecord,
+    AppSnapshot, Bookmark, Caption, Clip, FeedItem, LiveState, Marker, MatchRecord,
     Scoreboard, UserSettings, WindowInfo, default_output_dir,
 };
 use crate::telemetry::GameEvent;
@@ -55,6 +55,10 @@ pub struct Engine {
     replay_wanted: AtomicBool,
     /// Kullanıcı tamponu elle kapattıysa otomatik başlatma yapılmaz.
     paused: AtomicBool,
+    /// Son oyun olayları; kaydedilen klibin zaman çizgisine işaret olarak düşer.
+    recent_events: Mutex<VecDeque<(SystemTime, String, String)>>,
+    /// Kısayolla elle seçilen oyun penceresi; açık kaldıkça otomatik oyun değiştirme onu ezmez.
+    manual_hwnd: Mutex<u64>,
 }
 
 impl Engine {
@@ -79,6 +83,8 @@ impl Engine {
             last_clip: Mutex::new(HashMap::new()),
             replay_wanted: AtomicBool::new(false),
             paused: AtomicBool::new(false),
+            recent_events: Mutex::new(VecDeque::new()),
+            manual_hwnd: Mutex::new(0),
         }
     }
 
@@ -128,6 +134,214 @@ impl Engine {
                 live.hwnd = target.hwnd;
             }
         }
+    }
+
+    /// Oyun değiştirme kısayolu: açık oyun pencereleri arasında sıradakine geçer.
+    pub fn cycle_game(&self) -> Result<String, String> {
+        let games: Vec<WindowInfo> = crate::games::list_windows()?.into_iter().filter(|w| w.known).collect();
+        if games.is_empty() {
+            return Err("Açık oyun bulunamadı.".into());
+        }
+        let current = {
+            let preferred = *self.preferred.lock().unwrap_or_else(|e| e.into_inner());
+            if preferred != 0 { preferred } else { self.live.lock().unwrap_or_else(|e| e.into_inner()).hwnd }
+        };
+        let next = games
+            .iter()
+            .position(|w| w.hwnd == current)
+            .map(|i| &games[(i + 1) % games.len()])
+            .unwrap_or(&games[0]);
+        if games.len() == 1 && next.hwnd == current {
+            return Err(format!("Başka açık oyun yok ({}).", next.game));
+        }
+        *self.manual_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = next.hwnd;
+        self.select_window(next.hwnd);
+        Ok(next.game.clone())
+    }
+
+    /// Bağlı harici klasörlerdeki (OBS, ShadowPlay…) yeni videoları kütüphaneye ekler.
+    /// Dosyalar taşınmaz/kopyalanmaz; küçük resimler uygulamanın klasörüne yazılır.
+    pub fn scan_linked(&self) -> usize {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if settings.linked_dirs.is_empty() {
+            return 0;
+        }
+        let root = self.output_root();
+        let ignored = load_ignored(&root);
+        let known: std::collections::HashSet<String> = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|c| c.path.to_lowercase())
+            .collect();
+        let mut found = Vec::new();
+        for dir in &settings.linked_dirs {
+            let base = PathBuf::from(dir);
+            collect_videos(&base, &base, 0, &mut found);
+        }
+        let thumbs = root.join("clips").join("linked");
+        let _ = fs::create_dir_all(&thumbs);
+        let mut added = 0;
+        for (path, game) in found {
+            let text = path.to_string_lossy().to_string();
+            if known.contains(&text.to_lowercase()) || ignored.contains(&text) {
+                continue;
+            }
+            // Hâlâ yazılan dosyayı (OBS kaydı sürüyor) atla.
+            let Ok(meta) = fs::metadata(&path) else { continue };
+            let age = meta.modified().ok().and_then(|m| m.elapsed().ok()).map(|d| d.as_secs()).unwrap_or(0);
+            if age < 20 {
+                continue;
+            }
+            let id = format!("ext{}", new_id_unique());
+            let duration = capture::probe_duration(&path).unwrap_or(0.0);
+            let thumb = thumbs.join(format!("{id}.jpg"));
+            let made = hidden_command("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{:.2}", duration / 2.0), "-i"])
+                .arg(&path)
+                .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", "-update", "1"])
+                .arg(&thumb)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let created: chrono::DateTime<Local> = meta.modified().map(chrono::DateTime::from).unwrap_or_else(|_| Local::now());
+            let clip = Clip {
+                id,
+                title: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                game,
+                path: text,
+                created_at: created.to_rfc3339(),
+                kind: "clip".into(),
+                duration_secs: duration,
+                event_type: "import".into(),
+                thumbnail_path: if made { thumb.to_string_lossy().to_string() } else { String::new() },
+                size_bytes: meta.len(),
+                external: true,
+                ..Default::default()
+            };
+            let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+            clips.push(clip);
+            clips.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            save_clips(&root, &clips);
+            added += 1;
+            if added >= 40 {
+                break; // büyük klasörler sonraki taramalarda tamamlanır
+            }
+        }
+        added
+    }
+
+    /// Klibi paylaşım hedefine yükler ve bağlantıyı klibe yazar.
+    pub fn share_clip(&self, id: &str, privacy: &str, expiry_days: u32) -> Result<Clip, String> {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let path = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| PathBuf::from(&c.path))
+            .ok_or("Kayıt bulunamadı.")?;
+        let privacy = if privacy.is_empty() { settings.share_privacy.as_str() } else { privacy };
+        let uploaded = crate::cloud::upload(&settings, &path, privacy, expiry_days)?;
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let clip = clips.iter_mut().find(|c| c.id == id).ok_or("Kayıt bulunamadı.")?;
+        clip.share_url = uploaded.url;
+        clip.share_key = uploaded.key;
+        clip.share_delete_at = uploaded.delete_at;
+        clip.share_link_expires = uploaded.link_expires;
+        clip.share_privacy = privacy.to_string();
+        clip.uploaded = true;
+        let saved = clip.clone();
+        save_clips(&root, &clips);
+        Ok(saved)
+    }
+
+    /// Özel (imzalı) bağlantının süresi dolduysa yeniler.
+    pub fn refresh_share_link(&self, id: &str) -> Result<Clip, String> {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let clip = clips.iter_mut().find(|c| c.id == id).ok_or("Kayıt bulunamadı.")?;
+        if clip.share_key.is_empty() {
+            return Err("Bu bağlantı yenilenemez.".into());
+        }
+        let (url, until) = crate::cloud::refresh_link(&settings, &clip.share_key)?;
+        clip.share_url = url;
+        clip.share_link_expires = until;
+        let saved = clip.clone();
+        save_clips(&root, &clips);
+        Ok(saved)
+    }
+
+    /// Süresi dolan paylaşımları depolamadan siler.
+    pub fn expire_shares(&self) -> usize {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let now = chrono::Utc::now();
+        let due: Vec<(String, String)> = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| !c.share_key.is_empty() && !c.share_delete_at.is_empty())
+            .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.share_delete_at).map_or(false, |t| t < now))
+            .map(|c| (c.id.clone(), c.share_key.clone()))
+            .collect();
+        let mut removed = 0;
+        for (id, key) in due {
+            if crate::cloud::s3_delete(&settings, &key).is_ok() {
+                let root = self.output_root();
+                let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(clip) = clips.iter_mut().find(|c| c.id == id) {
+                    clip.share_url.clear();
+                    clip.share_key.clear();
+                    clip.share_delete_at.clear();
+                    clip.share_link_expires.clear();
+                }
+                save_clips(&root, &clips);
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Seçilen klipleri bir klasöre kopyalar (toplu dışa aktarma).
+    pub fn export_clips(&self, ids: &[String], folder: &str) -> Result<usize, String> {
+        let dest = PathBuf::from(folder);
+        fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+        let chosen: Vec<Clip> = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+            .cloned()
+            .collect();
+        let mut copied = 0;
+        for clip in chosen {
+            let src = PathBuf::from(&clip.path);
+            let ext = src.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+            let base: String = clip
+                .title
+                .chars()
+                .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+                .collect::<String>()
+                .trim()
+                .to_string();
+            let base = if base.is_empty() { clip.id.clone() } else { base };
+            let mut target = dest.join(format!("{base}.{ext}"));
+            let mut n = 2;
+            while target.exists() {
+                target = dest.join(format!("{base} ({n}).{ext}"));
+                n += 1;
+            }
+            if fs::copy(&src, &target).is_ok() {
+                copied += 1;
+            }
+        }
+        Ok(copied)
     }
 
     fn start_for_mode(&self, settings: &UserSettings) -> Result<(), String> {
@@ -258,6 +472,7 @@ impl Engine {
             coach_note: String::new(),
             uploaded: false,
             thumbnail_path: path.to_string_lossy().to_string(),
+            ..Default::default()
         };
         Ok(self.push_clip(clip))
     }
@@ -327,6 +542,7 @@ impl Engine {
             coach_note: source.coach_note,
             uploaded: false,
             thumbnail_path: String::new(),
+            ..Default::default()
         };
         Ok(self.push_clip(clip))
     }
@@ -335,10 +551,29 @@ impl Engine {
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(index) = clips.iter().position(|c| c.id == id) {
             let clip = clips.remove(index);
-            let _ = fs::remove_file(&clip.path);
+            if clip.external {
+                // Bağlı klasördeki dosyaya dokunma; yeniden taramada geri gelmesin diye yoksay listesine ekle.
+                let root = self.output_root();
+                let mut ignored = load_ignored(&root);
+                if !ignored.contains(&clip.path) {
+                    ignored.push(clip.path.clone());
+                }
+                save_ignored(&root, &ignored);
+                let _ = fs::remove_file(&clip.thumbnail_path);
+                save_clips(&root, &clips);
+                return Ok(());
+            }
+            let recycle = self.settings.lock().unwrap_or_else(|e| e.into_inner()).use_recycle_bin;
+            if recycle {
+                let path = clip.path.clone();
+                thread::spawn(move || send_to_recycle_bin(&path));
+            } else {
+                let _ = fs::remove_file(&clip.path);
+            }
             if clip.kind != "screenshot" && !clip.thumbnail_path.is_empty() {
                 let _ = fs::remove_file(&clip.thumbnail_path);
             }
+            let _ = fs::remove_file(PathBuf::from(&clip.path).with_extension("reel.jpg"));
             save_clips(&self.output_root(), &clips);
         }
         Ok(())
@@ -398,6 +633,34 @@ impl Engine {
             coach_note: String::new(),
             uploaded: false,
             thumbnail_path: String::new(),
+            ..Default::default()
+        };
+        self.push_clip(clip)
+    }
+
+    /// Kayıt klasörü (Videolar\\AxTCapture vb.).
+    pub fn output_dir(&self) -> PathBuf {
+        self.output_root()
+    }
+
+    /// Düzenleyicinin projeler, önbellek ve içe aktarılan dosyalar için klasörü.
+    pub fn editor_root(&self) -> PathBuf {
+        self.output_root().join("editor")
+    }
+
+    /// Düzenleyiciden çıkan dosyayı kütüphaneye ekler (küçük resim ve süre otomatik).
+    pub fn adopt_media(&self, path: String, title: String, game: String, kind: &str) -> Clip {
+        let clip = Clip {
+            id: new_id(),
+            title,
+            game,
+            path,
+            created_at: Local::now().to_rfc3339(),
+            kind: kind.into(),
+            duration_secs: 0.0,
+            bookmarks: Vec::new(),
+            event_type: if kind == "screenshot" { "screenshot".into() } else { "edit".into() },
+            ..Default::default()
         };
         self.push_clip(clip)
     }
@@ -508,6 +771,7 @@ impl Engine {
             coach_note: String::new(),
             uploaded: false,
             thumbnail_path: String::new(),
+            ..Default::default()
         };
         Ok(self.push_clip(clip))
     }
@@ -518,13 +782,27 @@ impl Engine {
             return None;
         }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if event.hwnd != 0 && (settings.auto_game_switch || *self.preferred.lock().unwrap_or_else(|e| e.into_inner()) == 0) {
+        let manual = {
+            let mut hold = self.manual_hwnd.lock().unwrap_or_else(|e| e.into_inner());
+            if *hold != 0 && !capture::window_alive(*hold) {
+                *hold = 0;
+            }
+            *hold != 0
+        };
+        if !manual && event.hwnd != 0 && (settings.auto_game_switch || *self.preferred.lock().unwrap_or_else(|e| e.into_inner()) == 0) {
             let preferred = *self.preferred.lock().unwrap_or_else(|e| e.into_inner());
             if settings.auto_game_switch || preferred == 0 || resolve_target(preferred).is_err() {
                 self.select_window(event.hwnd);
             }
         }
         self.track_match(&event);
+        if event.kind != "heartbeat" && !event.title.is_empty() {
+            let mut recent = self.recent_events.lock().unwrap_or_else(|e| e.into_inner());
+            recent.push_back((SystemTime::now(), event.kind.clone(), event.title.clone()));
+            while recent.len() > 64 {
+                recent.pop_front();
+            }
+        }
         {
             let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
             let keep_numbers = event.source == "pencere"
@@ -586,6 +864,13 @@ impl Engine {
             return None;
         }
         let mode = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
+        // Ses vurgusu: zaman çizgisinde "olası an" işareti; yalnızca sesli klip açıksa mikrofon klip üretir.
+        if event.kind == "highlight" && !(event.source == "ses-mikrofon" && settings.voice_clipping) {
+            if mode == "session" {
+                let _ = self.bookmark(event.title.clone());
+            }
+            return None;
+        }
         if mode == "session" {
             let _ = self.bookmark(event.title.clone());
         }
@@ -593,7 +878,8 @@ impl Engine {
         let (before, after) = if event.source == "manual" {
             (event.seconds.max(5), 0)
         } else {
-            (settings.pre_roll_seconds.max(3), settings.post_roll_seconds.min(30))
+            let timing = settings.for_game(&event.game);
+            (timing.pre_roll_seconds.max(3), timing.post_roll_seconds.min(30))
         };
         match self.save_labeled(before, after, event.title, event.kind, event.detail) {
             Ok(clip) => {
@@ -679,15 +965,7 @@ impl Engine {
         if event.source == "manual" {
             return true;
         }
-        let enabled = match event.kind.as_str() {
-            "kill" => settings.auto_kill,
-            "death" => settings.auto_death,
-            "assist" => settings.auto_assist,
-            "ace" => settings.auto_ace,
-            "clutch" => settings.auto_clutch,
-            _ => false,
-        };
-        if !enabled {
+        if settings.capture_off(&event.game) || !settings.event_enabled(&event.game, &event.kind) {
             return false;
         }
         if event.kind == "ace" || event.kind == "clutch" {
@@ -822,20 +1100,185 @@ impl Engine {
             return Err("Anlık tekrar şimdi açıldı. Birkaç saniye sonra tekrar klip al.".into());
         }
         let buffer = self.settings.lock().unwrap_or_else(|e| e.into_inner()).buffer_seconds.max(15);
+        let before = before.clamp(3, buffer);
+        let requested = SystemTime::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         self.send(Cmd::Save(SaveRequest {
-            before: before.clamp(3, buffer),
+            before,
             after,
             title,
             event_type,
             detail,
-            requested: SystemTime::now(),
+            requested,
             reply: reply_tx,
         }))?;
-        let clip = reply_rx
+        let mut clip = reply_rx
             .recv_timeout(Duration::from_secs(after as u64 + 40))
             .map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())??;
+        // Klip penceresine düşen oyun olayları zaman çizgisinde işaret olur.
+        let start = requested - Duration::from_secs(before as u64);
+        let length = if clip.duration_secs > 0.0 { clip.duration_secs } else { (before + after) as f64 };
+        clip.markers = self
+            .recent_events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|(at, kind, label)| {
+                let offset = at.duration_since(start).ok()?.as_secs_f64();
+                (offset <= length).then(|| Marker { seconds: offset, kind: kind.clone(), label: label.clone() })
+            })
+            .collect();
         Ok(self.push_clip(clip))
+    }
+
+    /// Başlık, kişi, etiket ve albüm düzenleme.
+    pub fn update_clip(
+        &self,
+        id: &str,
+        title: Option<String>,
+        people: Option<Vec<String>>,
+        hashtags: Option<Vec<String>>,
+        albums: Option<Vec<String>>,
+    ) -> Result<Clip, String> {
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let clip = clips.iter_mut().find(|clip| clip.id == id).ok_or("Kayıt bulunamadı.")?;
+        if let Some(title) = title {
+            let title = title.trim();
+            if !title.is_empty() {
+                clip.title = title.chars().take(120).collect();
+            }
+        }
+        if let Some(people) = people {
+            clip.people = clean_list(people, false);
+            clip.people_edited = true;
+        }
+        if let Some(tags) = hashtags {
+            clip.hashtags = clean_list(tags, true);
+        }
+        if let Some(albums) = albums {
+            clip.albums = clean_list(albums, false);
+        }
+        let saved = clip.clone();
+        save_clips(&root, &clips);
+        Ok(saved)
+    }
+
+    /// Kişi önerilerini yeniden hesaplar (Steam "birlikte oynananlar" maç bitince yazılır).
+    pub fn refresh_people(&self, id: &str) -> Result<Clip, String> {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (game, created) = {
+            let clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+            let clip = clips.iter().find(|clip| clip.id == id).ok_or("Kayıt bulunamadı.")?;
+            (clip.game.clone(), clip.created_at.clone())
+        };
+        let found = crate::people::suggest(&game, crate::people::unix_of(&created), &settings.steam_api_key, false);
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let clip = clips.iter_mut().find(|clip| clip.id == id).ok_or("Kayıt bulunamadı.")?;
+        let before = clip.people_suggested.len();
+        for person in found {
+            let dup = clip.people_suggested.iter().any(|p| {
+                (!person.steam_id.is_empty() && p.steam_id == person.steam_id) || p.name.eq_ignore_ascii_case(&person.name)
+            });
+            if !dup {
+                clip.people_suggested.push(person);
+            }
+        }
+        let changed = clip.people_suggested.len() != before;
+        if changed && settings.auto_tag_friends && !clip.people_edited {
+            auto_tag(clip);
+        }
+        let saved = clip.clone();
+        if changed {
+            save_clips(&root, &clips);
+        }
+        Ok(saved)
+    }
+
+    /// Etiketleme kutusu için öneriler: Steam arkadaşları + daha önce kullanılan kişi/etiket/albümler.
+    pub fn tag_catalog(&self) -> serde_json::Value {
+        let clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let mut people: Vec<String> = Vec::new();
+        let mut tags: Vec<String> = Vec::new();
+        let mut albums: Vec<String> = Vec::new();
+        for clip in clips.iter() {
+            for name in clip.people.iter().chain(clip.people_suggested.iter().map(|p| &p.name)) {
+                if !people.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                    people.push(name.clone());
+                }
+            }
+            for tag in &clip.hashtags {
+                if !tags.contains(tag) {
+                    tags.push(tag.clone());
+                }
+            }
+            for album in &clip.albums {
+                if !albums.contains(album) {
+                    albums.push(album.clone());
+                }
+            }
+        }
+        serde_json::json!({
+            "me": crate::people::own_names(),
+            "friends": crate::people::friend_names(),
+            "people": people,
+            "hashtags": tags,
+            "albums": albums,
+        })
+    }
+
+    /// Zaman çizgisi için film şeridi (tek satır küçük kareler), klibin yanında önbelleğe alınır.
+    pub fn film_reel(&self, id: &str) -> Result<String, String> {
+        let clip = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|clip| clip.id == id)
+            .cloned()
+            .ok_or("Kayıt bulunamadı.")?;
+        let video = PathBuf::from(&clip.path);
+        let reel = video.with_extension("reel.jpg");
+        if reel.exists() {
+            return Ok(reel.to_string_lossy().to_string());
+        }
+        let duration = if clip.duration_secs > 0.0 { clip.duration_secs } else { capture::probe_duration(&video).unwrap_or(10.0) };
+        let frames = 16;
+        let rate = (frames as f64 / duration.max(1.0)).max(0.01);
+        let status = hidden_command("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(&video)
+            .args([
+                "-vf",
+                &format!("fps={rate:.4},scale=192:-2,tile={frames}x1"),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "5",
+                "-update",
+                "1",
+            ])
+            .arg(&reel)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() && reel.exists() {
+            Ok(reel.to_string_lossy().to_string())
+        } else {
+            Err("Film şeridi oluşturulamadı.".into())
+        }
+    }
+
+    pub fn storage_info(&self) -> serde_json::Value {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut bytes = 0u64;
+        for dir in ["clips", "shots"] {
+            if let Ok(entries) = fs::read_dir(PathBuf::from(&settings.output_dir).join(dir)) {
+                bytes += entries.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>();
+            }
+        }
+        let limit = if settings.cleanup_enabled { settings.cleanup_gb as u64 * 1024 * 1024 * 1024 } else { 0 };
+        serde_json::json!({ "bytes": bytes, "limitBytes": limit })
     }
 }
 
@@ -864,12 +1307,58 @@ fn store_clip(settings: &Mutex<UserSettings>, clips: &Mutex<Vec<Clip>>, root: &P
             clip.duration_secs = capture::probe_duration(path).unwrap_or(0.0);
         }
     }
+    clip.size_bytes = fs::metadata(&clip.path).map(|m| m.len()).unwrap_or(0);
     let settings = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if matches!(clip.kind.as_str(), "clip" | "session" | "screenshot") {
+        let (map, tags) = crate::people::match_tags(&clip.game);
+        if clip.map.is_empty() {
+            clip.map = map;
+        }
+        for tag in tags {
+            if !clip.hashtags.contains(&tag) {
+                clip.hashtags.push(tag);
+            }
+        }
+        if clip.people_suggested.is_empty() {
+            clip.people_suggested = crate::people::suggest(
+                &clip.game,
+                crate::people::unix_of(&clip.created_at),
+                &settings.steam_api_key,
+                true,
+            );
+        }
+        if settings.auto_tag_friends && !clip.people_edited {
+            auto_tag(&mut clip);
+        }
+    }
     after_save(&settings, &clip);
     let mut list = clips.lock().unwrap_or_else(|e| e.into_inner());
     list.insert(0, clip.clone());
     save_clips(root, &list);
     clip
+}
+
+/// Önerilen kişilerden Steam arkadaşı olanları etiketler.
+fn auto_tag(clip: &mut Clip) {
+    for person in &clip.people_suggested {
+        if person.friend && !clip.people.iter().any(|n| n.eq_ignore_ascii_case(&person.name)) {
+            clip.people.push(person.name.clone());
+        }
+    }
+}
+
+fn clean_list(items: Vec<String>, tag: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let mut value = item.trim().trim_start_matches('#').trim().to_string();
+        if tag {
+            value = value.to_lowercase().split_whitespace().collect::<Vec<_>>().join("");
+        }
+        if !value.is_empty() && !out.iter().any(|v| v.eq_ignore_ascii_case(&value)) {
+            out.push(value.chars().take(48).collect());
+        }
+    }
+    out
 }
 
 fn after_save(settings: &UserSettings, clip: &Clip) {
@@ -987,6 +1476,11 @@ fn capture_worker(
     let mut restart_requested = false;
     let mut last_target_check = Instant::now();
     let mut game = String::from("Masaüstü");
+    let mut webcam_failed = false;
+    let mut auto_session = false;
+    let mut scanned: (u32, u32) = (0, 0);
+    let detecting = Arc::new(AtomicBool::new(false));
+    let fired: Arc<Mutex<HashMap<String, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
 
     'run: loop {
         loop {
@@ -1053,11 +1547,18 @@ fn capture_worker(
         if crashed {
             if let Some(p) = pipeline.take() {
                 let error = p.error_tail();
+                let camera_error = p.webcam_failed();
                 let quick = p.started.elapsed() < Duration::from_secs(8);
                 let encoder = p.encoder;
                 drop(p);
                 failures = if quick { failures + 1 } else { 0 };
-                let message = if failures >= 2 && encoder != "libx264" {
+                // Kamera açıkken hat hemen düştüyse ve günlükte dshow geçiyorsa kamerasız devam et.
+                let camera = user.webcam_mode != "off" && !webcam_failed && quick && camera_error;
+                let message = if camera {
+                    webcam_failed = true;
+                    failures = 0;
+                    format!("Kamera açılamadı, kamerasız devam ediliyor. ({error})")
+                } else if failures >= 2 && encoder != "libx264" {
                     fallback_encoder = Some("libx264");
                     failures = 0;
                     format!("{} açılamadı, yazılım kodlayıcıya geçildi. ({error})", encoder_label(encoder))
@@ -1081,7 +1582,8 @@ fn capture_worker(
             let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
             let next = pick_target(&user, wanted);
             let lost = current != 0 && !capture::window_alive(current);
-            if next.hwnd != current && (next.known || lost) {
+            let idle_now = !user.capture_without_game && !next.known;
+            if next.hwnd != current && (next.known || lost || idle_now) {
                 pipeline = None;
                 retry_at = Instant::now();
             }
@@ -1090,10 +1592,57 @@ fn capture_worker(
         if pipeline.is_none() && Instant::now() >= retry_at {
             let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
             let target = pick_target(&user, wanted);
+            // Oyun ayarında kayıt kapalıysa ya da "oyun yokken kaydetme" seçiliyse bekle.
+            let idle = if user.capture_off(&target.game) {
+                Some(format!("{} için kayıt kapalı (oyun ayarı).", target.game))
+            } else if !user.capture_without_game && !target.known {
+                Some("Oyun bekleniyor · oyun yokken kayıt kapalı.".to_string())
+            } else {
+                None
+            };
+            if let Some(reason) = idle {
+                retry_at = Instant::now() + Duration::from_secs(2);
+                with_live(&live, |s| {
+                    if s.message != reason {
+                        s.message = reason;
+                    }
+                    s.buffer_seconds = 0;
+                });
+                if auto_session {
+                    if let Some(state) = session.take() {
+                        closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                    }
+                    auto_session = false;
+                }
+            }
+        }
+        if pipeline.is_none() && Instant::now() >= retry_at {
+            let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
+            let target = pick_target(&user, wanted);
+            let mut effective = user.for_game(&target.game);
+            if webcam_failed {
+                effective.webcam_mode = "off".into();
+            }
             generation += 1;
-            let encoder = fallback_encoder.unwrap_or_else(|| capture::pick_encoder(&user));
-            match capture::Pipeline::start(&user, &target, &dir, generation, encoder) {
+            let encoder = fallback_encoder.unwrap_or_else(|| capture::pick_encoder(&effective));
+            match capture::Pipeline::start(&effective, &target, &dir, generation, encoder) {
                 Ok(p) => {
+                    // Oyun ayarı "uzun kayıt" ise bu oyun açıkken oturum kendiliğinden sürer.
+                    let wants_session = user.profile(&target.game).is_some_and(|pr| pr.recording_mode == "session");
+                    if wants_session && session.is_none() && closing.is_none() {
+                        session = Some(SessionState { start: (generation, 0), started: Instant::now(), bookmarks: Vec::new() });
+                        auto_session = true;
+                        with_live(&live, |s| {
+                            s.mode = "session".into();
+                            s.session_seconds = 0;
+                            s.bookmarks.clear();
+                        });
+                    } else if !wants_session && auto_session {
+                        if let Some(state) = session.take() {
+                            closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                        }
+                        auto_session = false;
+                    }
                     game = target.game.clone();
                     let message = format!(
                         "{} · anlık tekrar açık · {} · {}x{}",
@@ -1134,6 +1683,62 @@ fn capture_worker(
             segs.iter().any(|s| s.key() > mark) || current_generation != Some(mark.0)
         };
 
+        // Ekran algılama: bu oyunun şablonları varsa yeni kapanan segmentin anahtar karelerini tara.
+        if let Some(generation) = current_generation {
+            let closed_latest = segs
+                .iter()
+                .filter(|s| s.generation == generation)
+                .rev()
+                .nth(1)
+                .cloned();
+            if let Some(segment) = closed_latest {
+                let triggers: Vec<_> = user
+                    .screen_triggers
+                    .iter()
+                    .filter(|t| t.enabled && t.game.eq_ignore_ascii_case(&game) && !t.template.is_empty())
+                    .cloned()
+                    .collect();
+                if segment.key() > scanned && !triggers.is_empty() && !detecting.swap(true, Ordering::SeqCst) {
+                    scanned = segment.key();
+                    let busy = Arc::clone(&detecting);
+                    let fired = Arc::clone(&fired);
+                    let game_name = game.clone();
+                    thread::spawn(move || {
+                        for trigger in triggers {
+                            let Ok(score) = crate::screen_detect::score(&segment.path, &trigger) else { continue };
+                            if score < trigger.threshold {
+                                continue;
+                            }
+                            let mut last = fired.lock().unwrap_or_else(|e| e.into_inner());
+                            let ready = last.get(&trigger.id).map_or(true, |t| t.elapsed() > Duration::from_secs(trigger.cooldown as u64));
+                            if !ready {
+                                continue;
+                            }
+                            last.insert(trigger.id.clone(), Instant::now());
+                            drop(last);
+                            let title = if trigger.label.is_empty() { "Ekrandan algılandı".to_string() } else { trigger.label.clone() };
+                            crate::telemetry::report(GameEvent {
+                                game: game_name.clone(),
+                                map: String::new(),
+                                kind: trigger.event.clone(),
+                                title,
+                                detail: format!("eşleşme %{:.0}", score * 100.0),
+                                seconds: 0,
+                                kills: 0,
+                                deaths: 0,
+                                assists: 0,
+                                headshots: 0,
+                                in_match: true,
+                                source: "ekran".into(),
+                                hwnd: 0,
+                            });
+                        }
+                        busy.store(false, Ordering::SeqCst);
+                    });
+                }
+            }
+        }
+
         // Bekleyen klipler: olay sonrası süre dolunca, o anki segment kapanınca dışa aktar.
         let now = Instant::now();
         let mut index = 0;
@@ -1162,7 +1767,7 @@ fn capture_worker(
             }
             let item = pending.remove(index);
             let result = match item.mark {
-                Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &root),
+                Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &clips_dir(&user, &root)),
                 None => Err("Tampon henüz boş. Birkaç saniye bekle.".into()),
             };
             let _ = item.request.reply.send(result);
@@ -1224,7 +1829,7 @@ fn capture_worker(
     let segs = capture::list_segments(&dir);
     for item in pending.drain(..) {
         let result = match item.mark.or_else(|| segs.last().map(Segment::key)) {
-            Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &root),
+            Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &clips_dir(&user, &root)),
             None => Err("Tampon boş.".into()),
         };
         let _ = item.request.reply.send(result);
@@ -1252,7 +1857,7 @@ fn save_from_segments(
     mark: (u32, u32),
     request: &SaveRequest,
     game: &str,
-    root: &Path,
+    out_dir: &Path,
 ) -> Result<Clip, String> {
     let wanted = request.before + request.after;
     let mut chosen: Vec<Segment> = segs
@@ -1271,7 +1876,7 @@ fn save_from_segments(
         .unwrap_or(0.0);
     let from_end = request.before as f64 + after_press;
     let id = new_id();
-    let output = root.join("clips").join(format!("{id}.mp4"));
+    let output = out_dir.join(format!("{id}.mp4"));
     let duration = capture::export(&chosen, &output, Some((from_end, wanted as f64)))?;
     Ok(Clip {
         id,
@@ -1289,6 +1894,7 @@ fn save_from_segments(
         coach_note: String::new(),
         uploaded: false,
         thumbnail_path: String::new(),
+        ..Default::default()
     })
 }
 
@@ -1309,7 +1915,8 @@ fn finish_session(
         .cloned()
         .collect();
     let id = new_id();
-    let output = root.join("clips").join(format!("{id}.mp4"));
+    let user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let output = clips_dir(&user, root).join(format!("{id}.mp4"));
     match capture::export(&files, &output, None) {
         Ok(duration) => {
             let clip = Clip {
@@ -1320,6 +1927,11 @@ fn finish_session(
                 created_at: Local::now().to_rfc3339(),
                 kind: "session".into(),
                 duration_secs: if duration > 0.0 { duration } else { state.started.elapsed().as_secs_f64() },
+                markers: state
+                    .bookmarks
+                    .iter()
+                    .map(|b| Marker { seconds: b.seconds, kind: "bookmark".into(), label: b.label.clone() })
+                    .collect(),
                 bookmarks: state.bookmarks,
                 event_type: "session".into(),
                 detail: String::new(),
@@ -1328,6 +1940,7 @@ fn finish_session(
                 coach_note: String::new(),
                 uploaded: false,
                 thumbnail_path: String::new(),
+                ..Default::default()
             };
             let stored = store_clip(settings, clips, root, clip);
             crate::emit("clip-saved", &stored);
@@ -1342,6 +1955,93 @@ fn finish_session(
             s.session_seconds = 0;
             s.message = format!("Oturum kaydedilemedi: {error}");
         }),
+    }
+}
+
+/// Dosyayı Windows Geri Dönüşüm Kutusu'na taşır; başarısız olursa kalıcı siler.
+fn send_to_recycle_bin(path: &str) {
+    let script = format!(
+        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{}','OnlyErrorDialogs','SendToRecycleBin')",
+        path.replace('\'', "''")
+    );
+    let ok = hidden_command("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok || Path::new(path).exists() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn ignored_file(root: &Path) -> PathBuf {
+    root.join("ignored.json")
+}
+
+fn load_ignored(root: &Path) -> Vec<String> {
+    fs::read_to_string(ignored_file(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_ignored(root: &Path, list: &[String]) {
+    if let Ok(text) = serde_json::to_string_pretty(list) {
+        let _ = fs::write(ignored_file(root), text);
+    }
+}
+
+/// Bağlı klasörde videoları bulur (3 seviye). Alt klasör adı oyun adı sayılır (ShadowPlay düzeni).
+fn collect_videos(base: &Path, dir: &Path, depth: u32, out: &mut Vec<(PathBuf, String)>) {
+    if depth > 2 || out.len() > 4000 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_videos(base, &path, depth + 1, out);
+            continue;
+        }
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !matches!(ext.as_str(), "mp4" | "mkv" | "mov" | "webm") {
+            continue;
+        }
+        let game = if path.parent() == Some(base) {
+            "Harici kayıt".to_string()
+        } else {
+            path.parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Harici kayıt".into())
+        };
+        out.push((path, game));
+    }
+}
+
+fn new_id_unique() -> String {
+    use std::sync::atomic::AtomicU64;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    format!("{}{:03}", Local::now().timestamp_millis(), SEQ.fetch_add(1, Ordering::Relaxed) % 1000)
+}
+
+/// Klip klasörü; birincil diskte `min_free_gb`'dan az yer varsa yedek klasör.
+fn clips_dir(user: &UserSettings, root: &Path) -> PathBuf {
+    let primary = root.join("clips");
+    let min = user.min_free_gb as u64 * 1_000_000_000;
+    if user.fallback_dir.trim().is_empty() || min == 0 {
+        return primary;
+    }
+    match crate::devices::free_bytes(root) {
+        Some(free) if free < min => {
+            let alt = PathBuf::from(user.fallback_dir.trim()).join("clips");
+            // Yedek klasörde en az birincil disk kadar yer varsa oraya yaz.
+            // (Aynı diskteyse boş alan ölçümler arasında oynayabilir; küçük pay bırak.)
+            let margin = free / 100 + 64 * 1024 * 1024;
+            if crate::devices::free_bytes(&alt).map_or(false, |f| f + margin >= free) && fs::create_dir_all(&alt).is_ok() {
+                alt
+            } else {
+                primary
+            }
+        }
+        _ => primary,
     }
 }
 
@@ -1409,10 +2109,16 @@ fn clips_file(root: &Path) -> PathBuf {
 
 fn load_clips(root: &Path) -> Vec<Clip> {
     let path = clips_file(root);
-    fs::read_to_string(path)
+    let mut clips: Vec<Clip> = fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for clip in &mut clips {
+        if clip.size_bytes == 0 {
+            clip.size_bytes = fs::metadata(&clip.path).map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    clips
 }
 
 fn settings_path() -> PathBuf {
@@ -1484,6 +2190,8 @@ mod live_tests {
                 last_clip: Mutex::new(HashMap::new()),
                 replay_wanted: AtomicBool::new(false),
                 paused: AtomicBool::new(false),
+            recent_events: Mutex::new(VecDeque::new()),
+            manual_hwnd: Mutex::new(0),
             }
         }
     }
@@ -1519,5 +2227,57 @@ mod live_tests {
         println!("shot {}", shot.path);
         engine.stop().unwrap();
         println!("final: {}", engine.snapshot().live.message);
+    }
+
+    /// 2. paket: bağlı klasör, yedek disk, uygulama sesi, kamera hatasında kamerasız devam.
+    #[test]
+    fn package2_end_to_end() {
+        let Ok(dir) = std::env::var("AXT_LIVE_TEST2") else { return };
+        let Ok(sample) = std::env::var("AXT_SAMPLE_CLIP") else { return };
+        let root = PathBuf::from(&dir);
+        let linked = root.join("obs").join("Test Oyunu");
+        fs::create_dir_all(&linked).unwrap();
+        fs::copy(&sample, linked.join("obs-kaydi.mp4")).unwrap();
+
+        let mut settings = UserSettings::default();
+        settings.output_dir = root.join("lib").to_string_lossy().to_string();
+        settings.allow_sounds = false;
+        settings.linked_dirs = vec![root.join("obs").to_string_lossy().to_string()];
+        settings.audio_mode = "apps".into();
+        settings.audio_apps = vec![crate::models::AppVolume { exe: "steam.exe".into(), volume: 60 }];
+        settings.webcam_mode = "overlay".into();
+        settings.webcam_device = "Olmayan Kamera".into();
+        // Yedek disk: eşik çok yüksek -> klipler yedek klasöre gitmeli.
+        settings.fallback_dir = root.join("yedek").to_string_lossy().to_string();
+        settings.min_free_gb = 100_000;
+        let engine = Engine::for_test(settings.clone());
+
+        // Bağlı klasör
+        assert_eq!(engine.scan_linked(), 1, "harici video eklenmeli");
+        let ext = engine.snapshot().clips.into_iter().find(|c| c.external).expect("harici klip");
+        println!("harici: {} · {} · {:.1}s", ext.title, ext.game, ext.duration_secs);
+        assert_eq!(ext.game, "Test Oyunu");
+        engine.delete_clip(&ext.id).unwrap();
+        assert!(linked.join("obs-kaydi.mp4").exists(), "kaldırma dosyayı silmemeli");
+        assert_eq!(engine.scan_linked(), 0, "kaldırılan video geri gelmemeli");
+
+        // Yedek disk
+        println!(
+            "boş: {:?} / yedek {:?}",
+            crate::devices::free_bytes(&PathBuf::from(&settings.output_dir)),
+            crate::devices::free_bytes(&root.join("yedek").join("clips"))
+        );
+        let target = clips_dir(&settings, &PathBuf::from(&settings.output_dir));
+        assert!(target.starts_with(root.join("yedek")), "yedek klasör seçilmeli: {target:?}");
+
+        // Kayıt: kamera açılamayınca kamerasız devam, uygulama sesi modu
+        engine.start_replay().unwrap();
+        thread::sleep(Duration::from_secs(22));
+        println!("live: {}", engine.snapshot().live.message);
+        let clip = engine.save_clip(5).expect("klip");
+        println!("klip {} {:.2}s", clip.path, clip.duration_secs);
+        assert!(PathBuf::from(&clip.path).starts_with(root.join("yedek")));
+        assert!(clip.duration_secs > 3.5);
+        engine.stop().unwrap();
     }
 }

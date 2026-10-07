@@ -16,10 +16,11 @@ import {
   Film
 } from 'lucide-react';
 
-export default function VideoEditorView({ clips = [], onSelectClip }) {
-  const [selectedClipId, setSelectedClipId] = useState(clips[0]?.id || '');
+export default function VideoEditorView({ clips = [], onSelectClip, initialClipId }) {
+  const initial = clips.find((clip) => clip.id === initialClipId) || clips[0];
+  const [selectedClipId, setSelectedClipId] = useState(initial?.id || '');
   const [startTime, setStartTime] = useState(0);
-  const [endTime, setEndTime] = useState(clips[0]?.duration || 18);
+  const [endTime, setEndTime] = useState(initial?.duration || 18);
   const [speed, setSpeed] = useState(1.0);
   const [zoom, setZoom] = useState(1.0);
   const [textOverlay, setTextOverlay] = useState('');

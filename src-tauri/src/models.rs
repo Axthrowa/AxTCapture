@@ -7,7 +7,7 @@ pub struct Bookmark {
     pub seconds: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
     pub id: String,
@@ -32,6 +32,48 @@ pub struct Clip {
     pub uploaded: bool,
     #[serde(default)]
     pub thumbnail_path: String,
+    /// Etiketlenen kişiler (oyun içi adlar).
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// Maçtan otomatik bulunan kişi önerileri.
+    #[serde(default)]
+    pub people_suggested: Vec<crate::people::Person>,
+    /// Kullanıcı etiketleri elle değiştirdiyse otomatik etiketleme dokunmaz.
+    #[serde(default)]
+    pub people_edited: bool,
+    #[serde(default)]
+    pub hashtags: Vec<String>,
+    #[serde(default)]
+    pub albums: Vec<String>,
+    /// Zaman çizgisindeki oyun olayları (öldürme, ace…).
+    #[serde(default)]
+    pub markers: Vec<Marker>,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub map: String,
+    /// Bağlı harici klasörden (OBS, ShadowPlay…) gelen dosya; silinince yalnızca kütüphaneden kalkar.
+    #[serde(default)]
+    pub external: bool,
+    /// Paylaşım bağlantısı (kendi depolaman).
+    #[serde(default)]
+    pub share_url: String,
+    #[serde(default)]
+    pub share_key: String,
+    #[serde(default)]
+    pub share_delete_at: String,
+    #[serde(default)]
+    pub share_link_expires: String,
+    #[serde(default)]
+    pub share_privacy: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub seconds: f64,
+    pub kind: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,12 +264,299 @@ pub struct UserSettings {
     pub kick_channel: String,
     #[serde(default)]
     pub nim_api_key: String,
+    /// Maçta bulunan Steam arkadaşlarını kliplere otomatik etiketle.
+    #[serde(default = "yes")]
+    pub auto_tag_friends: bool,
+    /// İsteğe bağlı: lobi üyeleri ve arkadaş olmayan oyuncuların adları için Steam Web API anahtarı.
+    #[serde(default)]
+    pub steam_api_key: String,
     #[serde(default = "yes")]
     pub cleanup_enabled: bool,
     #[serde(default = "cap_gb")]
     pub cleanup_gb: u32,
     #[serde(default = "cap_days")]
     pub cleanup_days: u32,
+    /// Silinen klipler Geri Dönüşüm Kutusu'na gider (kalıcı silme yerine).
+    #[serde(default)]
+    pub use_recycle_bin: bool,
+    /// Farklı uzunlukta klip kısayolları (ör. Alt+F8 → 2 dk).
+    #[serde(default)]
+    pub clip_hotkeys: Vec<ClipHotkey>,
+    /// Aktif oyunu elle değiştirme kısayolu (boşsa kapalı).
+    #[serde(default)]
+    pub game_switch_hotkey: String,
+    /// "low" | "standard" | "high" | "custom" — eski ayar dosyalarında özel kabul edilir.
+    #[serde(default = "quality_custom")]
+    pub quality_preset: String,
+    /// NVENC için GPU sırası; -1 otomatik.
+    #[serde(default = "auto_gpu")]
+    pub gpu_index: i32,
+    /// Oyun başına geçersiz kılmalar (kayıt modu, kalite, ses, otomatik klip olayları).
+    #[serde(default)]
+    pub game_profiles: Vec<GameProfile>,
+    /// "sources" (oyun/masaüstü/Discord/mikrofon) ya da "apps" (seçili uygulamalar, her birine ayrı seviye).
+    #[serde(default = "audio_sources")]
+    pub audio_mode: String,
+    #[serde(default)]
+    pub audio_apps: Vec<AppVolume>,
+    #[serde(default = "full_volume")]
+    pub game_volume: u32,
+    #[serde(default = "full_volume")]
+    pub desktop_volume: u32,
+    #[serde(default = "full_volume")]
+    pub discord_volume: u32,
+    #[serde(default = "full_volume")]
+    pub mic_volume: u32,
+    /// "off" | "overlay" (görüntüye bindir) | "track" (ayrı video izi) | "both"
+    #[serde(default = "webcam_off")]
+    pub webcam_mode: String,
+    #[serde(default)]
+    pub webcam_device: String,
+    /// Kameranın konumu: boş alan içinde yüzde (0 = sol/üst, 100 = sağ/alt).
+    #[serde(default = "webcam_corner")]
+    pub webcam_x: u32,
+    #[serde(default = "webcam_corner")]
+    pub webcam_y: u32,
+    /// Kamera genişliği, çıktı genişliğinin yüzdesi.
+    #[serde(default = "webcam_width")]
+    pub webcam_size: u32,
+    #[serde(default = "webcam_round")]
+    pub webcam_radius: u32,
+    /// Birincil diskte bu kadar GB'tan az yer kalınca klipler yedek klasöre yazılır.
+    #[serde(default)]
+    pub fallback_dir: String,
+    #[serde(default = "min_free")]
+    pub min_free_gb: u32,
+    /// Kütüphaneye bağlanan harici kayıt klasörleri (OBS, ShadowPlay…).
+    #[serde(default)]
+    pub linked_dirs: Vec<String>,
+    /// Oyun yokken masaüstünü kaydet; kapalıysa anlık tekrar bir oyun açılınca başlar.
+    #[serde(default = "yes")]
+    pub capture_without_game: bool,
+    /// Ekran tabanlı olay algılayıcıları (şablon eşleme).
+    #[serde(default)]
+    pub screen_triggers: Vec<ScreenTrigger>,
+    /// Ses vurgularını (bağırma, ani ses) zaman çizgisine "olası an" olarak işaretle.
+    #[serde(default = "yes")]
+    pub auto_highlight: bool,
+    /// Paylaşım hedefi: "" (kapalı) | "s3" | "http". Gizli anahtarlar keyring'de.
+    #[serde(default)]
+    pub share_target: String,
+    #[serde(default)]
+    pub s3_endpoint: String,
+    #[serde(default)]
+    pub s3_region: String,
+    #[serde(default)]
+    pub s3_bucket: String,
+    #[serde(default)]
+    pub s3_access_key: String,
+    /// Kovanın herkese açık adresi (ör. https://cdn.alanin.com); boşsa imzalı bağlantı üretilir.
+    #[serde(default)]
+    pub s3_public_base: String,
+    #[serde(default)]
+    pub share_http_url: String,
+    /// "public" | "unlisted" | "private"
+    #[serde(default = "unlisted")]
+    pub share_privacy: String,
+    /// Bağlantı/nesne ömrü (gün); 0 = kalıcı.
+    #[serde(default = "fourteen")]
+    pub share_expiry_days: u32,
+    /// "never" | "now" | "on_game_exit"
+    #[serde(default = "never")]
+    pub auto_upload: String,
+}
+
+fn fourteen() -> u32 {
+    14
+}
+
+fn never() -> String {
+    "never".into()
+}
+
+/// Kendi kaydımızın karelerinde aranan şablon (ör. "Düşman yok edildi" bildirimi).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenTrigger {
+    pub id: String,
+    pub game: String,
+    /// Üretilen olay türü: kill, ace, goal…
+    pub event: String,
+    #[serde(default)]
+    pub label: String,
+    /// Kare içinde kesir olarak bölge: [x, y, genişlik, yükseklik]
+    pub region: Vec<f32>,
+    /// Şablon PNG yolu
+    pub template: String,
+    #[serde(default = "trigger_threshold")]
+    pub threshold: f32,
+    #[serde(default = "trigger_cooldown")]
+    pub cooldown: u32,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn trigger_threshold() -> f32 {
+    0.75
+}
+
+fn trigger_cooldown() -> u32 {
+    6
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppVolume {
+    pub exe: String,
+    #[serde(default = "full_volume")]
+    pub volume: u32,
+}
+
+/// Oyun başına ayar. Boş/0/None alanlar genel ayarı kullanır.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameProfile {
+    pub game: String,
+    /// "" | "clips" | "session" | "off"
+    #[serde(default)]
+    pub recording_mode: String,
+    #[serde(default)]
+    pub clip_seconds: u32,
+    #[serde(default)]
+    pub resolution: String,
+    #[serde(default)]
+    pub fps: u32,
+    #[serde(default)]
+    pub bitrate_mbps: u32,
+    #[serde(default)]
+    pub audio_game: Option<bool>,
+    #[serde(default)]
+    pub audio_desktop: Option<bool>,
+    #[serde(default)]
+    pub audio_discord: Option<bool>,
+    #[serde(default)]
+    pub audio_mic: Option<bool>,
+    /// Otomatik klip üreten olaylar (boşsa genel ayar).
+    #[serde(default)]
+    pub events: Vec<String>,
+    #[serde(default)]
+    pub pre_roll_seconds: u32,
+    #[serde(default)]
+    pub post_roll_seconds: u32,
+}
+
+impl UserSettings {
+    pub fn profile(&self, game: &str) -> Option<&GameProfile> {
+        if game.is_empty() {
+            return None;
+        }
+        self.game_profiles.iter().find(|p| p.game.eq_ignore_ascii_case(game))
+    }
+
+    /// Oyun profili uygulanmış ayarlar.
+    pub fn for_game(&self, game: &str) -> UserSettings {
+        let mut out = self.clone();
+        let Some(p) = self.profile(game) else { return out };
+        if matches!(p.recording_mode.as_str(), "clips" | "session") {
+            out.recording_mode = p.recording_mode.clone();
+        }
+        if p.clip_seconds > 0 {
+            out.clip_seconds = p.clip_seconds;
+        }
+        if !p.resolution.is_empty() {
+            out.resolution = p.resolution.clone();
+        }
+        if p.fps > 0 {
+            out.fps = p.fps;
+        }
+        if p.bitrate_mbps > 0 {
+            out.bitrate_mbps = p.bitrate_mbps;
+        }
+        if let Some(v) = p.audio_game {
+            out.audio_game = v;
+        }
+        if let Some(v) = p.audio_desktop {
+            out.audio_desktop = v;
+        }
+        if let Some(v) = p.audio_discord {
+            out.audio_discord = v;
+        }
+        if let Some(v) = p.audio_mic {
+            out.audio_mic = v;
+        }
+        if p.pre_roll_seconds > 0 {
+            out.pre_roll_seconds = p.pre_roll_seconds;
+        }
+        if p.post_roll_seconds > 0 {
+            out.post_roll_seconds = p.post_roll_seconds;
+        }
+        out
+    }
+
+    /// Bu oyun için kayıt kapalı mı?
+    pub fn capture_off(&self, game: &str) -> bool {
+        self.profile(game).is_some_and(|p| p.recording_mode == "off")
+    }
+
+    /// Olay bu oyunda klip üretir mi? Profil olay listesi varsa o, yoksa genel anahtarlar.
+    pub fn event_enabled(&self, game: &str, kind: &str) -> bool {
+        if let Some(p) = self.profile(game).filter(|p| !p.events.is_empty()) {
+            return p.events.iter().any(|e| e == kind);
+        }
+        match kind {
+            "kill" | "headshot" => self.auto_kill,
+            "death" => self.auto_death,
+            "assist" => self.auto_assist,
+            "ace" => self.auto_ace,
+            "clutch" => self.auto_clutch,
+            "highlight" => self.auto_highlight,
+            // Diğer oyunların olayları (gol, kurtarış, demo…) varsayılan açık.
+            _ => true,
+        }
+    }
+}
+
+fn audio_sources() -> String {
+    "sources".into()
+}
+
+fn full_volume() -> u32 {
+    100
+}
+
+fn webcam_off() -> String {
+    "off".into()
+}
+
+fn webcam_corner() -> u32 {
+    97
+}
+
+fn webcam_width() -> u32 {
+    22
+}
+
+fn webcam_round() -> u32 {
+    18
+}
+
+fn min_free() -> u32 {
+    5
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipHotkey {
+    pub hotkey: String,
+    pub seconds: u32,
+}
+
+fn quality_custom() -> String {
+    "custom".into()
+}
+
+fn auto_gpu() -> i32 {
+    -1
 }
 
 fn default_resolution() -> String {
@@ -405,9 +734,45 @@ impl Default for UserSettings {
             kick_enabled: false,
             kick_channel: "Axthrowa".into(),
             nim_api_key: String::new(),
+            auto_tag_friends: true,
+            steam_api_key: String::new(),
             cleanup_enabled: true,
             cleanup_gb: 15,
             cleanup_days: 30,
+            use_recycle_bin: false,
+            clip_hotkeys: Vec::new(),
+            game_switch_hotkey: String::new(),
+            quality_preset: "high".into(),
+            gpu_index: -1,
+            game_profiles: Vec::new(),
+            audio_mode: audio_sources(),
+            audio_apps: Vec::new(),
+            game_volume: 100,
+            desktop_volume: 100,
+            discord_volume: 100,
+            mic_volume: 100,
+            webcam_mode: webcam_off(),
+            webcam_device: String::new(),
+            webcam_x: webcam_corner(),
+            webcam_y: webcam_corner(),
+            webcam_size: webcam_width(),
+            webcam_radius: webcam_round(),
+            fallback_dir: String::new(),
+            min_free_gb: min_free(),
+            linked_dirs: Vec::new(),
+            capture_without_game: true,
+            screen_triggers: Vec::new(),
+            auto_highlight: true,
+            share_target: String::new(),
+            s3_endpoint: String::new(),
+            s3_region: String::new(),
+            s3_bucket: String::new(),
+            s3_access_key: String::new(),
+            s3_public_base: String::new(),
+            share_http_url: String::new(),
+            share_privacy: unlisted(),
+            share_expiry_days: 14,
+            auto_upload: never(),
         }
     }
 }
@@ -509,4 +874,56 @@ pub struct AppSnapshot {
     pub matches: Vec<MatchRecord>,
     pub ffmpeg: bool,
     pub gsi: String,
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_files_get_safe_defaults() {
+        let mut value = serde_json::to_value(UserSettings::default()).unwrap();
+        let map = value.as_object_mut().unwrap();
+        for key in ["clipHotkeys", "gameSwitchHotkey", "qualityPreset", "gpuIndex"] {
+            map.remove(key);
+        }
+        let loaded: UserSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(loaded.quality_preset, "custom");
+        assert_eq!(loaded.gpu_index, -1);
+        assert!(loaded.clip_hotkeys.is_empty());
+        assert!(loaded.game_switch_hotkey.is_empty());
+    }
+
+    #[test]
+    fn game_profile_overrides_only_set_fields() {
+        let mut settings = UserSettings::default();
+        settings.fps = 60;
+        settings.audio_mic = false;
+        settings.game_profiles = vec![GameProfile {
+            game: "Counter-Strike 2".into(),
+            fps: 144,
+            audio_mic: Some(true),
+            events: vec!["ace".into()],
+            ..Default::default()
+        }];
+        let cs = settings.for_game("counter-strike 2");
+        assert_eq!(cs.fps, 144);
+        assert!(cs.audio_mic);
+        assert_eq!(cs.resolution, settings.resolution);
+        assert!(cs.event_enabled("Counter-Strike 2", "ace"));
+        assert!(!cs.event_enabled("Counter-Strike 2", "kill"));
+        let other = settings.for_game("Valorant");
+        assert_eq!(other.fps, 60);
+        assert!(other.event_enabled("Valorant", "kill"));
+    }
+
+    #[test]
+    fn clip_hotkeys_round_trip() {
+        let mut settings = UserSettings::default();
+        settings.clip_hotkeys = vec![ClipHotkey { hotkey: "Alt+F8".into(), seconds: 120 }];
+        let text = serde_json::to_string(&settings).unwrap();
+        assert!(text.contains("\"clipHotkeys\":[{\"hotkey\":\"Alt+F8\",\"seconds\":120}]"));
+        let back: UserSettings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.clip_hotkeys, settings.clip_hotkeys);
+    }
 }

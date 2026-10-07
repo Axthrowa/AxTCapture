@@ -33,6 +33,15 @@ function mapClip(clip) {
   };
 }
 
+// Arayüzden Rust'a adı değişmeden geçen ayarlar.
+const PASSTHROUGH = [
+  "gameProfiles", "audioMode", "audioApps", "gameVolume", "desktopVolume", "discordVolume", "micVolume",
+  "webcamMode", "webcamDevice", "webcamX", "webcamY", "webcamSize", "webcamRadius",
+  "fallbackDir", "minFreeGb", "linkedDirs", "captureWithoutGame", "screenTriggers", "autoHighlight",
+  "shareTarget", "s3Endpoint", "s3Region", "s3Bucket", "s3AccessKey", "s3PublicBase", "shareHttpUrl",
+  "sharePrivacy", "shareExpiryDays", "autoUpload",
+];
+
 function electronConfig(settings = {}) {
   const encoder = settings.encoder || (settings.useAv1 ? "av1_nvenc" : "");
   const bitrate = `${settings.bitrateMbps || 30}M`;
@@ -76,6 +85,7 @@ function electronConfig(settings = {}) {
       storageDays: settings.cleanupDays || 30,
       cleanupEnabled: settings.cleanupEnabled !== false,
       onlySessions: !!settings.onlyDeleteSessions,
+      useRecycleBin: !!settings.useRecycleBin,
       shotHotkey: settings.shotHotkey || "F7",
       clipHotkey: settings.clipHotkey || "F8",
       sessionHotkey: settings.sessionHotkey || "F9",
@@ -83,6 +93,13 @@ function electronConfig(settings = {}) {
       notifyClips: settings.notifyOnClip !== false && !settings.streamerMode,
       mutedGames: settings.mutedGames || [],
       discordWebhook: settings.discordWebhook || "",
+      autoTagFriends: settings.autoTagFriends !== false,
+      steamApiKey: settings.steamApiKey || "",
+      ...Object.fromEntries(PASSTHROUGH.filter((k) => settings[k] !== undefined).map((k) => [k, settings[k]])),
+      clipHotkeys: Array.isArray(settings.clipHotkeys) ? settings.clipHotkeys : [],
+      gameSwitchHotkey: settings.gameSwitchHotkey || "",
+      qualityPreset: settings.qualityPreset || "custom",
+      gpuIndex: settings.gpuIndex ?? -1,
       youtubeAuto: !!settings.youtubeAuto,
       autoAssist: settings.autoAssist !== false,
       autoAce: settings.autoAce !== false,
@@ -254,6 +271,7 @@ async function handle(url, init) {
         cleanupGb: Number(options.storageGb || settings.cleanupGb || 15),
         cleanupDays: Number(options.storageDays || settings.cleanupDays || 30),
         onlyDeleteSessions: !!options.onlySessions,
+        useRecycleBin: !!options.useRecycleBin,
         shotHotkey: options.shotHotkey || "F7",
         clipHotkey: options.clipHotkey || "F8",
         sessionHotkey: options.sessionHotkey || "F9",
@@ -261,6 +279,16 @@ async function handle(url, init) {
         notifyOnClip: options.notifyClips !== false,
         mutedGames: Array.isArray(options.mutedGames) ? options.mutedGames : settings.mutedGames || [],
         discordWebhook: options.discordWebhook ?? settings.discordWebhook ?? "",
+        autoTagFriends: options.autoTagFriends !== false,
+        steamApiKey: options.steamApiKey ?? settings.steamApiKey ?? "",
+        clipHotkeys: Array.isArray(options.clipHotkeys)
+          ? options.clipHotkeys
+              .filter((h) => h && h.hotkey)
+              .map((h) => ({ hotkey: String(h.hotkey), seconds: Math.max(5, Math.min(1200, Number(h.seconds) || 30)) }))
+          : settings.clipHotkeys || [],
+        gameSwitchHotkey: options.gameSwitchHotkey ?? settings.gameSwitchHotkey ?? "",
+        qualityPreset: options.qualityPreset || settings.qualityPreset || "custom",
+        gpuIndex: Number(options.gpuIndex ?? settings.gpuIndex ?? -1),
         youtubeAuto: !!options.youtubeAuto,
         autoAssist: options.autoAssist !== false,
         autoAce: options.autoAce !== false,
@@ -311,6 +339,11 @@ async function handle(url, init) {
         overlayScale: Number(options.overlayScale ?? 100),
       } : {}),
     };
+    if (options) {
+      for (const key of PASSTHROUGH) {
+        if (options[key] !== undefined) next[key] = options[key];
+      }
+    }
     await invoke("save_settings", { settings: next });
     return json(electronConfig(next));
   }
@@ -466,6 +499,9 @@ if (tauri()) {
     setTimeout(() => socket.onopen?.(), 0);
     listen("clip-saved", (event) => {
       socket.onmessage?.({ data: JSON.stringify({ type: "clip:saved", payload: mapClip(event.payload) }) });
+    });
+    listen("library-changed", () => {
+      socket.onmessage?.({ data: JSON.stringify({ type: "library:changed" }) });
     });
     listen("notice", (event) => {
       socket.onmessage?.({ data: JSON.stringify({ type: "notice", message: String(event.payload || "") }) });

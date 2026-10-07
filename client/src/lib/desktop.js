@@ -1,0 +1,69 @@
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+
+export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+export const call = (command, args) => (isDesktop() ? invoke(command, args) : Promise.reject(new Error('Masaüstü uygulamasında çalışır.')));
+
+export const fileUrl = (path) => (path && isDesktop() ? convertFileSrc(path) : '');
+
+export const desktop = {
+  updateClip: (id, patch) => call('update_clip', { id, ...patch }),
+  refreshPeople: (id) => call('refresh_people', { id }),
+  tagCatalog: () => call('tag_catalog'),
+  filmReel: (id) => call('film_reel', { id }),
+  storage: () => call('storage_info'),
+  reveal: (path) => call('reveal_file', { path }),
+  favorite: (id) => call('toggle_favorite', { id }),
+  trim: (id, start, end) => call('trim_clip', { id, start, end }),
+  exportClips: (ids, folder) => call('export_clips', { ids, folder }),
+  pickFolder: () => call('pick_folder'),
+  cycleGame: () => call('cycle_game'),
+};
+
+export function formatBytes(bytes) {
+  if (!bytes) return '0 MB';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+}
+
+export function formatClock(total) {
+  const seconds = Math.max(0, Math.floor(total || 0));
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function timeAgo(value) {
+  const at = typeof value === 'number' ? value : Date.parse(value || '');
+  if (!at) return '';
+  const diff = Math.max(0, (Date.now() - at) / 1000);
+  if (diff < 60) return 'az önce';
+  if (diff < 3600) return `${Math.floor(diff / 60)} dakika önce`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} saat önce`;
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} gün önce`;
+  return new Date(at).toLocaleDateString('tr-TR');
+}
+
+export function longDate(value) {
+  const at = typeof value === 'number' ? value : Date.parse(value || '');
+  if (!at) return '';
+  return new Date(at).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+const EVENT_ICON = { kill: '🎯', ace: '👑', clutch: '🔥', assist: '🤝', death: '💀', headshot: '🎯' };
+
+export function eventIcon(clip) {
+  if (!clip) return '';
+  if (clip.eventType === 'manual' || clip.eventType === 'replay') return '';
+  return EVENT_ICON[clip.eventType] || '';
+}
+
+export function eventLabel(clip) {
+  if (!clip) return '';
+  if (clip.kind === 'session') return 'Uzun kayıt';
+  if (clip.kind === 'screenshot') return 'Ekran görüntüsü';
+  if (['kill', 'ace', 'clutch', 'assist', 'death', 'headshot'].includes(clip.eventType)) return 'Otomatik klip';
+  if (clip.kind === 'trim' || clip.kind === 'edit') return 'Düzenleme';
+  if (clip.kind === 'montage') return 'Montaj';
+  return 'Klip';
+}

@@ -3,6 +3,10 @@ mod affinity;
 mod av1;
 mod capture;
 mod cleanup;
+mod cloud;
+mod devices;
+mod editor;
+mod editor_core;
 mod engine;
 mod games;
 mod kick_listener;
@@ -10,8 +14,11 @@ mod models;
 mod montage;
 mod nim_namer;
 mod obs;
+mod people;
 mod record;
+mod rocket_league;
 mod scale;
+mod screen_detect;
 mod share;
 mod stats;
 mod telemetry;
@@ -123,6 +130,29 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
         av1::transcode_later(clip.path.clone());
     }
     share::queue_discord(&settings, &clip.path, &clip.title);
+    if clip.kind != "screenshot" {
+        match settings.auto_upload.as_str() {
+            "now" => {
+                let id = clip.id.clone();
+                std::thread::spawn(move || {
+                    if let Some(host) = HOST.get() {
+                        let settings = host.state::<Engine>().snapshot().settings;
+                        match host.state::<Engine>().share_clip(&id, "", settings.share_expiry_days) {
+                            Ok(shared) => {
+                                let _ = host.emit("notice", format!("Bağlantı hazır: {}", shared.title));
+                                let _ = host.emit("library-changed", 0);
+                            }
+                            Err(error) => {
+                                let _ = host.emit("notice", format!("Otomatik yükleme başarısız: {error}"));
+                            }
+                        }
+                    }
+                });
+            }
+            "on_game_exit" => cloud::queue_for_later(&clip.id),
+            _ => {}
+        }
+    }
     youtube::enqueue(&settings, &clip.path, &clip.title);
     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
     let key = settings.nim_api_key.clone();
@@ -250,6 +280,175 @@ fn test_microphone() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn update_clip(
+    state: State<Engine>,
+    id: String,
+    title: Option<String>,
+    people: Option<Vec<String>>,
+    hashtags: Option<Vec<String>>,
+    albums: Option<Vec<String>>,
+) -> Result<Clip, String> {
+    state.update_clip(&id, title, people, hashtags, albums)
+}
+
+#[tauri::command]
+async fn refresh_people(app: tauri::AppHandle, id: String) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().refresh_people(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn tag_catalog(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().tag_catalog())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn film_reel(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().film_reel(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_clips(app: tauri::AppHandle, ids: Vec<String>, folder: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().export_clips(&ids, &folder))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_gpus() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(capture::list_gpus).await.unwrap_or_default()
+}
+
+#[tauri::command]
+fn cycle_game(app: tauri::AppHandle) -> Result<String, String> {
+    let game = app.state::<Engine>().cycle_game()?;
+    let _ = app.emit("state", app.state::<Engine>().snapshot());
+    Ok(game)
+}
+
+#[tauri::command]
+async fn list_webcams() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(devices::list_webcams).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn webcam_preview(device: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = std::env::temp_dir().join(format!("axt-webcam-{}.jpg", chrono::Local::now().timestamp_millis()));
+        devices::webcam_preview(&device, &out)?;
+        Ok(out.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_audio_apps() -> Vec<devices::AudioApp> {
+    tauri::async_runtime::spawn_blocking(devices::audio_apps).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn rescan_linked(app: tauri::AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().scan_linked())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Ekran görüntüsünden şablon oluşturur; şablon yolunu döner.
+#[tauri::command]
+async fn make_screen_template(app: tauri::AppHandle, image: String, region: Vec<f32>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = std::path::PathBuf::from(app.state::<Engine>().snapshot().settings.output_dir).join("templates");
+        let out = root.join(format!("sablon-{}.png", chrono::Local::now().timestamp_millis()));
+        let frac = [
+            region.first().copied().unwrap_or(0.0),
+            region.get(1).copied().unwrap_or(0.0),
+            region.get(2).copied().unwrap_or(0.1),
+            region.get(3).copied().unwrap_or(0.05),
+        ];
+        screen_detect::make_template(std::path::Path::new(&image), frac, &out)?;
+        Ok(out.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Bir algılayıcıyı görüntü/video üzerinde dener; eşleşme puanını (0–1) döner.
+#[tauri::command]
+async fn test_screen_trigger(trigger: models::ScreenTrigger, path: String) -> Result<f32, String> {
+    tauri::async_runtime::spawn_blocking(move || screen_detect::score(std::path::Path::new(&path), &trigger))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn share_clip(app: tauri::AppHandle, id: String, privacy: String, expiry_days: u32) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().share_clip(&id, &privacy, expiry_days))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn refresh_share_link(app: tauri::AppHandle, id: String) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().refresh_share_link(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn copy_clip_file(path: String) -> Result<(), String> {
+    cloud::copy_file_to_clipboard(&path)
+}
+
+/// Gizli anahtar kaydı: "s3-secret" ya da "http-token". Boş değer siler.
+#[tauri::command]
+fn store_share_secret(name: String, value: String) -> Result<(), String> {
+    if !matches!(name.as_str(), "s3-secret" | "http-token") {
+        return Err("Bilinmeyen anahtar.".into());
+    }
+    cloud::store_secret(&name, &value)
+}
+
+#[tauri::command]
+fn share_secret_status() -> serde_json::Value {
+    serde_json::json!({ "s3": cloud::has_secret("s3-secret"), "http": cloud::has_secret("http-token") })
+}
+
+/// Klibi hemen Discord webhook'una gönderir (8 MB altı).
+#[tauri::command]
+async fn send_to_discord(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = app.state::<Engine>().snapshot();
+        let clip = snap.clips.iter().find(|c| c.id == id).ok_or("Kayıt bulunamadı.")?;
+        share::send_discord_now(&snap.settings, &clip.path, &clip.title)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn storage_info(state: State<Engine>) -> serde_json::Value {
+    state.storage_info()
+}
+
+#[tauri::command]
+fn reveal_file(path: String) {
+    let mut command = std::process::Command::new("explorer");
+    command.arg(format!("/select,{}", path.replace('/', "\\")));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let _ = command.spawn();
+}
+
+#[tauri::command]
 fn toggle_favorite(state: State<Engine>, id: String) -> Result<Clip, String> {
     state.toggle_favorite(&id)
 }
@@ -320,12 +519,28 @@ fn install_game_hooks(state: State<Engine>) -> Result<Vec<String>, String> {
 fn bind_shortcuts(app: &tauri::AppHandle) {
     let settings = app.state::<Engine>().snapshot().settings;
     let _ = app.global_shortcut().unregister_all();
-    let map = [
+    let mut map = vec![
         (parse_hotkey(&settings.shot_hotkey, Code::F7), Action::Shot),
-        (parse_hotkey(&settings.clip_hotkey, Code::F8), Action::Clip),
+        (parse_hotkey(&settings.clip_hotkey, Code::F8), Action::Clip(None)),
         (parse_hotkey(&settings.session_hotkey, Code::F9), Action::Session),
         (parse_hotkey(&settings.mark_hotkey, Code::F10), Action::Mark),
     ];
+    // Farklı uzunlukta klip kısayolları; ana kısayollarla çakışanlar atlanır.
+    for extra in &settings.clip_hotkeys {
+        if extra.hotkey.trim().is_empty() || extra.seconds == 0 {
+            continue;
+        }
+        let shortcut = parse_hotkey(&extra.hotkey, Code::F8);
+        if map.iter().all(|(s, _)| s.id() != shortcut.id()) {
+            map.push((shortcut, Action::Clip(Some(extra.seconds.clamp(5, 1200)))));
+        }
+    }
+    if !settings.game_switch_hotkey.trim().is_empty() {
+        let shortcut = parse_hotkey(&settings.game_switch_hotkey, Code::F6);
+        if map.iter().all(|(s, _)| s.id() != shortcut.id()) {
+            map.push((shortcut, Action::GameSwitch));
+        }
+    }
     for (shortcut, action) in map {
         let app_handle = app.clone();
         let bound = app.global_shortcut().on_shortcut(shortcut, move |_app, _shortcut, event| {
@@ -384,9 +599,11 @@ fn apply_launch(enabled: bool) {
 #[derive(Clone, Copy)]
 enum Action {
     Shot,
-    Clip,
+    /// None: ana kısayol (oyun ayarındaki klip süresi), Some: özel süreli kısayol.
+    Clip(Option<u32>),
     Session,
     Mark,
+    GameSwitch,
 }
 
 fn run_action(app: &tauri::AppHandle, action: Action) {
@@ -407,11 +624,15 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
                 }
             }
         }
-        Action::Clip => {
+        Action::Clip(seconds) => {
             if !quiet {
                 toast::show("Klip kaydediliyor…", true);
             }
-            match engine.save_clip(settings.clip_seconds) {
+            let seconds = seconds.unwrap_or_else(|| {
+                let snap = engine.snapshot();
+                snap.settings.for_game(&snap.live.game).clip_seconds
+            });
+            match engine.save_clip(seconds) {
                 Ok(clip) => {
                     finish_clip(&engine, &clip);
                     let _ = app.emit("clip-saved", &clip);
@@ -436,6 +657,10 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
         }
         Action::Mark => match engine.bookmark("Yer imi".into()) {
             Ok(()) => ("Yer imi eklendi".to_string(), true),
+            Err(error) => (error, false),
+        },
+        Action::GameSwitch => match engine.cycle_game() {
+            Ok(game) => (format!("Kayıt oyunu: {game}"), true),
             Err(error) => (error, false),
         },
     };
@@ -498,6 +723,26 @@ pub fn run() {
                     let engine = watcher.state::<Engine>();
                     let settings = engine.snapshot().settings;
                     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
+                    engine.expire_shares();
+                    if !open {
+                        // "Oyun kapanınca" yüklemeleri
+                        let pending = cloud::take_pending();
+                        let expiry = settings.share_expiry_days;
+                        let any = !pending.is_empty();
+                        for id in pending {
+                            match engine.share_clip(&id, "", expiry) {
+                                Ok(shared) => {
+                                    let _ = watcher.emit("notice", format!("Bağlantı hazır: {}", shared.title));
+                                }
+                                Err(error) => {
+                                    let _ = watcher.emit("notice", format!("Yükleme başarısız: {error}"));
+                                }
+                            }
+                        }
+                        if any {
+                            let _ = watcher.emit("library-changed", 0);
+                        }
+                    }
                     if was_open && !open {
                         if settings.focus_on_exit {
                             if let Some(window) = watcher.get_webview_window("main") {
@@ -515,6 +760,16 @@ pub fn run() {
                     }
                     was_open = open;
                 }
+            });
+            let linked_app = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(8));
+                let added = linked_app.state::<Engine>().scan_linked();
+                if added > 0 {
+                    let _ = linked_app.emit("notice", format!("{added} harici kayıt kütüphaneye eklendi"));
+                    let _ = linked_app.emit("library-changed", added);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(112));
             });
             let kick_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -629,6 +884,27 @@ pub fn run() {
             test_microphone,
             mark_moment,
             toggle_favorite,
+            update_clip,
+            refresh_people,
+            tag_catalog,
+            film_reel,
+            storage_info,
+            export_clips,
+            list_gpus,
+            cycle_game,
+            list_webcams,
+            webcam_preview,
+            list_audio_apps,
+            rescan_linked,
+            make_screen_template,
+            test_screen_trigger,
+            share_clip,
+            refresh_share_link,
+            copy_clip_file,
+            store_share_secret,
+            share_secret_status,
+            send_to_discord,
+            reveal_file,
             export_edit,
             install_game_hooks,
             list_monitors,
@@ -638,8 +914,47 @@ pub fn run() {
             store_youtube_token,
             toggle_live_overlay,
             pick_folder,
-            open_folder
+            open_folder,
+            editor::editor_probe,
+            editor::editor_paths,
+            editor::editor_pick_files,
+            editor::editor_import_bytes,
+            editor::editor_waveform,
+            editor::editor_filmstrip,
+            editor::editor_proxy,
+            editor::editor_preview_proxy,
+            editor::editor_scan_folder,
+            editor::editor_render_begin,
+            editor::editor_render_chunk,
+            editor::editor_render_finish,
+            editor::editor_render_cancel,
+            editor::editor_save_snapshot,
+            editor::editor_projects_list,
+            editor::editor_project_save,
+            editor::editor_project_load,
+            editor::editor_project_delete,
+            editor::editor_library_get,
+            editor::editor_library_save,
+            editor::editor_whisper_status,
+            editor::editor_whisper_install,
+            editor::editor_transcribe
         ])
         .run(tauri::generate_context!())
         .expect("AxT Capture başlatılamadı");
+}
+
+#[cfg(test)]
+mod hotkey_tests {
+    use super::*;
+    use tauri_plugin_global_shortcut::Modifiers;
+
+    #[test]
+    fn parses_plain_and_combined_hotkeys() {
+        assert_eq!(parse_hotkey("F8", Code::F7), Shortcut::new(None, Code::F8));
+        assert_eq!(parse_hotkey("Alt+F8", Code::F7), Shortcut::new(Some(Modifiers::ALT), Code::F8));
+        assert_eq!(parse_hotkey("ctrl+shift+f10", Code::F7), Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::F10));
+        assert_eq!(parse_hotkey("Alt+C", Code::F7), Shortcut::new(Some(Modifiers::ALT), Code::KeyC));
+        assert_eq!(parse_hotkey("", Code::F6), Shortcut::new(None, Code::F6));
+        assert_ne!(parse_hotkey("Alt+F8", Code::F7).id(), parse_hotkey("F8", Code::F7).id());
+    }
 }

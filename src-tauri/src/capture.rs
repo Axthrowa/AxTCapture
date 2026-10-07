@@ -82,18 +82,42 @@ fn encoder_works(name: &str) -> bool {
     ok
 }
 
+/// Sistemdeki ekran kartları (GPU seçici için), Windows'un sıralamasıyla.
+pub fn list_gpus() -> Vec<String> {
+    let out = hidden("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }",
+        ])
+        .stdin(Stdio::null())
+        .output();
+    out.map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 /// Kodlayıcı D3D11 karelerini doğrudan alabiliyorsa CPU'ya hiç kopya yapılmaz.
 fn takes_gpu_frames(encoder: &str) -> bool {
     encoder.ends_with("_nvenc") || encoder.ends_with("_amf")
 }
 
 fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
-    let bitrate = user.bitrate_mbps.clamp(4, 150);
+    let bitrate = user.bitrate_mbps.clamp(3, 100);
     let cq = user.cq.clamp(14, 40).to_string();
     let mut args: Vec<String> = vec!["-c:v".into(), encoder.into()];
     let push = |args: &mut Vec<String>, items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
     if encoder.ends_with("_nvenc") {
         push(&mut args, &["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", &cq, "-spatial-aq", "1", "-forced-idr", "1"]);
+        if user.gpu_index >= 0 {
+            push(&mut args, &["-gpu", &user.gpu_index.to_string()]);
+        }
     } else if encoder.ends_with("_amf") {
         push(&mut args, &["-usage", "transcoding", "-quality", "balanced", "-rc", "vbr_peak"]);
     } else if encoder.ends_with("_qsv") {
@@ -157,6 +181,7 @@ fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> (Strin
     let stretch = user.aspect_mode == "stretch";
     let (w, h) = if stretch {
         match user.resolution.as_str() {
+            "640x360" => (640, 360),
             "1280x720" => (1280, 720),
             "1920x1080" => (1920, 1080),
             "2560x1440" => (2560, 1440),
@@ -207,6 +232,83 @@ pub struct Pipeline {
     log: PathBuf,
 }
 
+/// Ses izinde ani yükselme algılayıcı: mikrofonda bağırma, oyunda ani ses → "olası an".
+pub struct PeakMeter {
+    mic: bool,
+    game: String,
+    threshold_db: f32,
+    acc: f64,
+    count: usize,
+    baseline: f32,
+    hot: u32,
+    started: Instant,
+    last: Option<Instant>,
+}
+
+impl PeakMeter {
+    fn new(mic: bool, game: &str, threshold_db: f32) -> Self {
+        Self { mic, game: game.into(), threshold_db, acc: 0.0, count: 0, baseline: -50.0, hot: 0, started: Instant::now(), last: None }
+    }
+
+    fn feed(&mut self, samples: &[f32]) {
+        for s in samples {
+            self.acc += (*s as f64) * (*s as f64);
+            self.count += 1;
+            // 100 ms'lik pencere (48 kHz stereo)
+            if self.count >= (RATE as usize * CHANNELS as usize) / 10 {
+                let rms = (self.acc / self.count as f64).sqrt().max(1e-9);
+                self.window(20.0 * rms.log10() as f32);
+                self.acc = 0.0;
+                self.count = 0;
+            }
+        }
+    }
+
+    fn feed_silence(&mut self, frames: u64) {
+        self.count += frames as usize * CHANNELS as usize;
+        if self.count >= (RATE as usize * CHANNELS as usize) / 10 {
+            let rms = (self.acc / self.count as f64).sqrt().max(1e-9);
+            self.window(20.0 * rms.log10() as f32);
+            self.acc = 0.0;
+            self.count = 0;
+        }
+    }
+
+    fn window(&mut self, db: f32) {
+        let warm = self.started.elapsed() > Duration::from_secs(5);
+        let fire = if self.mic {
+            self.hot = if db > self.threshold_db { self.hot + 1 } else { 0 };
+            self.hot >= 3
+        } else {
+            let jump = db > self.baseline + 18.0 && db > -24.0;
+            if !jump {
+                self.baseline = self.baseline * 0.97 + db * 0.03;
+            }
+            jump
+        };
+        let cooled = self.last.map_or(true, |t| t.elapsed() > Duration::from_secs(10));
+        if fire && warm && cooled {
+            self.last = Some(Instant::now());
+            self.hot = 0;
+            crate::telemetry::report(crate::telemetry::GameEvent {
+                game: self.game.clone(),
+                map: String::new(),
+                kind: "highlight".into(),
+                title: if self.mic { "Olası an · bağırma".into() } else { "Olası an · ani ses".into() },
+                detail: String::new(),
+                seconds: 0,
+                kills: 0,
+                deaths: 0,
+                assists: 0,
+                headshots: 0,
+                in_match: true,
+                source: if self.mic { "ses-mikrofon".into() } else { "ses-oyun".into() },
+                hwnd: 0,
+            });
+        }
+    }
+}
+
 #[derive(Clone)]
 enum AudioSource {
     Process { pid: u32, exclude: bool },
@@ -214,35 +316,100 @@ enum AudioSource {
     Mic { ptt: Option<i32> },
 }
 
-fn audio_plan(user: &UserSettings, game_pid: u32) -> Vec<(&'static str, AudioSource)> {
-    let mut plan = Vec::new();
+struct Track {
+    label: String,
+    source: AudioSource,
+    volume: u32,
+}
+
+fn audio_plan(user: &UserSettings, game_pid: u32) -> Vec<Track> {
+    let mut plan: Vec<Track> = Vec::new();
     let own = std::process::id();
     let game_pid = if game_pid == own { 0 } else { game_pid };
-    if user.audio_game {
-        if game_pid != 0 {
-            plan.push(("Oyun", AudioSource::Process { pid: game_pid, exclude: false }));
-        } else {
-            plan.push(("Sistem", AudioSource::System));
-        }
-    }
-    if user.audio_discord {
-        let discord = crate::audio_mix::discord_pid();
-        if discord != 0 {
-            plan.push(("Discord", AudioSource::Process { pid: discord, exclude: false }));
-        }
-    }
-    if user.audio_desktop {
+    let mut push = |label: &str, source: AudioSource, volume: u32| {
+        plan.push(Track { label: label.to_string(), source, volume: volume.min(200) });
+    };
+    if user.audio_mode == "apps" {
+        // "Belirli uygulamalar": her uygulama kendi süreç sesinden, kendi seviyesiyle.
+        let mut pids = Vec::new();
         if user.audio_game && game_pid != 0 {
-            plan.push(("Masaüstü", AudioSource::Process { pid: game_pid, exclude: true }));
-        } else if !user.audio_game {
-            plan.push(("Masaüstü", AudioSource::System));
+            push("Oyun", AudioSource::Process { pid: game_pid, exclude: false }, user.game_volume);
+            pids.push(game_pid);
+        }
+        for app in &user.audio_apps {
+            if let Some(pid) = crate::devices::pid_for_exe(&app.exe) {
+                if !pids.contains(&pid) {
+                    pids.push(pid);
+                    let label = app.exe.trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
+                    push(&label, AudioSource::Process { pid, exclude: false }, app.volume);
+                }
+            }
+        }
+    } else {
+        if user.audio_game {
+            if game_pid != 0 {
+                push("Oyun", AudioSource::Process { pid: game_pid, exclude: false }, user.game_volume);
+            } else {
+                push("Sistem", AudioSource::System, user.game_volume);
+            }
+        }
+        if user.audio_discord {
+            let discord = crate::audio_mix::discord_pid();
+            if discord != 0 {
+                push("Discord", AudioSource::Process { pid: discord, exclude: false }, user.discord_volume);
+            }
+        }
+        if user.audio_desktop {
+            if user.audio_game && game_pid != 0 {
+                push("Masaüstü", AudioSource::Process { pid: game_pid, exclude: true }, user.desktop_volume);
+            } else if !user.audio_game {
+                push("Masaüstü", AudioSource::System, user.desktop_volume);
+            }
         }
     }
     if user.audio_mic {
         let ptt = if user.push_to_talk { Some(crate::audio_mix::key_code(&user.ptt_hotkey)) } else { None };
-        plan.push(("Mikrofon", AudioSource::Mic { ptt }));
+        push("Mikrofon", AudioSource::Mic { ptt }, user.mic_volume);
     }
     plan
+}
+
+fn even(v: u32) -> u32 {
+    (v / 2 * 2).max(2)
+}
+
+/// Kamera katmanı: bindirme boyutu/konumu ve köşe yuvarlama filtresi.
+struct Webcam {
+    overlay: bool,
+    track: bool,
+    device: String,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    radius: u32,
+}
+
+fn webcam_plan(user: &UserSettings, out_w: u32, out_h: u32) -> Option<Webcam> {
+    let overlay = matches!(user.webcam_mode.as_str(), "overlay" | "both");
+    let track = matches!(user.webcam_mode.as_str(), "track" | "both");
+    if (!overlay && !track) || user.webcam_device.trim().is_empty() {
+        return None;
+    }
+    let width = even(out_w * user.webcam_size.clamp(8, 60) / 100);
+    let height = even(width * 9 / 16);
+    let x = (out_w.saturating_sub(width)) * user.webcam_x.min(100) / 100;
+    let y = (out_h.saturating_sub(height)) * user.webcam_y.min(100) / 100;
+    Some(Webcam {
+        overlay,
+        track,
+        device: user.webcam_device.clone(),
+        width,
+        height,
+        x,
+        y,
+        radius: user.webcam_radius.min(height / 2),
+    })
 }
 
 pub fn segment_pattern(dir: &Path, generation: u32) -> PathBuf {
@@ -264,6 +431,7 @@ impl Pipeline {
         let game_pid = if target.known { crate::audio_mix::process_id(target.hwnd) } else { 0 };
         let plan = audio_plan(user, game_pid);
 
+        let webcam = webcam_plan(user, width, height);
         let mut listeners = Vec::new();
         for _ in &plan {
             let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("ses soketi açılamadı: {e}"))?;
@@ -287,27 +455,75 @@ impl Pipeline {
                 "-i", &format!("tcp://127.0.0.1:{port}"),
             ]);
         }
-
-        // Görüntü filtresi: donanım kodlayıcı D3D11 karesini doğrudan alıyorsa filtre yok.
-        let watermark = watermark_filter(user);
-        if !takes_gpu_frames(encoder) || watermark.is_some() {
-            let mut chain = vec!["hwdownload".to_string(), "format=bgra".to_string()];
-            if let Some(mark) = watermark {
-                chain.push(mark);
-            }
-            chain.push(if encoder == "libx264" { "format=yuv420p".into() } else { "format=nv12".into() });
-            command.args(["-vf", &chain.join(",")]);
+        let cam_input = plan.len() + 1;
+        if let Some(cam) = webcam.as_ref() {
+            command.args([
+                "-thread_queue_size", "512",
+                "-use_wallclock_as_timestamps", "1",
+                "-f", "dshow", "-rtbufsize", "100M",
+                "-i", &crate::devices::dshow_name(&cam.device),
+            ]);
         }
+
+        // Görüntü: donanım kodlayıcı D3D11 karesini doğrudan alıyorsa filtre yok (CPU'ya kopya yok).
+        // Filigran, kamera bindirme ya da yazılım kodlayıcı gerekiyorsa grafik [vout] üretir.
+        let watermark = watermark_filter(user);
+        let overlay = webcam.as_ref().is_some_and(|c| c.overlay);
+        let mut graph = Vec::new();
+        let video_label = if !takes_gpu_frames(encoder) || watermark.is_some() || overlay {
+            let pix = if encoder == "libx264" { "yuv420p" } else { "nv12" };
+            let mut base = vec!["hwdownload".to_string(), "format=bgra".to_string()];
+            if let Some(mark) = watermark {
+                base.push(mark);
+            }
+            match webcam.as_ref().filter(|c| c.overlay) {
+                Some(cam) => {
+                    graph.push(format!("[0:v]{}[base]", base.join(",")));
+                    let source = if cam.track { "[camo]".to_string() } else { format!("[{cam_input}:v]") };
+                    if cam.track {
+                        graph.push(format!("[{cam_input}:v]split=2[camo][camt]"));
+                    }
+                    let fit = format!(
+                        "scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},format=yuva420p",
+                        w = cam.width,
+                        h = cam.height
+                    );
+                    let round = if cam.radius > 0 {
+                        format!(
+                            ",geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lte(hypot(max(0,abs(X-W/2)-(W/2-{r})),max(0,abs(Y-H/2)-(H/2-{r}))),{r}),255,0)'",
+                            r = cam.radius
+                        )
+                    } else {
+                        String::new()
+                    };
+                    graph.push(format!("{source}{fit}{round}[cam]"));
+                    graph.push(format!("[base][cam]overlay={}:{}:eof_action=pass:repeatlast=1,format={pix}[vout]", cam.x, cam.y));
+                }
+                None => {
+                    base.push(format!("format={pix}"));
+                    graph.push(format!("[0:v]{}[vout]", base.join(",")));
+                }
+            }
+            "[vout]".to_string()
+        } else {
+            "0:v:0".to_string()
+        };
+        let cam_track = webcam.as_ref().filter(|c| c.track).map(|c| {
+            let source = if c.overlay { "[camt]".to_string() } else { format!("[{cam_input}:v]") };
+            graph.push(format!("{source}scale=640:-2,format=nv12[camtrack]"));
+            "[camtrack]".to_string()
+        });
 
         // Ses: ilk parça her zaman karışık (oynatıcılar onu çalar), istenirse ardından ayrı parçalar.
         let separate = user.audio_separate && plan.len() > 1;
-        let mut graph = Vec::new();
         let mut mix_inputs = String::new();
-        for index in 1..=plan.len() {
+        for (offset, track) in plan.iter().enumerate() {
+            let index = offset + 1;
+            let gain = if track.volume == 100 { String::new() } else { format!(",volume={:.2}", track.volume as f32 / 100.0) };
             if separate {
-                graph.push(format!("[{index}:a]aresample=async=1,asplit=2[m{index}][s{index}]"));
+                graph.push(format!("[{index}:a]aresample=async=1{gain},asplit=2[m{index}][s{index}]"));
             } else {
-                graph.push(format!("[{index}:a]aresample=async=1[m{index}]"));
+                graph.push(format!("[{index}:a]aresample=async=1{gain}[m{index}]"));
             }
             mix_inputs.push_str(&format!("[m{index}]"));
         }
@@ -317,7 +533,10 @@ impl Pipeline {
         if !graph.is_empty() {
             command.args(["-filter_complex", &graph.join(";")]);
         }
-        command.args(["-map", "0:v:0"]);
+        command.args(["-map", &video_label]);
+        if let Some(label) = cam_track.as_ref() {
+            command.args(["-map", label]);
+        }
         if plan.len() == 1 {
             command.args(["-map", "[m1]"]);
         } else if plan.len() > 1 {
@@ -329,11 +548,15 @@ impl Pipeline {
             }
         }
         command.args(encoder_args(encoder, user, fps));
+        if cam_track.is_some() {
+            // Kamera izi: aynı kodlayıcı, düşük bit hızı; editörde bölünmüş ekran için.
+            command.args(["-b:v:1", "3M", "-maxrate:v:1", "4M", "-metadata:s:v:1", "title=Kamera"]);
+        }
         if !plan.is_empty() {
             command.args(["-c:a", "aac", "-b:a", "192k"]);
-            let mut titles = vec![if plan.len() == 1 { plan[0].0 } else { "Karışık" }];
+            let mut titles: Vec<String> = vec![if plan.len() == 1 { plan[0].label.clone() } else { "Karışık".into() }];
             if separate {
-                titles.extend(plan.iter().map(|(label, _)| *label));
+                titles.extend(plan.iter().map(|t| t.label.clone()));
             }
             for (index, title) in titles.iter().enumerate() {
                 command.arg(format!("-metadata:s:a:{index}")).arg(format!("title={title}"));
@@ -358,9 +581,17 @@ impl Pipeline {
 
         let stop = Arc::new(AtomicBool::new(false));
         let mut audio = Vec::new();
-        for ((_, source), listener) in plan.into_iter().zip(listeners) {
+        // Vurgu algılama: mikrofon (sesli klip / bağırma) ve oyun/sistem sesi (ani yükselme).
+        let highlights = user.event_enabled(&target.game, "highlight");
+        let mic_db = -30.0 + (user.voice_threshold.clamp(50, 95) as f32 - 50.0) / 45.0 * 25.0;
+        for (Track { label, source, .. }, listener) in plan.into_iter().zip(listeners) {
             let flag = Arc::clone(&stop);
-            audio.push(std::thread::spawn(move || audio_thread(source, listener, flag)));
+            let meter = match label.as_str() {
+                "Mikrofon" if user.voice_clipping || highlights => Some(PeakMeter::new(true, &target.game, mic_db)),
+                "Oyun" | "Sistem" if highlights => Some(PeakMeter::new(false, &target.game, 0.0)),
+                _ => None,
+            };
+            audio.push(std::thread::spawn(move || audio_thread(source, listener, flag, meter)));
         }
         let overlay = crate::audio_mix::start_overlay(user, target.hwnd);
 
@@ -382,6 +613,12 @@ impl Pipeline {
 
     pub fn running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Kamera girişi açılamadı mı? (dshow hatası günlükte geçer.)
+    pub fn webcam_failed(&self) -> bool {
+        let text = fs::read_to_string(&self.log).unwrap_or_default().to_lowercase();
+        text.contains("dshow") || text.contains("video=") || text.contains("could not find video device")
     }
 
     pub fn error_tail(&self) -> String {
@@ -462,12 +699,12 @@ fn raise_priority(child: &Child) {
 // Ses aktarımı (WASAPI -> TCP -> ffmpeg)
 // ---------------------------------------------------------------------------
 
-fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool>) {
+fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool>, mut meter: Option<PeakMeter>) {
     let Some(mut stream) = accept(&listener, &stop) else { return };
     let _ = stream.set_nodelay(true);
     let started = Instant::now();
     let mut written: u64 = 0;
-    let result = unsafe { pump(&source, &mut stream, &stop, started, &mut written) };
+    let result = unsafe { pump(&source, &mut stream, &stop, started, &mut written, &mut meter) };
     if result.is_err() {
         // Süreç sesi açılamazsa sistem sesine düş; o da olmazsa sessizlik besle ki ffmpeg beklemesin.
         let fallback = match source {
@@ -475,7 +712,7 @@ fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool
             _ => None,
         };
         let recovered = match fallback {
-            Some(next) => unsafe { pump(&next, &mut stream, &stop, started, &mut written) }.is_ok(),
+            Some(next) => unsafe { pump(&next, &mut stream, &stop, started, &mut written, &mut meter) }.is_ok(),
             None => false,
         };
         if !recovered {
@@ -535,6 +772,7 @@ unsafe fn pump(
     stop: &AtomicBool,
     started: Instant,
     written: &mut u64,
+    meter: &mut Option<PeakMeter>,
 ) -> Result<(), String> {
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::*;
@@ -608,9 +846,15 @@ unsafe fn pump(
             // Saat önündeysek paketi at (sürüklenmeyi önler).
             if *written <= due + ahead_limit {
                 let ok = if silent {
+                    if let Some(m) = meter.as_mut() {
+                        m.feed_silence(frames as u64);
+                    }
                     write_silence(stream, frames as u64)
                 } else {
                     let bytes = std::slice::from_raw_parts(data, frames as usize * FRAME_BYTES);
+                    if let Some(m) = meter.as_mut() {
+                        m.feed(std::slice::from_raw_parts(data as *const f32, frames as usize * CHANNELS as usize));
+                    }
                     stream.write_all(bytes).is_ok()
                 };
                 if !ok {
@@ -842,7 +1086,7 @@ mod probe_tests {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let worker = std::thread::spawn(move || audio_thread(source, listener, flag));
+        let worker = std::thread::spawn(move || audio_thread(source, listener, flag, None));
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         client.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let started = Instant::now();
@@ -855,5 +1099,44 @@ mod probe_tests {
         drop(client);
         worker.join().unwrap();
         println!("{kind}: {:.2} s of audio in 3 s", total as f64 / (RATE as f64 * FRAME_BYTES as f64));
+    }
+}
+
+#[cfg(test)]
+mod peak_tests {
+    use super::*;
+
+    fn tone(amplitude: f32, windows: usize) -> Vec<f32> {
+        vec![amplitude; windows * (RATE as usize * CHANNELS as usize) / 10]
+    }
+
+    #[test]
+    fn mic_needs_three_loud_windows_and_respects_cooldown() {
+        let mut meter = PeakMeter::new(true, "Test", -20.0);
+        meter.started = Instant::now() - Duration::from_secs(6);
+        meter.feed(&tone(0.5, 2)); // -6 dB ama yalnızca 2 pencere
+        assert!(meter.last.is_none());
+        meter.feed(&tone(0.5, 1));
+        assert!(meter.last.is_some(), "3. yüksek pencerede tetiklenmeli");
+        let first = meter.last;
+        meter.feed(&tone(0.5, 6));
+        assert_eq!(meter.last, first, "bekleme süresi içinde tekrar tetiklenmemeli");
+    }
+
+    #[test]
+    fn game_audio_jump_over_baseline() {
+        let mut meter = PeakMeter::new(false, "Test", 0.0);
+        meter.started = Instant::now() - Duration::from_secs(6);
+        meter.feed(&tone(0.01, 40)); // -40 dB taban
+        assert!(meter.last.is_none());
+        meter.feed(&tone(0.3, 1)); // ~-10 dB ani sıçrama
+        assert!(meter.last.is_some());
+    }
+
+    #[test]
+    fn quiet_warmup_never_fires() {
+        let mut meter = PeakMeter::new(false, "Test", 0.0);
+        meter.feed(&tone(0.9, 5));
+        assert!(meter.last.is_none(), "ilk 5 sn ısınma");
     }
 }

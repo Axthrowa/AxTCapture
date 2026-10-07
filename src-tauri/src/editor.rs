@@ -1,0 +1,590 @@
+//! Video düzenleyici komutları (Tauri). Ağır işler arka plan iş parçacığında çalışır.
+
+use crate::editor_core::{self as core, AudioEntry, MediaInfo, Proxy, Segment};
+use crate::engine::Engine;
+use crate::models::Clip;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::{Mutex, OnceLock};
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Emitter, Manager};
+
+fn root(app: &AppHandle) -> PathBuf {
+    let dir = app.state::<Engine>().editor_root();
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn cache_dir(app: &AppHandle) -> PathBuf {
+    root(app).join("cache")
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+fn header(request: &Request<'_>, name: &str) -> Option<String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| urlencoding_decode(s))
+}
+
+fn urlencoding_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn raw_body(request: &Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        InvokeBody::Raw(data) => Ok(data.clone()),
+        _ => Err("Ham veri bekleniyordu.".into()),
+    }
+}
+
+fn stamp() -> String {
+    chrono::Local::now().format("%Y%m%d_%H%M%S_%3f").to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Medya
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn editor_probe(path: String) -> Result<MediaInfo, String> {
+    blocking(move || core::probe(&path)).await
+}
+
+#[tauri::command]
+pub async fn editor_paths(app: AppHandle) -> Result<serde_json::Value, String> {
+    let r = root(&app);
+    Ok(serde_json::json!({ "root": r, "assets": r.join("assets"), "projects": r.join("projects") }))
+}
+
+#[tauri::command]
+pub async fn editor_pick_files(filter: String) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let f = match filter.as_str() {
+            "video" => "Videolar|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v",
+            "audio" => "Sesler|*.mp3;*.wav;*.ogg;*.m4a;*.aac;*.flac;*.opus",
+            "image" => "Görseller|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp",
+            _ => "Tüm medya|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.mp3;*.wav;*.ogg;*.m4a;*.aac;*.flac;*.opus;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp",
+        };
+        let script = format!(
+            r#"
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            Add-Type -AssemblyName System.Windows.Forms
+            $d = New-Object System.Windows.Forms.OpenFileDialog
+            $d.Multiselect = $true
+            $d.Filter = '{f}|Tüm dosyalar|*.*'
+            $d.Title = 'AxT Capture - Medya seç'
+            if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write(($d.FileNames -join "`n")) }}
+            "#
+        );
+        let out = core::cmd("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_import_bytes(app: AppHandle, request: Request<'_>) -> Result<MediaInfo, String> {
+    let name = core::sanitize(&header(&request, "x-name").unwrap_or_else(|| "dosya.bin".into()));
+    let data = raw_body(&request)?;
+    let dir = root(&app).join("assets");
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut target = dir.join(&name);
+        let builtin = name.starts_with("axt_sfx_");
+        if target.exists() {
+            let same = fs::metadata(&target).map(|m| m.len() == data.len() as u64).unwrap_or(false);
+            if !(builtin && same) {
+                target = dir.join(format!("{}_{}", stamp(), name));
+            }
+        }
+        if !target.exists() {
+            fs::write(&target, &data).map_err(|e| e.to_string())?;
+        }
+        core::probe(&target.to_string_lossy())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_waveform(app: AppHandle, path: String) -> Result<Vec<u8>, String> {
+    let cache = cache_dir(&app);
+    blocking(move || core::waveform(&cache, &path)).await
+}
+
+#[tauri::command]
+pub async fn editor_filmstrip(app: AppHandle, path: String) -> Result<String, String> {
+    let cache = cache_dir(&app);
+    blocking(move || core::filmstrip(&cache, &path)).await
+}
+
+#[tauri::command]
+pub async fn editor_proxy(app: AppHandle, path: String, start: f64, end: f64, max_w: u32, max_h: u32) -> Result<Proxy, String> {
+    let cache = cache_dir(&app);
+    blocking(move || core::proxy(&cache, &path, start, end, max_w.max(64), max_h.max(64))).await
+}
+
+#[tauri::command]
+pub async fn editor_preview_proxy(app: AppHandle, path: String) -> Result<String, String> {
+    let cache = cache_dir(&app);
+    blocking(move || core::preview_proxy(&cache, &path)).await
+}
+
+#[tauri::command]
+pub async fn editor_scan_folder(path: String) -> Result<Vec<MediaInfo>, String> {
+    blocking(move || {
+        if !Path::new(&path).is_dir() {
+            return Err(format!("Klasör bulunamadı: {path}"));
+        }
+        Ok(core::scan_folder(&path))
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------
+// Dışa aktarma
+// ---------------------------------------------------------------------------
+
+struct Session {
+    dir: PathBuf,
+    mode: String,
+    fps: u32,
+    file: Option<fs::File>,
+    child: Option<Child>,
+    video: PathBuf,
+}
+
+fn sessions() -> &'static Mutex<HashMap<String, Session>> {
+    static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderSpec {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub mode: String,
+    #[serde(default)]
+    pub quality: String,
+}
+
+#[tauri::command]
+pub async fn editor_render_begin(app: AppHandle, spec: RenderSpec) -> Result<String, String> {
+    let token = format!("r{}", stamp());
+    let dir = root(&app).join("render").join(&token);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let fps = spec.fps.clamp(1, 240);
+    let (file, child, video) = if spec.mode == "h264" {
+        let video = dir.join("video.h264");
+        (Some(fs::File::create(&video).map_err(|e| e.to_string())?), None, video)
+    } else {
+        let video = dir.join("video.mp4");
+        let child = blocking({
+            let video = video.clone();
+            let q = spec.quality.clone();
+            move || core::spawn_jpeg_encoder(fps, &q, &video)
+        })
+        .await?;
+        (None, Some(child), video)
+    };
+    let _ = (spec.width, spec.height);
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(token.clone(), Session { dir, mode: spec.mode, fps, file, child, video });
+    Ok(token)
+}
+
+#[tauri::command]
+pub fn editor_render_chunk(request: Request<'_>) -> Result<(), String> {
+    let token = header(&request, "x-token").ok_or("Oturum anahtarı yok.")?;
+    let data = raw_body(&request)?;
+    let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let s = map.get_mut(&token).ok_or("Dışa aktarma oturumu bulunamadı.")?;
+    if let Some(f) = s.file.as_mut() {
+        f.write_all(&data).map_err(|e| e.to_string())?;
+    } else if let Some(c) = s.child.as_mut() {
+        c.stdin
+            .as_mut()
+            .ok_or("Kodlayıcı girişi kapalı.")?
+            .write_all(&data)
+            .map_err(|e| format!("Kodlayıcıya yazılamadı: {e}"))?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishArgs {
+    pub token: String,
+    pub audio: Vec<AudioEntry>,
+    pub duration: f64,
+    pub fps: u32,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub game: String,
+    /// "mp4" (varsayılan), "webm", "gif", "mp3", "wav"
+    #[serde(default)]
+    pub format: String,
+    /// Hedef dosya boyutu (MB); 0 = sınırsız
+    #[serde(default)]
+    pub target_mb: f64,
+    #[serde(default)]
+    pub gif_width: u32,
+}
+
+#[tauri::command]
+pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Clip, String> {
+    let session = sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&args.token)
+        .ok_or("Dışa aktarma oturumu bulunamadı.")?;
+    let output_dir = app.state::<Engine>().output_dir().join("clips");
+    let title = if args.title.trim().is_empty() { "Düzenleme".to_string() } else { args.title.clone() };
+    let game = args.game.clone();
+    let path = blocking(move || {
+        let Session { dir, mode, fps, file, child, video } = session;
+        drop(file);
+        if let Some(mut c) = child {
+            drop(c.stdin.take());
+            let st = c.wait().map_err(|e| e.to_string())?;
+            if !st.success() {
+                let _ = fs::remove_dir_all(&dir);
+                return Err("Kodlayıcı hata ile kapandı.".into());
+            }
+        }
+        if fs::metadata(&video).map(|m| m.len()).unwrap_or(0) < 64 {
+            let _ = fs::remove_dir_all(&dir);
+            return Err("Görüntü verisi alınamadı.".into());
+        }
+        fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
+        let out = output_dir.join(format!("edit_{}.mp4", stamp()));
+        let v = video.to_string_lossy().to_string();
+        let rate = args.fps.max(fps).to_string();
+        let vargs: Vec<String> = if mode == "h264" {
+            vec!["-fflags".to_string(), "+genpts".to_string(), "-f".to_string(), "h264".to_string(), "-framerate".to_string(), rate, "-i".to_string(), v]
+        } else {
+            vec!["-i".to_string(), v]
+        };
+        let res = core::mux(&vargs, true, &args.audio, args.duration.max(0.05), &out);
+        let res = match res {
+            Ok(()) => Ok(()),
+            // akış kopyalanamazsa yeniden kodla
+            Err(_) => core::mux(&vargs, false, &args.audio, args.duration.max(0.05), &out),
+        };
+        let _ = fs::remove_dir_all(&dir);
+        res?;
+        let format = if args.format.is_empty() { "mp4" } else { args.format.as_str() };
+        core::convert(&out, format, args.target_mb, args.duration.max(0.05), args.gif_width)
+    })
+    .await?;
+    let engine = app.state::<Engine>();
+    let clip = engine.adopt_media(path.to_string_lossy().to_string(), title, game, "edit");
+    let _ = app.emit("clip-saved", &clip);
+    Ok(clip)
+}
+
+#[tauri::command]
+pub fn editor_render_cancel(token: String) -> Result<(), String> {
+    if let Some(mut s) = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&token) {
+        drop(s.file.take());
+        if let Some(mut c) = s.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let _ = fs::remove_dir_all(&s.dir);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn editor_save_snapshot(app: AppHandle, request: Request<'_>) -> Result<Clip, String> {
+    let data = raw_body(&request)?;
+    let name = header(&request, "x-name").unwrap_or_else(|| "kare.png".into());
+    let dir = app.state::<Engine>().output_dir().join("shots");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("edit_{}.png", stamp()));
+    fs::write(&path, &data).map_err(|e| e.to_string())?;
+    let title = Path::new(&name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Kare".into());
+    let clip = app.state::<Engine>().adopt_media(path.to_string_lossy().to_string(), title, String::new(), "screenshot");
+    let _ = app.emit("clip-saved", &clip);
+    Ok(clip)
+}
+
+// ---------------------------------------------------------------------------
+// Projeler ve kütüphane
+// ---------------------------------------------------------------------------
+
+fn projects_dir(app: &AppHandle) -> PathBuf {
+    let d = root(app).join("projects");
+    let _ = fs::create_dir_all(&d);
+    d
+}
+
+fn safe_id(id: &str) -> Result<String, String> {
+    let s: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+    if s.is_empty() { Err("Geçersiz proje kimliği.".into()) } else { Ok(s) }
+}
+
+#[tauri::command]
+pub async fn editor_projects_list(app: AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    let dir = projects_dir(&app);
+    blocking(move || {
+        let mut list = Vec::new();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                if e.path().extension().map(|x| x.to_string_lossy() != "json").unwrap_or(true) {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(e.path()) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                        let items = v["items"].as_array();
+                        let thumb = items
+                            .and_then(|a| a.iter().find_map(|i| i["media"]["thumb"].as_str().filter(|t| !t.is_empty())))
+                            .unwrap_or("");
+                        let source = items
+                            .and_then(|a| a.iter().find_map(|i| i["media"]["path"].as_str()))
+                            .unwrap_or("");
+                        let duration = items
+                            .map(|a| {
+                                a.iter()
+                                    .map(|i| i["start"].as_f64().unwrap_or(0.0) + i["duration"].as_f64().unwrap_or(0.0))
+                                    .fold(0.0, f64::max)
+                            })
+                            .unwrap_or(0.0);
+                        list.push(serde_json::json!({
+                            "id": v["id"], "name": v["name"], "updatedAt": v["updatedAt"], "aspect": v["aspect"],
+                            "items": items.map(|a| a.len()).unwrap_or(0),
+                            "thumb": thumb, "source": source, "duration": duration,
+                        }));
+                    }
+                }
+            }
+        }
+        list.sort_by(|a, b| b["updatedAt"].as_str().unwrap_or("").cmp(a["updatedAt"].as_str().unwrap_or("")));
+        Ok(list)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_project_save(app: AppHandle, id: String, data: String) -> Result<(), String> {
+    let path = projects_dir(&app).join(format!("{}.json", safe_id(&id)?));
+    blocking(move || {
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, data).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_project_load(app: AppHandle, id: String) -> Result<String, String> {
+    let path = projects_dir(&app).join(format!("{}.json", safe_id(&id)?));
+    fs::read_to_string(path).map_err(|_| "Proje açılamadı.".to_string())
+}
+
+#[tauri::command]
+pub async fn editor_project_delete(app: AppHandle, id: String) -> Result<(), String> {
+    let path = projects_dir(&app).join(format!("{}.json", safe_id(&id)?));
+    let _ = fs::remove_file(path);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn editor_library_get(app: AppHandle) -> Result<String, String> {
+    Ok(fs::read_to_string(root(&app).join("library.json")).unwrap_or_else(|_| "{\"folders\":[]}".into()))
+}
+
+#[tauri::command]
+pub async fn editor_library_save(app: AppHandle, data: String) -> Result<(), String> {
+    fs::write(root(&app).join("library.json"), data).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Otomatik altyazı (whisper.cpp, yerel)
+// ---------------------------------------------------------------------------
+
+fn whisper_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let mut dirs = vec![root(app).join("whisper")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.join("whisper"));
+        }
+    }
+    dirs
+}
+
+fn whisper_find(app: &AppHandle) -> (Option<PathBuf>, Option<PathBuf>) {
+    let mut exe = None;
+    let mut model = None;
+    for d in whisper_dirs(app) {
+        if exe.is_none() {
+            exe = core::find_file(&d, 3, &|n| n == "whisper-cli.exe" || n == "whisper-cli");
+        }
+        if model.is_none() {
+            model = core::find_file(&d, 2, &|n| n.starts_with("ggml-") && n.ends_with(".bin"));
+        }
+    }
+    (exe, model)
+}
+
+#[tauri::command]
+pub async fn editor_whisper_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    let (exe, model) = whisper_find(&app);
+    Ok(serde_json::json!({
+        "available": exe.is_some() && model.is_some(),
+        "exe": exe.map(|p| p.to_string_lossy().to_string()),
+        "model": model.map(|p| p.to_string_lossy().to_string()),
+        "folder": root(&app).join("whisper"),
+    }))
+}
+
+fn download(app: &AppHandle, url: &str, target: &Path, from: f64, to: f64) -> Result<(), String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(None::<std::time::Duration>)
+        .user_agent("AxTCapture")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut resp = client.get(url).send().map_err(|e| format!("İndirilemedi: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("İndirilemedi ({}): {url}", resp.status()));
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let tmp = target.with_extension("part");
+    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut got = 0u64;
+    let mut last = std::time::Instant::now();
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        got += n as u64;
+        if total > 0 && last.elapsed().as_millis() > 200 {
+            last = std::time::Instant::now();
+            let v = from + (to - from) * (got as f64 / total as f64);
+            let _ = app.emit("editor-progress", serde_json::json!({ "kind": "whisper", "value": v }));
+        }
+    }
+    drop(file);
+    fs::rename(&tmp, target).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(), String> {
+    let dir = root(&app).join("whisper");
+    let model = if matches!(model.as_str(), "tiny" | "base" | "small" | "medium") { model } else { "base".to_string() };
+    let app2 = app.clone();
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let (exe, have_model) = whisper_find(&app2);
+        if exe.is_none() {
+            let zip = dir.join("whisper-bin-x64.zip");
+            // önce en güncel sürüm, olmazsa bilinen sürüm
+            download(&app2, "https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip", &zip, 0.0, 0.15)
+                .or_else(|_| download(&app2, "https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip", &zip, 0.0, 0.15))?;
+            let script = format!(
+                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                zip.to_string_lossy().replace('\'', "''"),
+                dir.join("bin").to_string_lossy().replace('\'', "''")
+            );
+            let st = core::cmd("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).status().map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(&zip);
+            if !st.success() {
+                return Err("Whisper arşivi açılamadı.".into());
+            }
+        }
+        if have_model.is_none() {
+            let target = dir.join(format!("ggml-{model}.bin"));
+            download(&app2, &format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{model}.bin"), &target, 0.15, 1.0)?;
+        }
+        let (exe, m) = whisper_find(&app2);
+        if exe.is_none() || m.is_none() {
+            return Err("Whisper kurulumu tamamlanamadı.".into());
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscribeArgs {
+    pub audio: Vec<AudioEntry>,
+    pub duration: f64,
+    #[serde(default)]
+    pub language: String,
+}
+
+#[tauri::command]
+pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<Vec<Segment>, String> {
+    let (exe, model) = whisper_find(&app);
+    let exe = exe.ok_or("Whisper kurulu değil.")?;
+    let model = model.ok_or("Whisper modeli bulunamadı.")?;
+    let work = root(&app).join("render").join(format!("stt_{}", stamp()));
+    blocking(move || {
+        fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let wav = work.join("audio.wav");
+        core::mix_to_wav(&args.audio, args.duration.max(0.1), &wav)?;
+        let base = work.join("out");
+        let lang = if args.language.is_empty() { "auto".to_string() } else { args.language.clone() };
+        let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
+        let wargs: Vec<String> = vec![
+            "-m".into(), model.to_string_lossy().to_string(),
+            "-f".into(), wav.to_string_lossy().to_string(),
+            "-l".into(), lang,
+            "-t".into(), threads.to_string(),
+            "-osrt".into(),
+            "-of".into(), base.to_string_lossy().to_string(),
+            "-ml".into(), "48".into(),
+            "-sow".into(),
+        ];
+        let program = exe.to_string_lossy().to_string();
+        let out = core::cmd(&program)
+            .current_dir(exe.parent().unwrap_or(Path::new(".")))
+            .args(&wargs)
+            .output()
+            .map_err(|e| format!("Whisper çalıştırılamadı: {e}"))?;
+        let srt = fs::read_to_string(base.with_extension("srt")).unwrap_or_default();
+        let _ = fs::remove_dir_all(&work);
+        if !out.status.success() && srt.is_empty() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Whisper hata verdi: {}", err.lines().rev().take(3).collect::<Vec<_>>().join(" | ")));
+        }
+        Ok(core::parse_srt(&srt))
+    })
+    .await
+}

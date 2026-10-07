@@ -1,6 +1,6 @@
 [package]
 name = "axt-capture"
-version = "2.1.0"
+version = "2.3.0"
 description = "Oyun penceresi klip kaydı"
 authors = ["Axthrowa"]
 edition = "2021"
@@ -22,7 +22,7 @@ serde_json = "1"
 windows-capture = "2.0.1"
 chrono = { version = "0.4", features = ["serde"] }
 windows-core = "0.62"
-windows = { version = "0.62", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_Security", "Win32_System_JobObjects"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_Security", "Win32_System_JobObjects", "Win32_Storage_FileSystem"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls", "multipart"] }
 tokio = { version = "1", features = ["rt", "time", "macros", "process", "sync"] }
 tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
@@ -30,6 +30,9 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 core_affinity = "0.8"
 keyring = "3"
 futures-util = "0.3"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
 
 [profile.release]
 opt-level = 2

@@ -26,8 +26,22 @@ pub struct GameEvent {
     pub hwnd: u64,
 }
 
+static SINK: std::sync::OnceLock<std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Telemetri dışındaki algılayıcılar (ses, ekran) olaylarını aynı yoldan iletir.
+pub fn report(event: GameEvent) {
+    if let Some(sink) = SINK.get() {
+        let sink = std::sync::Arc::clone(sink);
+        // Klip kaydı birkaç saniye sürebilir; algılayıcıyı bekletme.
+        thread::spawn(move || sink(event));
+    }
+}
+
 pub fn spawn(port: u16, on_event: impl Fn(GameEvent) + Send + Sync + 'static) {
-    let on_event = std::sync::Arc::new(on_event);
+    let on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync> = std::sync::Arc::new(on_event);
+    let _ = SINK.set(std::sync::Arc::clone(&on_event));
+    let rl = std::sync::Arc::clone(&on_event);
+    thread::spawn(move || crate::rocket_league::run(rl));
     let gsi = std::sync::Arc::clone(&on_event);
     let lol = std::sync::Arc::clone(&on_event);
     let watch = std::sync::Arc::clone(&on_event);
@@ -215,6 +229,9 @@ impl Cs2Track {
             .to_string();
         let team = player.get("team").and_then(|v| v.as_str()).unwrap_or("");
         let weapon = active_weapon(player);
+        observe_cs2(payload, player, &map);
+        let place = crate::people::pretty_map(&map);
+        let place = if place.is_empty() { "CS2".to_string() } else { place };
         if !self.seen {
             self.remember(kills, deaths, assists, round_kills, round_hs, health, round, &phase, &map);
             return Some(self.board("heartbeat", "", "", true));
@@ -227,14 +244,20 @@ impl Cs2Track {
         let mut picked: Option<(&str, String, String, u32)> = None;
         if round_kills >= 5 && !self.ace_sent && round_kills > self.round_kills {
             self.ace_sent = true;
-            picked = Some(("ace", "CS2 ACE".into(), format!("{map} · raunt {round}"), 30));
+            picked = Some(("ace", format!("ACE - {place}"), format!("{map} · raunt {round}"), 30));
         } else if kills > self.kills || round_kills > self.round_kills {
-            let title = if round_hs > self.round_hs { "CS2 headshot" } else { "CS2 öldürme" };
-            picked = Some(("kill", title.into(), format!("{weapon} · {map} · raunt {round}"), 20));
+            let title = if round_kills >= 2 {
+                format!("{round_kills}K - {place}")
+            } else if round_hs > self.round_hs {
+                format!("Headshot - {place}")
+            } else {
+                format!("Kill - {place}")
+            };
+            picked = Some(("kill", title, format!("{weapon} · {map} · raunt {round}"), 20));
         } else if assists > self.assists {
-            picked = Some(("assist", "CS2 asist".into(), format!("{map} · raunt {round}"), 16));
+            picked = Some(("assist", format!("Asist - {place}"), format!("{map} · raunt {round}"), 16));
         } else if health == 0 && self.health > 0 {
-            picked = Some(("death", "CS2 ölüm".into(), format!("{map} · raunt {round}"), 16));
+            picked = Some(("death", format!("Ölüm - {place}"), format!("{map} · raunt {round}"), 16));
         }
         if let (Some(allies), Some(enemies)) = (alive(payload, team, true), alive(payload, team, false)) {
             if phase == "live" && health > 0 && allies <= 1 && enemies >= 1 {
@@ -247,7 +270,7 @@ impl Cs2Track {
             .unwrap_or("");
         if phase == "over" && self.phase != "over" && self.in_clutch && !self.clutch_sent && health > 0 && win == team {
             self.clutch_sent = true;
-            picked = Some(("clutch", "CS2 clutch".into(), format!("{map} · raunt {round}"), 25));
+            picked = Some(("clutch", format!("Clutch - {place}"), format!("{map} · raunt {round}"), 25));
         }
         if round_hs > self.round_hs {
             self.total_hs += round_hs - self.round_hs;
@@ -292,6 +315,37 @@ impl Cs2Track {
             in_match,
             source: "cs2-gsi".into(),
             hwnd: 0,
+        }
+    }
+}
+
+/// Maç kadrosu: kendimiz (provider), ölüyken izlenen takım arkadaşı ve varsa `allplayers`.
+fn observe_cs2(payload: &Value, player: &Value, map: &str) {
+    const GAME: &str = "Counter-Strike 2";
+    if map.is_empty() {
+        return;
+    }
+    let mode = payload.pointer("/map/mode").and_then(|v| v.as_str()).unwrap_or("");
+    crate::people::begin_match(GAME, map, mode);
+    let me = payload.pointer("/provider/steamid").and_then(|v| v.as_str()).unwrap_or("");
+    let id = player.get("steamid").and_then(|v| v.as_str()).unwrap_or("");
+    let name = player.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let team = player.get("team").and_then(|v| v.as_str()).unwrap_or("");
+    if !me.is_empty() && id == me {
+        crate::people::set_me(GAME, me, team);
+    } else if !id.is_empty() {
+        crate::people::set_me(GAME, me, "");
+        crate::people::observe(GAME, name, id, team);
+    }
+    if let Some(all) = payload.get("allplayers").and_then(|v| v.as_object()) {
+        for (steamid, other) in all {
+            let name = other.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let team = other.get("team").and_then(|v| v.as_str()).unwrap_or("");
+            if steamid == me {
+                crate::people::set_me(GAME, me, team);
+            } else {
+                crate::people::observe(GAME, name, steamid, team);
+            }
         }
     }
 }
@@ -412,6 +466,22 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 .unwrap_or("")
                 .to_string();
             team = player_team(&data, &name);
+        }
+        {
+            const GAME: &str = "League of Legends";
+            let mode = data.pointer("/gameData/gameMode").and_then(|v| v.as_str()).unwrap_or("");
+            let map = data.pointer("/gameData/mapName").and_then(|v| v.as_str()).unwrap_or("");
+            crate::people::begin_match(GAME, map, mode);
+            crate::people::set_me(GAME, &name, &team);
+            for player in data.get("allPlayers").and_then(|v| v.as_array()).into_iter().flatten() {
+                let riot = player.get("riotIdGameName").and_then(|v| v.as_str()).unwrap_or("");
+                let summoner = player.get("summonerName").and_then(|v| v.as_str()).unwrap_or("");
+                let shown = if riot.is_empty() { summoner } else { riot };
+                let other_team = player.get("team").and_then(|v| v.as_str()).unwrap_or("");
+                if !same_player(player, &name) {
+                    crate::people::observe(GAME, shown, shown, other_team);
+                }
+            }
         }
         if let Some(scores) = data
             .get("allPlayers")
@@ -583,6 +653,7 @@ pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
             written.push(path.to_string_lossy().to_string());
         }
     }
+    written.extend(crate::rocket_league::enable_stats_api(&steam_libraries()));
     if written.is_empty() {
         let note = default_output_dir().join("gamestate_integration_axt.cfg");
         fs::create_dir_all(note.parent().unwrap()).ok();

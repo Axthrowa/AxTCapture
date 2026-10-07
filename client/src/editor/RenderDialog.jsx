@@ -1,0 +1,194 @@
+import React, { useRef, useState } from 'react';
+import { X, Check, FolderOpen, Film, Loader2 } from 'lucide-react';
+import { Segmented } from './ui';
+import { RESOLUTIONS, frameSize, projectDuration, fmtTime } from './model';
+import { exportProject } from './engine/exporter';
+import { editorApi } from './api';
+
+// Platform hazırları: çözünürlük, FPS, biçim, hedef boyut (MB)
+const PRESETS = [
+  { id: 'custom', label: 'Özel' },
+  { id: 'tiktok', label: 'TikTok', res: 1080, fps: 60, format: 'mp4', targetMb: 0, portrait: true },
+  { id: 'shorts', label: 'YouTube Shorts', res: 1080, fps: 60, format: 'mp4', targetMb: 0, portrait: true },
+  { id: 'reels', label: 'Instagram Reels', res: 1080, fps: 30, format: 'mp4', targetMb: 0, portrait: true },
+  { id: 'discord25', label: 'Discord (25 MB)', res: 1080, fps: 60, format: 'mp4', targetMb: 24 },
+  { id: 'discord10', label: 'Discord (10 MB)', res: 720, fps: 30, format: 'mp4', targetMb: 9.5 },
+  { id: 'gif', label: 'GIF', res: 720, fps: 30, format: 'gif', targetMb: 0 },
+];
+const FORMATS = [['mp4', 'MP4'], ['webm', 'WebM'], ['gif', 'GIF'], ['mp3', 'MP3 (ses)'], ['wav', 'WAV (ses)']];
+
+export default function RenderDialog({ project, onClose, onDone, defaultGame, selectionRange }) {
+  const [preset, setPreset] = useState('custom');
+  const [format, setFormat] = useState('mp4');
+  const [targetMb, setTargetMb] = useState(0);
+  const [gifWidth, setGifWidth] = useState(480);
+  const [res, setRes] = useState(1080);
+  const [fps, setFps] = useState(project.fps || 60);
+  const [quality, setQuality] = useState('high');
+  const [title, setTitle] = useState(project.name);
+  const [state, setState] = useState({ phase: 'setup' });
+  const abort = useRef(null);
+  const total = projectDuration(project);
+  const base = frameSize(project.aspect, 1080);
+  const [custom, setCustom] = useState({ w: base.w, h: base.h });
+  const [rangeMode, setRangeMode] = useState('all');
+  const [customRange, setCustomRange] = useState({ start: 0, end: total });
+  const range = rangeMode === 'selection' && selectionRange ? selectionRange : rangeMode === 'custom' ? customRange : { start: 0, end: total };
+  const dur = Math.max(0, Math.min(total, range.end) - Math.max(0, range.start));
+  const size = res === 'custom' ? { w: Math.round(custom.w / 2) * 2, h: Math.round(custom.h / 2) * 2 } : frameSize(project.aspect, res);
+  const num = (v, min, max) => Math.max(min, Math.min(max, Number(String(v).replace(',', '.')) || 0));
+
+  const start = async () => {
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    setState({ phase: 'running', stage: 'proxy', value: 0 });
+    try {
+      const clip = await exportProject(project, {
+        resolution: res === 'custom' ? 1080 : res,
+        size: res === 'custom' ? size : null,
+        range,
+        fps,
+        quality,
+        title,
+        game: defaultGame,
+        signal: ctrl.signal,
+        format,
+        targetMb: format === 'mp4' || format === 'webm' ? targetMb : 0,
+        gifWidth,
+        onProgress: (p) => setState({ phase: 'running', ...p }),
+      });
+      setState({ phase: 'done', clip });
+      onDone?.(clip);
+    } catch (e) {
+      setState({ phase: 'error', error: String(e?.message || e) });
+    }
+  };
+
+  const stageLabel = state.stage === 'proxy' ? (state.label || 'Kaynaklar hazırlanıyor…') : state.stage === 'mux' ? 'Ses miksajı ve dosya yazılıyor…' : 'Kareler işleniyor…';
+  const pct = state.stage === 'render' ? state.value : state.stage === 'mux' ? 1 : state.value || 0;
+
+  return (
+    <div className="fixed inset-0 z-[200] bg-black/70 flex items-center justify-center">
+      <div className="w-[440px] rounded-2xl bg-[#18181b] ring-1 ring-white/10 shadow-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="text-[15px] font-bold flex items-center gap-2"><Film className="w-4 h-4" /> Videoyu dışa aktar</div>
+          {state.phase !== 'running' && <button onClick={onClose} className="text-white/50 hover:text-white"><X className="w-4 h-4" /></button>}
+        </div>
+
+        {state.phase === 'setup' && (
+          <>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Başlık</div>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.stopPropagation()} className="w-full h-9 rounded-md bg-black/40 border border-white/10 px-3 text-[13px] outline-none" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Hazır ayar</div>
+              <select
+                value={preset}
+                onChange={(e) => {
+                  const pr = PRESETS.find((x) => x.id === e.target.value);
+                  setPreset(pr.id);
+                  if (pr.res) setRes(pr.res);
+                  if (pr.fps) setFps(pr.fps);
+                  if (pr.format) setFormat(pr.format);
+                  if (pr.targetMb !== undefined) setTargetMb(pr.targetMb);
+                }}
+                className="w-full h-9 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none"
+              >
+                {PRESETS.map((pr) => <option key={pr.id} value={pr.id}>{pr.label}</option>)}
+              </select>
+              {PRESETS.find((x) => x.id === preset)?.portrait && !['portrait', 'vertical45'].includes(project.aspect) && (
+                <div className="text-[10px] text-amber-300/90">Bu platform dikey (9:16) video bekler; proje yatay. En-boy oranını Dikey yap ya da klibe “Bulanık arka” düzenini uygula.</div>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Biçim</div>
+              <Segmented value={format} onChange={(v) => { setFormat(v); setPreset('custom'); }} options={FORMATS} />
+              {(format === 'mp4' || format === 'webm') && (
+                <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
+                  Hedef boyut
+                  <input value={targetMb} onChange={(e) => setTargetMb(num(e.target.value, 0, 4000))} onKeyDown={(e) => e.stopPropagation()} className="w-16 h-7 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  MB <span className="text-white/35">(0 = sınırsız)</span>
+                </div>
+              )}
+              {format === 'gif' && (
+                <div className="pt-1"><Segmented value={gifWidth} onChange={setGifWidth} options={[[320, '320 px'], [480, '480 px'], [720, '720 px']]} /></div>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Çözünürlük</div>
+              <Segmented value={res} onChange={setRes} options={[...RESOLUTIONS.map((r) => [r.short, r.label]), ['custom', 'Özel']]} />
+              {res === 'custom' && (
+                <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
+                  <input value={custom.w} onChange={(e) => setCustom({ ...custom, w: e.target.value })} onBlur={() => setCustom({ ...custom, w: num(custom.w, 16, 7680) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  ×
+                  <input value={custom.h} onChange={(e) => setCustom({ ...custom, h: e.target.value })} onBlur={() => setCustom({ ...custom, h: num(custom.h, 16, 7680) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  <span>piksel</span>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Kare hızı</div>
+              <Segmented value={fps} onChange={setFps} options={[[24, '24'], [30, '30'], [60, '60'], [120, '120'], [144, '144']]} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Aralık</div>
+              <Segmented value={rangeMode} onChange={setRangeMode} options={[['all', 'Tüm proje'], ...(selectionRange ? [['selection', 'Seçili öğeler']] : []), ['custom', 'Özel']]} />
+              {rangeMode === 'custom' && (
+                <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
+                  <input value={customRange.start} onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })} onBlur={() => setCustomRange({ ...customRange, start: num(customRange.start, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  –
+                  <input value={customRange.end} onChange={(e) => setCustomRange({ ...customRange, end: e.target.value })} onBlur={() => setCustomRange({ ...customRange, end: num(customRange.end, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  <span>saniye</span>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] text-white/60">Kalite</div>
+              <Segmented value={quality} onChange={setQuality} options={[['medium', 'Orta'], ['high', 'Yüksek'], ['max', 'En yüksek']]} />
+            </div>
+            <div className="text-[11px] text-white/45">
+              {size.w}×{size.h} · {fmtTime(dur)} · {format === 'mp4' ? 'H.264 + AAC (MP4)' : format === 'webm' ? 'VP9 + Opus (WebM)' : format === 'gif' ? `GIF ${gifWidth}px · 15 FPS` : format.toUpperCase()}
+              {targetMb > 0 && (format === 'mp4' || format === 'webm') ? ` · en fazla ${targetMb} MB` : ''}
+            </div>
+            <button disabled={dur <= 0} onClick={start} className="w-full h-10 rounded-lg bg-[#c6f432] hover:bg-[#d4ff4a] text-black font-bold text-[13px] disabled:opacity-40">Dışa aktar</button>
+          </>
+        )}
+
+        {state.phase === 'running' && (
+          <>
+            <div className="text-[12px] text-white/70 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> {stageLabel}</div>
+            <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-full bg-[#c6f432] transition-[width]" style={{ width: `${Math.round(pct * 100)}%` }} />
+            </div>
+            <div className="flex justify-between text-[11px] text-white/45 font-mono">
+              <span>{state.frame != null ? `${state.frame} / ${state.frames} kare` : ''}</span>
+              <span>{state.eta != null ? `~${Math.ceil(state.eta)} sn kaldı` : `${Math.round(pct * 100)}%`}</span>
+            </div>
+            <button onClick={() => abort.current?.abort()} className="w-full h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold">İptal</button>
+          </>
+        )}
+
+        {state.phase === 'done' && (
+          <>
+            <div className="flex items-center gap-3 p-3 rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/30">
+              <Check className="w-5 h-5 text-emerald-400" />
+              <div className="text-[12px]">{format === 'mp3' || format === 'wav' ? 'Ses dosyası hazır.' : 'Video hazır ve kütüphanene eklendi.'}</div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => editorApi.reveal(state.clip.path)} className="h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold flex items-center justify-center gap-1.5"><FolderOpen className="w-3.5 h-3.5" /> Klasörde göster</button>
+              <button onClick={onClose} className="h-9 rounded-lg bg-[#c6f432] text-black text-[12px] font-bold">Tamam</button>
+            </div>
+          </>
+        )}
+
+        {state.phase === 'error' && (
+          <>
+            <div className="p-3 rounded-lg bg-red-500/10 ring-1 ring-red-500/30 text-[12px] text-red-300 whitespace-pre-wrap max-h-40 overflow-auto">{state.error}</div>
+            <button onClick={() => setState({ phase: 'setup' })} className="w-full h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold">Geri dön</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
