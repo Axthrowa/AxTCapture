@@ -21,3 +21,10 @@ data/*.log
 Thumbs.db
 .DS_Store
 *.tmp
+
+# Release binaries, bundled tools and local outputs (kept on disk, not in git)
+*.exe
+cikti/
+*.tgz
+data/clips/
+data/*_index.json
