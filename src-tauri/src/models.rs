@@ -230,8 +230,10 @@ pub struct UserSettings {
     pub buffer_storage_mode: String,
     #[serde(default)]
     pub hdr_tonemap: bool,
-    #[serde(default = "yes")]
-    pub always_run_as_admin: bool,
+    /// Açılışta yönetici olarak yeniden başlat (UAC sorar). Eski `always_run_as_admin` varsayılanı
+    /// kullanıcı seçmeden açıktı; sürpriz UAC olmasın diye yeni alan, varsayılan kapalı.
+    #[serde(default)]
+    pub run_as_admin: bool,
     #[serde(default = "default_scale")]
     pub overlay_scale: u32,
     #[serde(default = "default_pre")]
@@ -336,6 +338,15 @@ pub struct UserSettings {
     /// Ekran tabanlı olay algılayıcıları (şablon eşleme).
     #[serde(default)]
     pub screen_triggers: Vec<ScreenTrigger>,
+    /// Yerleşik ekran algılayıcıları (PUBG öldürme/yere yıkma) açık mı?
+    #[serde(default = "yes")]
+    pub hud_detect: bool,
+    /// PUBG maç sonu analizi (Medal yöntemi): oyunun replay olaylarından klip.
+    #[serde(default = "yes")]
+    pub pubg_replay: bool,
+    /// Arayüz ölçeği (1.0 = %100).
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
     /// Ses vurgularını (bağırma, ani ses) zaman çizgisine "olası an" olarak işaretle.
     #[serde(default = "yes")]
     pub auto_highlight: bool,
@@ -368,6 +379,10 @@ pub struct UserSettings {
 
 fn fourteen() -> u32 {
     14
+}
+
+fn default_ui_scale() -> f32 {
+    1.15
 }
 
 fn never() -> String {
@@ -504,8 +519,8 @@ impl UserSettings {
             return p.events.iter().any(|e| e == kind);
         }
         match kind {
-            "kill" | "headshot" => self.auto_kill,
-            "death" => self.auto_death,
+            "kill" | "headshot" | "knock" => self.auto_kill,
+            "death" | "down" => self.auto_death,
             "assist" => self.auto_assist,
             "ace" => self.auto_ace,
             "clutch" => self.auto_clutch,
@@ -717,7 +732,7 @@ impl Default for UserSettings {
             voice_threshold: 80,
             buffer_storage_mode: "disk".into(),
             hdr_tonemap: false,
-            always_run_as_admin: true,
+            run_as_admin: false,
             overlay_scale: 100,
             pre_roll_seconds: 15,
             post_roll_seconds: 5,
@@ -762,6 +777,9 @@ impl Default for UserSettings {
             linked_dirs: Vec::new(),
             capture_without_game: true,
             screen_triggers: Vec::new(),
+            hud_detect: true,
+            pubg_replay: true,
+            ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),
             s3_endpoint: String::new(),

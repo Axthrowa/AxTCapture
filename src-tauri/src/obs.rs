@@ -34,14 +34,14 @@ pub fn save_replay(settings: &UserSettings) -> Result<(), String> {
 fn obs_running() -> bool {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::core::BOOL;
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowTextW};
 
     #[repr(C)]
     struct State { found: bool }
 
     unsafe extern "system" fn callback(hwnd: HWND, data: LPARAM) -> BOOL {
         let state = &mut *(data.0 as *mut State);
-        let mut len = GetWindowTextLengthW(hwnd) as usize;
+        let len = GetWindowTextLengthW(hwnd) as usize;
         if len > 0 {
             let mut buf = vec![0u16; len + 1];
             GetWindowTextW(hwnd, &mut buf);

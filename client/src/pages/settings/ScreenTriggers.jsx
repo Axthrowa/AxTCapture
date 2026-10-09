@@ -3,7 +3,7 @@ import { Plus, Trash2, Crosshair, FlaskConical, X } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
 import { EVENT_LABELS } from './RecorderExtras';
 
-const EVENT_CHOICES = ['kill', 'headshot', 'ace', 'clutch', 'death', 'assist', 'goal', 'save', 'demolish'];
+const EVENT_CHOICES = ['kill', 'knock', 'headshot', 'ace', 'clutch', 'death', 'assist', 'goal', 'save', 'demolish'];
 
 /** Ekran görüntüsü üzerinde sürükleyerek bölge seçimi (kesir olarak [x, y, w, h]). */
 function RegionPicker({ src, region, onChange }) {
@@ -41,7 +41,7 @@ function RegionPicker({ src, region, onChange }) {
   );
 }
 
-export default function ScreenTriggersPanel({ opt, setOpt }) {
+export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   const triggers = Array.isArray(opt.screenTriggers) ? opt.screenTriggers : [];
   const [shots, setShots] = useState([]);
   const [games, setGames] = useState([]);
@@ -49,11 +49,21 @@ export default function ScreenTriggersPanel({ opt, setOpt }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [testing, setTesting] = useState({}); // id -> sonuç metni
+  const box = useRef(null);
 
   useEffect(() => {
     fetch('/api/screenshots').then((r) => r.json()).then((list) => setShots(Array.isArray(list) ? list : [])).catch(() => {});
     fetch('/api/games/supported').then((r) => r.json()).then((d) => setGames([...new Set((d.games || []).map((g) => g.name))])).catch(() => {});
   }, []);
+
+  // "Öğret" düğmesi (Rekabetçi oyunlar): oyun ve önerilen bölgeyle taslak aç.
+  useEffect(() => {
+    if (!preset) return;
+    setDraft({ shot: shots[0] || null, region: preset.region, game: preset.game, event: preset.event || 'kill', label: preset.label || '', threshold: 0.75 });
+    setMessage(shots.length ? 'Önerilen bölge işaretlendi; simgeyi tam saracak şekilde sürükleyerek düzelt.' : '');
+    box.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset]);
 
   const update = (id, patch) => setOpt({ screenTriggers: triggers.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
 
@@ -103,12 +113,12 @@ export default function ScreenTriggersPanel({ opt, setOpt }) {
   };
 
   return (
-    <div className="border-b border-slate-800 py-4 space-y-3">
+    <div ref={box} className="border-b border-slate-800 py-4 space-y-3">
       <div className="flex items-start justify-between gap-6">
         <div>
           <div className="text-sm font-semibold text-white">Ekrandan algılama</div>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
-            Fortnite, VALORANT, PUBG gibi resmi verisi olmayan oyunlarda: bir ekran görüntüsünde öldürme bildiriminin çıktığı bölgeyi seç.
+            Battlefield 6, Fortnite, VALORANT gibi resmi verisi olmayan oyunlarda: bir ekran görüntüsünde öldürme bildiriminin çıktığı bölgeyi seç.
             Kayıt sırasında aynı bölge saniyede bir kontrol edilir; benzerlik eşiği geçince otomatik klip alınır. Oyun belleğine dokunulmaz.
           </p>
         </div>
@@ -131,7 +141,7 @@ export default function ScreenTriggersPanel({ opt, setOpt }) {
             <>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {shots.slice(0, 20).map((shot) => (
-                  <button key={shot.id} onClick={() => setDraft({ ...draft, shot, region: null })} className={`shrink-0 w-28 aspect-video rounded-md overflow-hidden ring-2 ${draft.shot?.id === shot.id ? 'ring-lime-400' : 'ring-transparent'}`}>
+                  <button key={shot.id} onClick={() => setDraft({ ...draft, shot })} className={`shrink-0 w-28 aspect-video rounded-md overflow-hidden ring-2 ${draft.shot?.id === shot.id ? 'ring-lime-400' : 'ring-transparent'}`}>
                     <img src={shot.thumbnailUrl || fileUrl(shot.path)} alt="" className="w-full h-full object-cover" />
                   </button>
                 ))}

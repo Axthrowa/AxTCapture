@@ -19,7 +19,7 @@ pub fn collect(clips: &[Clip], youtube_used: u32) -> StudioStats {
     // We remove sysinfo completely to prevent anti-cheat from getting angry.
     // Use windows GetProcessMemoryInfo instead to get RAM.
     unsafe {
-        use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS;
         use windows::Win32::System::Threading::GetCurrentProcess;
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;

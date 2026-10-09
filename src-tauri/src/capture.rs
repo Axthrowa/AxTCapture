@@ -156,11 +156,30 @@ pub fn window_mode(user: &UserSettings) -> bool {
 }
 
 /// gfxcapture kaynak dizesi ve çıktı boyutu.
-fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> (String, u32, u32) {
+/// Yakalama kaynağı. `.hdr` doluysa kare 16 bit gelir ve `download()` zinciri ton eşler.
+struct VideoSource {
+    filter: String,
+    width: u32,
+    height: u32,
+    hdr: Option<crate::hdr::HdrMonitor>,
+}
+
+impl VideoSource {
+    /// GPU karesini CPU'da BGRA'ya indiren zincir.
+    fn download(&self) -> String {
+        match self.hdr {
+            Some(hdr) => crate::hdr::tonemap_chain(hdr),
+            None => "hwdownload,format=bgra".into(),
+        }
+    }
+}
+
+fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> VideoSource {
     let cursor = if user.capture_cursor { 1 } else { 0 };
-    let (base, src_w, src_h) = if window_mode(user) && window_alive(hwnd) {
+    let (base, src_w, src_h, hmonitor) = if window_mode(user) && window_alive(hwnd) {
         let (_, _, w, h) = crate::record::window_bounds(hwnd).unwrap_or((0, 0, 1920, 1080));
-        (format!("gfxcapture=hwnd={hwnd}:capture_cursor={cursor}:max_framerate={fps}"), w, h)
+        let hmonitor = if user.hdr_tonemap { crate::record::monitor_for(user.monitor_index, hwnd).handle } else { 0 };
+        (format!("gfxcapture=hwnd={hwnd}:capture_cursor={cursor}:max_framerate={fps}"), w, h, hmonitor)
     } else {
         let monitor = crate::record::monitor_for(user.monitor_index, hwnd);
         let pick = if monitor.handle != 0 {
@@ -172,10 +191,14 @@ fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> (Strin
             format!("gfxcapture={pick}:capture_cursor={cursor}:max_framerate={fps}"),
             (monitor.width.max(2) as u32) / 2 * 2,
             (monitor.height.max(2) as u32) / 2 * 2,
+            monitor.handle,
         )
     };
+    // HDR kapalı ekranlarda ayar açık olsa da 8 bit yol kullanılır (gereksiz CPU yükü olmasın).
+    let hdr = if user.hdr_tonemap { crate::hdr::monitor_hdr(hmonitor) } else { None };
+    let base = if hdr.is_some() { format!("{base}:output_fmt=rgbaf16") } else { base };
     if !scale {
-        return (base, src_w, src_h);
+        return VideoSource { filter: base, width: src_w, height: src_h, hdr };
     }
     // Ölçekleme gfxcapture içinde GPU'da yapılır; CPU'ya kare kopyalanmaz.
     let stretch = user.aspect_mode == "stretch";
@@ -192,10 +215,10 @@ fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> (Strin
         crate::scale::target_size(src_w, src_h, &user.resolution)
     };
     if (w, h) == (src_w, src_h) {
-        return (base, src_w, src_h);
+        return VideoSource { filter: base, width: src_w, height: src_h, hdr };
     }
     let mode = if stretch { "scale" } else { "scale_aspect" };
-    (format!("{base}:width={w}:height={h}:resize_mode={mode}"), w, h)
+    VideoSource { filter: format!("{base}:width={w}:height={h}:resize_mode={mode}"), width: w, height: h, hdr }
 }
 
 fn watermark_filter(user: &UserSettings) -> Option<String> {
@@ -374,6 +397,22 @@ fn audio_plan(user: &UserSettings, game_pid: u32) -> Vec<Track> {
     plan
 }
 
+/// Mikrofon izine özel temizlik: dip gürültüsünü bastırır, tek kanaldan gelen mikrofonu iki kulağa yayar.
+fn mic_chain(user: &UserSettings) -> String {
+    let mut chain = String::new();
+    if user.noise_suppression {
+        // afftdn sabit hışırtıyı alır; yumuşak kapı konuşma aralarındaki oda gürültüsünü ~20 dB bastırır
+        // (-36 dB altı; konuşma -30…-15 dB'de dokunulmadan geçer).
+        chain.push_str(",afftdn=nr=20:nf=-50:tn=1,agate=threshold=0.015:ratio=3:range=0.1:attack=5:release=250");
+    }
+    if user.mono_mic {
+        // XLR arabirimleri sesi tek kanala verir (diğeri boş): iki kanal toplanıp her kulağa verilir,
+        // iki kanal da doluysa toplam sınırlayıcıyla kırpılmadan tutulur.
+        chain.push_str(",pan=stereo|c0=c0+c1|c1=c0+c1,alimiter=limit=0.97:level=0");
+    }
+    chain
+}
+
 fn even(v: u32) -> u32 {
     (v / 2 * 2).max(2)
 }
@@ -426,7 +465,8 @@ impl Pipeline {
     ) -> Result<Self, String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let fps = user.fps.clamp(24, 240);
-        let (source, width, height) = video_source(user, target.hwnd, fps, true);
+        let video = video_source(user, target.hwnd, fps, true);
+        let (source, width, height) = (video.filter.clone(), video.width, video.height);
         // Oyun sesi yalnızca tanınan oyunlarda süreçten alınır; diğer durumda sistem sesi.
         let game_pid = if target.known { crate::audio_mix::process_id(target.hwnd) } else { 0 };
         let plan = audio_plan(user, game_pid);
@@ -438,6 +478,9 @@ impl Pipeline {
             listeners.push(listener);
         }
 
+        // Ses zamanı: örnek 0 = bu an. ffmpeg okuma gecikmesinden etkilenmesin diye ses damgası filtrede
+        // başlangıç + örnek sayısından yeniden üretilir (asetpts); görüntü duvar saatinde kalır.
+        let clock = AudioClock::now();
         let log = dir.join(format!("ffmpeg-g{generation:04}.log"));
         let log_file = File::create(&log).map_err(|e| e.to_string())?;
 
@@ -470,9 +513,9 @@ impl Pipeline {
         let watermark = watermark_filter(user);
         let overlay = webcam.as_ref().is_some_and(|c| c.overlay);
         let mut graph = Vec::new();
-        let video_label = if !takes_gpu_frames(encoder) || watermark.is_some() || overlay {
+        let video_label = if !takes_gpu_frames(encoder) || watermark.is_some() || overlay || video.hdr.is_some() {
             let pix = if encoder == "libx264" { "yuv420p" } else { "nv12" };
-            let mut base = vec!["hwdownload".to_string(), "format=bgra".to_string()];
+            let mut base = vec![video.download()];
             if let Some(mark) = watermark {
                 base.push(mark);
             }
@@ -520,10 +563,13 @@ impl Pipeline {
         for (offset, track) in plan.iter().enumerate() {
             let index = offset + 1;
             let gain = if track.volume == 100 { String::new() } else { format!(",volume={:.2}", track.volume as f32 / 100.0) };
+            // Okuma anı yerine örnek sırası: ffmpeg geç okusa da ses kesilip sıkışmaz.
+            let stamp = format!("asetpts=N/SR/TB+{:.6}/TB", clock.unix);
+            let clean = if matches!(track.source, AudioSource::Mic { .. }) { mic_chain(user) } else { String::new() };
             if separate {
-                graph.push(format!("[{index}:a]aresample=async=1{gain},asplit=2[m{index}][s{index}]"));
+                graph.push(format!("[{index}:a]{stamp}{clean}{gain},asplit=2[m{index}][s{index}]"));
             } else {
-                graph.push(format!("[{index}:a]aresample=async=1{gain}[m{index}]"));
+                graph.push(format!("[{index}:a]{stamp}{clean}{gain}[m{index}]"));
             }
             mix_inputs.push_str(&format!("[m{index}]"));
         }
@@ -591,7 +637,7 @@ impl Pipeline {
                 "Oyun" | "Sistem" if highlights => Some(PeakMeter::new(false, &target.game, 0.0)),
                 _ => None,
             };
-            audio.push(std::thread::spawn(move || audio_thread(source, listener, flag, meter)));
+            audio.push(std::thread::spawn(move || audio_thread(source, listener, flag, meter, clock)));
         }
         let overlay = crate::audio_mix::start_overlay(user, target.hwnd);
 
@@ -699,12 +745,155 @@ fn raise_priority(child: &Child) {
 // Ses aktarımı (WASAPI -> TCP -> ffmpeg)
 // ---------------------------------------------------------------------------
 
-fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool>, mut meter: Option<PeakMeter>) {
-    let Some(mut stream) = accept(&listener, &stop) else { return };
+/// Ses zaman çizgisinin başlangıcı: aynı an QPC (100 ns) ve Unix saniyesi olarak.
+#[derive(Clone, Copy)]
+struct AudioClock {
+    qpc: u64,
+    unix: f64,
+}
+
+impl AudioClock {
+    fn now() -> Self {
+        let qpc = qpc_100ns();
+        let unix = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        Self { qpc, unix }
+    }
+
+    /// QPC (100 ns) anına karşılık gelen örnek sırası.
+    fn frame_at(&self, qpc: u64) -> u64 {
+        (qpc.saturating_sub(self.qpc) as u128 * RATE as u128 / 10_000_000) as u64
+    }
+
+    /// Şu ana kadar geçmesi gereken örnek sayısı.
+    fn due(&self) -> u64 {
+        self.frame_at(qpc_100ns())
+    }
+}
+
+/// QueryPerformanceCounter, WASAPI'nin paket zamanıyla aynı birimde (100 ns).
+fn qpc_100ns() -> u64 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn QueryPerformanceCounter(count: *mut i64) -> i32;
+        fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
+    }
+    let (mut count, mut freq) = (0i64, 0i64);
+    unsafe {
+        QueryPerformanceCounter(&mut count);
+        QueryPerformanceFrequency(&mut freq);
+    }
+    (count as i128 * 10_000_000 / freq.max(1) as i128) as u64
+}
+
+/// TCP'ye ayrı iş parçacığından yazar: ffmpeg kısa süre takılsa da yakalama döngüsü beklemez
+/// (beklerse WASAPI arabelleği taşar ve ses kopar).
+struct Sink {
+    tx: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    closed: Arc<AtomicBool>,
+    writer: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Sink {
+    fn new(mut stream: TcpStream) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let closed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&closed);
+        let writer = std::thread::spawn(move || {
+            for chunk in rx {
+                if stream.write_all(&chunk).is_err() {
+                    flag.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+        });
+        Self { tx: Some(tx), closed, writer: Some(writer) }
+    }
+
+    fn open(&self) -> bool {
+        !self.closed.load(Ordering::Relaxed)
+    }
+
+    fn send(&self, chunk: Vec<u8>) -> bool {
+        self.open() && self.tx.as_ref().is_some_and(|tx| tx.send(chunk).is_ok())
+    }
+
+    fn write(&self, bytes: &[u8]) -> bool {
+        self.send(bytes.to_vec())
+    }
+
+    fn silence(&self, frames: u64) -> bool {
+        let mut left = frames as usize * FRAME_BYTES;
+        while left > 0 {
+            let n = left.min(4800 * FRAME_BYTES);
+            if !self.send(vec![0u8; n]) {
+                return false;
+            }
+            left -= n;
+        }
+        true
+    }
+}
+
+impl Drop for Sink {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+/// Bundan büyük boşluk (paket gelmeyen süre) gerçek sessizliktir ve sessizlikle doldurulur.
+const GAP_FRAMES: u64 = RATE as u64 / 20; // 50 ms
+/// Zaman çizgisinin bu kadar gerisinde kalan (eski) paket atılır; yalnız uzun takılmalardan sonra olur.
+const AHEAD_FRAMES: u64 = RATE as u64 / 4; // 250 ms
+/// Paket gelmezken doldururken gerçek zamanın bu kadar gerisinde kal (geç gelen paketlere yer).
+const IDLE_MARGIN: u64 = RATE as u64 * 80 / 1000; // 80 ms
+
+/// Ses zaman çizgisi: yazılan örnek sayısı ve sessizlik/boşluk kararları.
+struct Timeline {
+    clock: AudioClock,
+    written: u64,
+}
+
+impl Timeline {
+    /// Paket yerleşimi: (önce eklenecek sessizlik, paket yazılsın mı).
+    /// İş parçacığı geç kalsa da paketler ardışık damgalı olduğundan araya sessizlik girmez.
+    fn place(&mut self, start: u64, frames: u64) -> (u64, bool) {
+        let mut silence = 0;
+        if start > self.written + GAP_FRAMES {
+            silence = start - self.written;
+            self.written = start;
+        }
+        if self.written > start + frames + AHEAD_FRAMES {
+            return (silence, false);
+        }
+        self.written += frames;
+        (silence, true)
+    }
+
+    /// Paket gelmiyorsa (loopback sessiz) gerçek zamanın biraz gerisine kadar doldurulacak örnek.
+    fn idle_fill(&mut self, due: u64) -> u64 {
+        let target = due.saturating_sub(IDLE_MARGIN);
+        if target > self.written {
+            let n = target - self.written;
+            self.written = target;
+            n
+        } else {
+            0
+        }
+    }
+}
+
+fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool>, mut meter: Option<PeakMeter>, clock: AudioClock) {
+    let Some(stream) = accept(&listener, &stop) else { return };
     let _ = stream.set_nodelay(true);
-    let started = Instant::now();
-    let mut written: u64 = 0;
-    let result = unsafe { pump(&source, &mut stream, &stop, started, &mut written, &mut meter) };
+    let sink = Sink::new(stream);
+    let mut line = Timeline { clock, written: 0 };
+    // ffmpeg bağlanana kadar geçen süre sessizliktir.
+    let first = line.idle_fill(clock.due());
+    sink.silence(first);
+    let result = unsafe { pump(&source, &sink, &stop, &mut line, &mut meter) };
     if result.is_err() {
         // Süreç sesi açılamazsa sistem sesine düş; o da olmazsa sessizlik besle ki ffmpeg beklemesin.
         let fallback = match source {
@@ -712,11 +901,15 @@ fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool
             _ => None,
         };
         let recovered = match fallback {
-            Some(next) => unsafe { pump(&next, &mut stream, &stop, started, &mut written, &mut meter) }.is_ok(),
+            Some(next) => unsafe { pump(&next, &sink, &stop, &mut line, &mut meter) }.is_ok(),
             None => false,
         };
         if !recovered {
-            feed_silence(&mut stream, &stop, started, &mut written);
+            while !stop.load(Ordering::Relaxed) && sink.open() {
+                let n = line.idle_fill(line.clock.due());
+                sink.silence(n);
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 }
@@ -736,42 +929,11 @@ fn accept(listener: &TcpListener, stop: &AtomicBool) -> Option<TcpStream> {
     None
 }
 
-fn due_frames(started: Instant) -> u64 {
-    (started.elapsed().as_secs_f64() * RATE as f64) as u64
-}
-
-fn write_silence(stream: &mut TcpStream, frames: u64) -> bool {
-    static ZERO: [u8; 4800 * FRAME_BYTES] = [0u8; 4800 * FRAME_BYTES];
-    let mut left = frames as usize * FRAME_BYTES;
-    while left > 0 {
-        let n = left.min(ZERO.len());
-        if stream.write_all(&ZERO[..n]).is_err() {
-            return false;
-        }
-        left -= n;
-    }
-    true
-}
-
-fn feed_silence(stream: &mut TcpStream, stop: &AtomicBool, started: Instant, written: &mut u64) {
-    while !stop.load(Ordering::Relaxed) {
-        let due = due_frames(started);
-        if due > *written {
-            if !write_silence(stream, due - *written) {
-                return;
-            }
-            *written = due;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
 unsafe fn pump(
     source: &AudioSource,
-    stream: &mut TcpStream,
+    sink: &Sink,
     stop: &AtomicBool,
-    started: Instant,
-    written: &mut u64,
+    line: &mut Timeline,
     meter: &mut Option<PeakMeter>,
 ) -> Result<(), String> {
     use windows::Win32::Media::Audio::*;
@@ -806,8 +968,9 @@ unsafe fn pump(
     if !matches!(source, AudioSource::Mic { .. }) {
         flags |= LOOPBACK;
     }
+    // 500 ms arabellek: iş parçacığı oyun yükünde geç uyansa da paket kaybolmaz.
     client
-        .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format, None)
+        .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 5_000_000, 0, &format, None)
         .map_err(|e| e.to_string())?;
     let event = CreateEventW(None, false, false, None).map_err(|e| e.to_string())?;
     client.SetEventHandle(event).map_err(|e| e.to_string())?;
@@ -818,10 +981,9 @@ unsafe fn pump(
         AudioSource::Mic { ptt } => *ptt,
         _ => None,
     };
-    let ahead_limit = (RATE / 10) as u64; // 100 ms
-    let behind_limit = (RATE * 30 / 1000) as u64; // 30 ms
     let mut alive = true;
-    while alive && !stop.load(Ordering::Relaxed) {
+    let mut last_packet = Instant::now();
+    while alive && !stop.load(Ordering::Relaxed) && sink.open() {
         WaitForSingleObject(event, 20);
         loop {
             let packet = match capture.GetNextPacketSize() {
@@ -837,49 +999,89 @@ unsafe fn pump(
             let mut data = std::ptr::null_mut();
             let mut frames = 0u32;
             let mut buffer_flags = 0u32;
-            if capture.GetBuffer(&mut data, &mut frames, &mut buffer_flags, None, None).is_err() {
+            let mut qpc = 0u64;
+            if capture.GetBuffer(&mut data, &mut frames, &mut buffer_flags, None, Some(&mut qpc)).is_err() {
                 alive = false;
                 break;
             }
+            last_packet = Instant::now();
             let silent = buffer_flags & 2 != 0 || data.is_null() || ptt.is_some_and(|vk| !crate::audio_mix::key_down(vk));
-            let due = due_frames(started);
-            // Saat önündeysek paketi at (sürüklenmeyi önler).
-            if *written <= due + ahead_limit {
-                let ok = if silent {
+            // Paketin gerçek yakalanma anı (QPC): iş parçacığı geç kalsa da doğru yere oturur.
+            let start = if qpc > 0 { line.clock.frame_at(qpc) } else { line.written };
+            let (gap, keep) = line.place(start, frames as u64);
+            if gap > 0 {
+                if let Some(m) = meter.as_mut() {
+                    m.feed_silence(gap);
+                }
+                alive &= sink.silence(gap);
+            }
+            if keep && alive {
+                alive = if silent {
                     if let Some(m) = meter.as_mut() {
                         m.feed_silence(frames as u64);
                     }
-                    write_silence(stream, frames as u64)
+                    sink.silence(frames as u64)
                 } else {
-                    let bytes = std::slice::from_raw_parts(data, frames as usize * FRAME_BYTES);
+                    let samples = std::slice::from_raw_parts(data as *const f32, frames as usize * CHANNELS as usize);
                     if let Some(m) = meter.as_mut() {
-                        m.feed(std::slice::from_raw_parts(data as *const f32, frames as usize * CHANNELS as usize));
+                        m.feed(samples);
                     }
-                    stream.write_all(bytes).is_ok()
+                    sink.write(std::slice::from_raw_parts(data, frames as usize * FRAME_BYTES))
                 };
-                if !ok {
-                    alive = false;
-                }
-                *written += frames as u64;
             }
             let _ = capture.ReleaseBuffer(frames);
             if !alive {
                 break;
             }
         }
-        // Loopback sessizken paket gelmez: zaman çizgisini sessizlikle doldur.
-        let due = due_frames(started);
-        if alive && due > *written + behind_limit {
-            if !write_silence(stream, due - *written) {
-                alive = false;
+        // Loopback sessizken paket gelmez: zaman çizgisini sessizlikle doldur (ffmpeg beklemesin).
+        if alive && last_packet.elapsed() > Duration::from_millis(100) {
+            let n = line.idle_fill(line.clock.due());
+            if n > 0 {
+                if let Some(m) = meter.as_mut() {
+                    m.feed_silence(n);
+                }
+                alive = sink.silence(n);
             }
-            *written = due;
         }
     }
     let _ = client.Stop();
     let _ = windows::Win32::Foundation::CloseHandle(event);
     // Yazma hatası ffmpeg'in kapandığı anlamına gelir; hata sayılmaz.
     Ok(())
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::*;
+
+    fn line() -> Timeline {
+        Timeline { clock: AudioClock { qpc: 0, unix: 0.0 }, written: 0 }
+    }
+
+    #[test]
+    fn late_thread_does_not_insert_silence() {
+        // 10 ms'lik paketler kesintisiz; damgadaki küçük oynamalar araya sessizlik sokmaz.
+        let mut t = line();
+        for i in 0..100u64 {
+            assert_eq!(t.place(i * 480 + (i % 3) * 30, 480), (0, true));
+        }
+        assert_eq!(t.written, 48_000);
+    }
+
+    #[test]
+    fn real_silence_is_filled_and_stale_packets_dropped() {
+        let mut t = line();
+        t.place(0, 480);
+        // 1 sn paket gelmedi (loopback sessiz): boşluk sessizlikle dolar.
+        assert_eq!(t.place(48_480, 480), (48_000, true));
+        assert_eq!(t.written, 48_960);
+        // Çok gerideki (eski) paket atılır.
+        assert_eq!(t.place(10_000, 480), (0, false));
+        // Boşta doldurma gerçek zamanın biraz gerisinde kalır.
+        assert_eq!(t.idle_fill(48_960 + 10_000), 10_000 - IDLE_MARGIN);
+        assert_eq!(t.idle_fill(48_960), 0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,10 +1213,11 @@ pub fn screenshot(user: &UserSettings, hwnd: u64, path: &Path) -> Result<(), Str
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let (source, _, _) = video_source(user, hwnd, 30, false);
+    let video = video_source(user, hwnd, 30, false);
+    let (source, download) = (video.filter.clone(), video.download());
     let mut child = hidden("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", &source])
-        .args(["-frames:v", "1", "-vf", "hwdownload,format=bgra", "-q:v", "2", "-update", "1"])
+        .args(["-frames:v", "1", "-vf", &download, "-q:v", "2", "-update", "1"])
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1051,6 +1254,9 @@ mod probe_tests {
         let mut user = UserSettings::default();
         user.audio_game = true;
         user.audio_mic = true;
+        user.noise_suppression = std::env::var("AXT_PIPE_MIC").is_ok();
+        user.mono_mic = user.noise_suppression;
+        user.hdr_tonemap = std::env::var("AXT_FAKE_HDR").is_ok();
         let target = crate::games::resolve_target(0).unwrap_or(WindowInfo {
             hwnd: 0, title: "x".into(), process: String::new(), game: "x".into(), known: false, foreground: true,
         });
@@ -1080,25 +1286,62 @@ mod probe_tests {
             "system" => AudioSource::System,
             "mic" => AudioSource::Mic { ptt: None },
             "process" => AudioSource::Process { pid: std::process::id(), exclude: true },
+            other if other.starts_with("pid:") => AudioSource::Process { pid: other[4..].parse().unwrap_or(0), exclude: false },
             _ => return,
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let worker = std::thread::spawn(move || audio_thread(source, listener, flag, None));
+        let worker = std::thread::spawn(move || audio_thread(source, listener, flag, None, AudioClock::now()));
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         client.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let started = Instant::now();
         let mut total = 0usize;
         let mut buf = [0u8; 65536];
+        let mut bytes = Vec::new();
         while started.elapsed() < Duration::from_secs(3) {
-            if let Ok(n) = std::io::Read::read(&mut client, &mut buf) { total += n; }
+            if let Ok(n) = std::io::Read::read(&mut client, &mut buf) { total += n; bytes.extend_from_slice(&buf[..n]); }
         }
+        let samples: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len().max(1) as f32).sqrt();
+        println!("rms {rms:.5}");
         stop.store(true, Ordering::Relaxed);
         drop(client);
         worker.join().unwrap();
         println!("{kind}: {:.2} s of audio in 3 s", total as f64 / (RATE as f64 * FRAME_BYTES as f64));
+    }
+}
+
+#[cfg(test)]
+mod mic_chain_tests {
+    use super::*;
+
+    #[test]
+    fn mic_chain_is_empty_by_default() {
+        assert_eq!(mic_chain(&UserSettings::default()), "");
+    }
+
+    #[test]
+    fn mic_chain_denoises_before_mono_spread() {
+        let mut user = UserSettings::default();
+        user.noise_suppression = true;
+        user.mono_mic = true;
+        let chain = mic_chain(&user);
+        assert!(chain.starts_with(",afftdn="));
+        let gate = chain.find("agate").unwrap();
+        let pan = chain.find("pan=stereo").unwrap();
+        assert!(gate < pan);
+    }
+
+    #[test]
+    fn only_mic_track_gets_cleanup() {
+        let mut user = UserSettings::default();
+        user.audio_game = true;
+        user.audio_mic = true;
+        let plan = audio_plan(&user, 0);
+        assert!(matches!(plan.last().unwrap().source, AudioSource::Mic { .. }));
+        assert!(!matches!(plan[0].source, AudioSource::Mic { .. }));
     }
 }
 

@@ -39,7 +39,7 @@ const PASSTHROUGH = [
   "webcamMode", "webcamDevice", "webcamX", "webcamY", "webcamSize", "webcamRadius",
   "fallbackDir", "minFreeGb", "linkedDirs", "captureWithoutGame", "screenTriggers", "autoHighlight",
   "shareTarget", "s3Endpoint", "s3Region", "s3Bucket", "s3AccessKey", "s3PublicBase", "shareHttpUrl",
-  "sharePrivacy", "shareExpiryDays", "autoUpload",
+  "sharePrivacy", "shareExpiryDays", "autoUpload", "hudDetect", "pubgReplay",
 ];
 
 function electronConfig(settings = {}) {
@@ -146,7 +146,7 @@ function electronConfig(settings = {}) {
       voiceThreshold: settings.voiceThreshold ?? 80,
       bufferStorageMode: settings.bufferStorageMode || "disk",
       hdrTonemap: !!settings.hdrTonemap,
-      alwaysRunAsAdmin: settings.alwaysRunAsAdmin !== false,
+      runAsAdmin: !!settings.runAsAdmin,
       overlayScale: settings.overlayScale ?? 100,
     },
   };
@@ -166,6 +166,8 @@ const GAMES = [
   { process: "PUBG.exe", name: "PUBG: BATTLEGROUNDS", category: "Battle Royale" },
   { process: "cod.exe", name: "Call of Duty", category: "FPS" },
   { process: "RainbowSix.exe", name: "Rainbow Six Siege", category: "FPS" },
+  { process: "bf6.exe", name: "Battlefield 6", category: "FPS" },
+  { process: "Battlefield2042.exe", name: "Battlefield 2042", category: "FPS" },
   { process: "League of Legends.exe", name: "League of Legends", category: "MOBA" },
   { process: "dota2.exe", name: "Dota 2", category: "MOBA" },
   { process: "RocketLeague.exe", name: "Rocket League", category: "Sports" },
@@ -335,7 +337,7 @@ async function handle(url, init) {
         voiceThreshold: Number(options.voiceThreshold ?? 80),
         bufferStorageMode: options.bufferStorageMode || "disk",
         hdrTonemap: !!options.hdrTonemap,
-        alwaysRunAsAdmin: options.alwaysRunAsAdmin !== false,
+        runAsAdmin: !!options.runAsAdmin,
         overlayScale: Number(options.overlayScale ?? 100),
       } : {}),
     };

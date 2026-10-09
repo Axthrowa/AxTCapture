@@ -7,8 +7,10 @@ mod cloud;
 mod devices;
 mod editor;
 mod editor_core;
+mod elevate;
 mod engine;
 mod games;
+mod hdr;
 mod kick_listener;
 mod models;
 mod montage;
@@ -19,6 +21,8 @@ mod record;
 mod rocket_league;
 mod scale;
 mod screen_detect;
+mod hud_detect;
+mod pubg_replay;
 mod share;
 mod stats;
 mod telemetry;
@@ -51,11 +55,22 @@ fn select_window(state: State<Engine>, hwnd: u64) {
 
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, state: State<Engine>, settings: UserSettings) -> Result<UserSettings, String> {
+    let game_mode_before = state.snapshot().settings.disable_game_mode;
     let saved = state.save_settings(settings)?;
+    // Yalnızca anahtar değişince yazılır; kullanıcının Windows'taki kendi seçimi her kayıtta ezilmez.
+    if saved.disable_game_mode != game_mode_before {
+        elevate::set_game_mode(!saved.disable_game_mode);
+    }
+    apply_ui_scale(&app, saved.ui_scale);
     apply_launch(saved.launch_on_startup);
     bind_shortcuts(&app);
     audio_mix::refresh_live_overlay(&saved);
     Ok(saved)
+}
+
+#[tauri::command]
+fn is_elevated() -> bool {
+    elevate::is_elevated()
 }
 
 #[tauri::command]
@@ -122,6 +137,32 @@ async fn save_instant_clip(app: tauri::AppHandle, seconds: u32) -> Result<Clip, 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Maç olaylarından klipler: kapalı olaylar ve anlık algılayıcının zaten kliplediği anlar atlanır.
+fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::ReplayMatch) -> Vec<Clip> {
+    const GAME: &str = "PUBG: BATTLEGROUNDS";
+    if settings.capture_off(GAME) || settings.muted_games.iter().any(|g| g.eq_ignore_ascii_case(GAME)) {
+        return Vec::new();
+    }
+    let covered = engine.auto_clip_spans(GAME, found.start);
+    let inside = |at: std::time::SystemTime| covered.iter().any(|(a, b)| at >= *a && at <= *b);
+    let timing = settings.for_game(GAME);
+    let before = std::time::Duration::from_secs(timing.pre_roll_seconds.max(3) as u64);
+    let after = std::time::Duration::from_secs(timing.post_roll_seconds.clamp(2, 30) as u64);
+    let mut saved = Vec::new();
+    for group in pubg_replay::group(&found.events, |kind| settings.event_enabled(GAME, kind)) {
+        if inside(group.first) || inside(group.last) {
+            continue;
+        }
+        let to = group.last + after;
+        let from = (group.first - before).max(to - std::time::Duration::from_secs(90));
+        match engine.save_range(from, to, group.title.clone(), group.kind.to_string(), "PUBG replay".into(), Some(GAME)) {
+            Ok(clip) => saved.push(clip),
+            Err(error) => eprintln!("[pubg] {}: {error}", group.title),
+        }
+    }
+    saved
 }
 
 fn finish_clip(engine: &Engine, clip: &Clip) {
@@ -373,6 +414,46 @@ async fn make_screen_template(app: tauri::AppHandle, image: String, region: Vec<
         ];
         screen_detect::make_template(std::path::Path::new(&image), frac, &out)?;
         Ok(out.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Arayüz ölçeği: webview yakınlaştırması (tuval, video ve metin birlikte büyür).
+fn apply_ui_scale(app: &tauri::AppHandle, scale: f32) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_zoom(clamp_ui_scale(scale) as f64);
+    }
+}
+
+fn clamp_ui_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(0.8, 1.75)
+    } else {
+        1.0
+    }
+}
+
+/// Ctrl + / Ctrl − / Ctrl 0 ve ayarlardaki kaydırıcı; ölçeği kaydedip hemen uygular.
+#[tauri::command]
+fn set_ui_scale(app: tauri::AppHandle, state: State<Engine>, scale: f32) -> Result<f32, String> {
+    let mut settings = state.snapshot().settings;
+    settings.ui_scale = (clamp_ui_scale(scale) * 20.0).round() / 20.0;
+    let saved = state.save_settings(settings)?;
+    apply_ui_scale(&app, saved.ui_scale);
+    Ok(saved.ui_scale)
+}
+
+/// Yerleşik HUD algılayıcısını bir klip üzerinde dener (saniye, olay türü, başlık).
+#[tauri::command]
+async fn test_hud_detect(game: String, path: String) -> Result<Vec<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hud_detect::scan_video(std::path::Path::new(&path), &game).map(|events| {
+            events
+                .into_iter()
+                .map(|(second, event)| serde_json::json!({ "second": second, "kind": event.kind, "title": event.title }))
+                .collect()
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -681,6 +762,11 @@ pub fn run() {
         eprintln!("{}", msg);
     }));
 
+    elevate::wait_for_previous();
+    if elevate::relaunch_if_needed(engine::load_settings().run_as_admin) {
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -694,6 +780,7 @@ pub fn run() {
         .manage(Engine::new())
         .setup(|app| {
             let _ = HOST.set(app.handle().clone());
+            apply_ui_scale(app.handle(), app.state::<Engine>().snapshot().settings.ui_scale);
             let handle = app.handle().clone();
             let port = app.state::<Engine>().snapshot().settings.gsi_port;
             let reminded = std::sync::Mutex::new(String::new());
@@ -710,6 +797,36 @@ pub fn run() {
                     if *last != game_name {
                         *last = game_name.clone();
                         let _ = handle.emit("notice", format!("{game_name} açık. Klip almak için kısayolu kullan."));
+                    }
+                }
+            });
+            // PUBG maç sonu analizi (Medal'in PUBG yöntemi): maç bitip oyun replay klasörünü yazınca
+            // kendi olaylarını oku ve maç boyunca tutulan kayıttan klipleri kes.
+            let pubg = app.handle().clone();
+            std::thread::spawn(move || {
+                affinity::pin_background();
+                let mut seen = std::time::SystemTime::now();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let engine = pubg.state::<Engine>();
+                    let settings = engine.snapshot().settings;
+                    if !settings.pubg_replay {
+                        seen = std::time::SystemTime::now();
+                        continue;
+                    }
+                    for dir in pubg_replay::finished_since(seen) {
+                        if let Ok(done) = std::fs::metadata(dir.join("PUBG.final")).and_then(|m| m.modified()) {
+                            seen = seen.max(done);
+                        }
+                        // Oyun klasörü yazmayı bitirsin.
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        let me = pubg_replay::own_steam_ids();
+                        let Ok(found) = pubg_replay::parse(&dir, &me) else { continue };
+                        for clip in pubg_saves(&engine, &settings, &found) {
+                            finish_clip(&engine, &clip);
+                            let _ = pubg.emit("clip-saved", &clip);
+                            let _ = pubg.emit("notice", format!("Maç sonu klibi: {}", clip.title));
+                        }
                     }
                 }
             });
@@ -868,6 +985,8 @@ pub fn run() {
             list_windows,
             select_window,
             save_settings,
+            set_ui_scale,
+            test_hud_detect,
             start_replay,
             start_session,
             stop_session,
@@ -913,6 +1032,7 @@ pub fn run() {
             save_coach_note,
             store_youtube_token,
             toggle_live_overlay,
+            is_elevated,
             pick_folder,
             open_folder,
             editor::editor_probe,

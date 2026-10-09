@@ -57,6 +57,10 @@ function Button({ onClick, children, tone = 'default' }) {
 
 export const EVENT_LABELS = {
   kill: 'Öldürme',
+  knock: 'Yere yıkma (knock)',
+  down: 'Yere düştün (seni yıktılar)',
+  win: 'Chicken Dinner / galibiyet',
+  objective: 'Hedef (ejder, baron, Herald, kule)',
   headshot: 'Kafadan vuruş',
   death: 'Ölüm',
   assist: 'Asist',
@@ -71,8 +75,11 @@ export const EVENT_LABELS = {
 export function eventsFor(game) {
   const g = String(game || '').toLowerCase();
   if (g.includes('counter-strike')) return ['kill', 'death', 'assist', 'ace', 'clutch', 'highlight'];
-  if (g.includes('league of legends') || g.includes('dota')) return ['kill', 'death', 'assist', 'ace', 'highlight'];
+  if (g.includes('league of legends')) return ['kill', 'death', 'assist', 'ace', 'objective', 'highlight'];
+  if (g.includes('dota')) return ['kill', 'death', 'assist', 'ace', 'highlight'];
   if (g.includes('rocket league')) return ['goal', 'assist', 'save', 'demolish', 'highlight'];
+  if (g.includes('pubg') || g.includes('battlegrounds')) return ['kill', 'knock', 'death', 'down', 'win', 'highlight'];
+  if (g.includes('battlefield')) return ['kill', 'headshot', 'highlight'];
   return ['kill', 'death', 'ace', 'highlight'];
 }
 

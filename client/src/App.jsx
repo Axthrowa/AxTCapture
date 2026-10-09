@@ -11,6 +11,7 @@ import FullSessionView from './pages/FullSessionView';
 import Editor from './editor/Editor';
 import { desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
+import { installZoomKeys } from './lib/uiScale';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('library');
@@ -53,6 +54,8 @@ export default function App() {
       console.warn('[App] Fetch data error:', e.message);
     }
   };
+
+  useEffect(() => installZoomKeys(), []);
 
   useEffect(() => {
     desktop.tagCatalog().then((c) => setMeNames(c?.me || [])).catch(() => {});

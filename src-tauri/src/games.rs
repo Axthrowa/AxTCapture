@@ -21,6 +21,8 @@ const KNOWN: &[(&str, &str)] = &[
     ("execpubg.exe", "PUBG: BATTLEGROUNDS"),
     ("cod.exe", "Call of Duty"),
     ("battlefield2042.exe", "Battlefield 2042"),
+    ("bf6.exe", "Battlefield 6"),
+    ("bf6event.exe", "Battlefield 6"),
     ("destiny2.exe", "Destiny 2"),
     ("discovery.exe", "THE FINALS"),
     ("haloinfinite.exe", "Halo Infinite"),
@@ -209,6 +211,11 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
                         process = "League of Legends.exe".to_string();
                     }
                     Some("League of Legends".to_string())
+                } else if lower_title.contains("battlefield") && lower_title.contains('6') {
+                    if process.is_empty() {
+                        process = "bf6.exe".to_string();
+                    }
+                    Some("Battlefield 6".to_string())
                 } else if lower_title.contains("dota 2") {
                     if process.is_empty() {
                         process = "dota2.exe".to_string();
@@ -237,15 +244,14 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
     Ok(out)
 }
 
+/// Açık bilinen oyun (önde olan tercih edilir). Oyun yoksa `None`: masaüstü ya da sıradan bir
+/// pencere oyun sayılmaz, aksi halde oyun sinyali her pencereye klip/oyun değişimi tetikler.
 pub fn detect_game() -> Option<WindowInfo> {
     let windows = list_windows().ok()?;
     if let Some(game) = windows.iter().find(|w| w.known && w.foreground) {
         return Some(game.clone());
     }
-    if let Some(game) = windows.iter().find(|w| w.known) {
-        return Some(game.clone());
-    }
-    windows.into_iter().find(|w| w.foreground)
+    windows.into_iter().find(|w| w.known)
 }
 
 fn clean_title(title: &str) -> String {

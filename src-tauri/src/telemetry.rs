@@ -31,14 +31,22 @@ static SINK: std::sync::OnceLock<std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>
 /// Telemetri dışındaki algılayıcılar (ses, ekran) olaylarını aynı yoldan iletir.
 pub fn report(event: GameEvent) {
     if let Some(sink) = SINK.get() {
-        let sink = std::sync::Arc::clone(sink);
-        // Klip kaydı birkaç saniye sürebilir; algılayıcıyı bekletme.
-        thread::spawn(move || sink(event));
+        sink(event);
     }
 }
 
 pub fn spawn(port: u16, on_event: impl Fn(GameEvent) + Send + Sync + 'static) {
-    let on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync> = std::sync::Arc::new(on_event);
+    let inner = std::sync::Arc::new(on_event);
+    // Klip kaydı olay sonrası süre + dışa aktarma kadar sürer. Algılayıcı (GSI sunucusu, LoL yoklaması)
+    // bu sırada beklerse art arda gelen öldürmeler kaçar; bu yüzden olaylar ayrı iş parçacığında işlenir.
+    let on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync> = std::sync::Arc::new(move |event: GameEvent| {
+        if event.kind == "heartbeat" || event.kind == "status" {
+            inner(event);
+        } else {
+            let inner = std::sync::Arc::clone(&inner);
+            thread::spawn(move || inner(event));
+        }
+    });
     let _ = SINK.set(std::sync::Arc::clone(&on_event));
     let rl = std::sync::Arc::clone(&on_event);
     thread::spawn(move || crate::rocket_league::run(rl));
@@ -530,9 +538,19 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 } else {
                     None
                 }
-            } else if (event_name == "DragonKill" || event_name == "BaronKill") && (mine(killer) || assisted) {
-                let label = if event_name == "BaronKill" { "LoL baron" } else { "LoL ejder" };
-                Some(("kill", label.into(), 18))
+            } else if matches!(event_name, "DragonKill" | "BaronKill" | "HeraldKill" | "HordeKill") && (mine(killer) || assisted) {
+                let label = match event_name {
+                    "BaronKill" => "LoL baron",
+                    "HeraldKill" => "LoL Herald",
+                    "HordeKill" => "LoL Voidgrub",
+                    _ => "LoL ejder",
+                };
+                let stolen = ev.get("Stolen").map(|v| v.as_bool() == Some(true) || v.as_str() == Some("True")).unwrap_or(false);
+                let title = if stolen { format!("{label} çalma") } else { label.to_string() };
+                Some(("objective", title, 18))
+            } else if matches!(event_name, "TurretKilled" | "InhibKilled") && (mine(killer) || assisted) {
+                let label = if event_name == "InhibKilled" { "LoL inhibitör yıkıldı" } else { "LoL kule yıkıldı" };
+                Some(("objective", label.into(), 16))
             } else {
                 None
             };

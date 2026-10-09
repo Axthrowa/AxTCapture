@@ -332,6 +332,11 @@ fn avatar_url(hash: &str) -> String {
     }
 }
 
+/// Bu bilgisayardaki Steam hesap kimlikleri (32 bit; Steam64'e çevrilebilir).
+pub fn own_account_ids() -> Vec<u32> {
+    steam_root().map(|root| own_accounts(&root)).unwrap_or_default()
+}
+
 /// Bu bilgisayarda Steam'e girilmiş tüm hesaplar (birden fazla hesapla oynayanlar için).
 fn own_accounts(root: &Path) -> Vec<u32> {
     std::fs::read_dir(root.join("userdata"))

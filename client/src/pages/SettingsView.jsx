@@ -4,6 +4,8 @@ import { call } from '../lib/desktop';
 import { GameProfilesPanel, AudioMixPanel, WebcamPanel, StoragePanel } from './settings/RecorderExtras';
 import ScreenTriggersPanel from './settings/ScreenTriggers';
 import SharePanel from './settings/SharePanel';
+import CompetitivePanel from './settings/CompetitivePanel';
+import AppearancePanel from './settings/AppearancePanel';
 
 // Kalite hazırları: çözünürlük, FPS, bit hızı (Mbps).
 const QUALITY_PRESETS = [
@@ -31,8 +33,9 @@ const NAV = [
     ['people', 'Kişiler & Etiketleme']
   ]],
   ['Uygulama', [
+    ['appearance', 'Görünüm'],
     ['share', 'Paylaşım'],
-    ['sounds', 'Sound Alerts'],
+    ['sounds', 'Bildirim sesleri'],
     ['overlay', 'Overlay'],
     ['notify', 'Notifications'],
     ['windows', 'Windows OS Settings'],
@@ -185,7 +188,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
       voiceThreshold: 80,
       bufferStorageMode: 'disk',
       hdrTonemap: false,
-      alwaysRunAsAdmin: true,
+      runAsAdmin: false,
       overlayScale: 100,
       ...(config?.clipOptions || {})
     }
@@ -235,6 +238,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
   const [gpus, setGpus] = useState([]);
   const [pluginResult, setPluginResult] = useState('');
+  const [teach, setTeach] = useState(null);
 
   useEffect(() => {
     fetch('/api/monitors').then((res) => res.json()).then((data) => {
@@ -476,15 +480,22 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Microphone" text="Windows varsayılan mikrofonu."><Check checked={opt.audioMic} onChange={(audioMic) => setOpt({ audioMic })} /></Row>
             <Row title="Separate Audio Tracks" text="Her kaynak videoda ayrı ses izi olur. Kapalıysa seçilenler tek izde karışır."><Check checked={opt.audioSeparate !== false} onChange={(audioSeparate) => setOpt({ audioSeparate })} /></Row>
             <Row title="Mic Test" text="İki saniye kaydeder ve geri çalar."><button onClick={() => fetch('/api/mic-test', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Start Test</button></Row>
-            <Row title="Noise Suppression" text="Mikrofon izindeki dip gürültüsünü azaltır."><Check checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
+            <Row title="Noise Suppression" text="Mikrofon izindeki hışırtıyı ve konuşma aralarındaki oda gürültüsünü bastırır."><Check checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
             <Row title="Push To Talk" text="Mikrofon yalnızca bu tuş basılıyken kayda girer.">
               <div className="flex items-center gap-2">
                 <Check checked={opt.pushToTalk} onChange={(pushToTalk) => setOpt({ pushToTalk })} />
                 <input value={opt.pttHotkey || 'V'} onChange={(e) => setOpt({ pttHotkey: e.target.value.toUpperCase().slice(0, 6) })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
               </div>
             </Row>
-            <Row title="Mono Audio Input"><Check checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
+            <Row title="Mono Audio Input" text="Mikrofon sesi tek kulaktan geliyorsa (XLR / ses kartı tek kanal) iki kulağa da verir."><Check checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
             <AudioMixPanel opt={opt} setOpt={setOpt} />
+          </>
+        )}
+
+        {section === 'appearance' && (
+          <>
+            <PageTitle title="Görünüm" text="Arayüzün boyutu. Her yerde Ctrl + / Ctrl − / Ctrl 0 ile de değiştirebilirsin." />
+            <AppearancePanel opt={opt} setOpt={setOpt} />
           </>
         )}
 
@@ -611,6 +622,9 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Assist"><Check checked={opt.autoAssist !== false} onChange={(autoAssist) => setOpt({ autoAssist })} /></Row>
             <Row title="Ace"><Check checked={opt.autoAce !== false} onChange={(autoAce) => setOpt({ autoAce })} /></Row>
             <Row title="Clutch"><Check checked={opt.autoClutch !== false} onChange={(autoClutch) => setOpt({ autoClutch })} /></Row>
+            <Row title="Otomatik klip sesi" text="Otomatik klip kaydedilince kısa bildirim sesi çalsın mı? Tüm sesler: Uygulama → Bildirim sesleri.">
+              <Check checked={opt.allowSounds !== false && opt.soundAutoclip !== false} onChange={(on) => setOpt(on ? { soundAutoclip: true, allowSounds: true } : { soundAutoclip: false })} />
+            </Row>
             <Row title="Ses vurguları" text="Oyun sesindeki ani yükselmeler ve mikrofonda bağırma, kliplerin zaman çizgisine “olası an” olarak işaretlenir. Mikrofonla otomatik klip için Kısayollar → Voice Clipping'i aç.">
               <Check checked={opt.autoHighlight !== false} onChange={(autoHighlight) => setOpt({ autoHighlight })} />
             </Row>
@@ -626,7 +640,8 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
               </button>
               {pluginResult && <p className="mt-1 max-w-[220px] text-right text-[11px] text-slate-400">{pluginResult}</p>}
             </Row>
-            <ScreenTriggersPanel opt={opt} setOpt={setOpt} />
+            <CompetitivePanel opt={opt} setOpt={setOpt} onTeach={(preset) => setTeach({ ...preset, nonce: Date.now() })} />
+            <ScreenTriggersPanel opt={opt} setOpt={setOpt} preset={teach} />
           </>
         )}
 
@@ -651,13 +666,13 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'sounds' && (
           <>
-            <PageTitle title="Sound Alerts" text="Customize the sounds you hear when making certain actions." />
-            <Row title="Allow Sounds"><Check checked={opt.allowSounds !== false} onChange={(allowSounds) => setOpt({ allowSounds })} /></Row>
-            <Row title="Clip Saved" text="Plays a sound when you press the clipping hotkey."><Check checked={opt.clipSound !== false} onChange={(clipSound) => setOpt({ clipSound })} /></Row>
-            <Row title="Bookmark Saved"><Check checked={opt.soundBookmark !== false} onChange={(soundBookmark) => setOpt({ soundBookmark })} /></Row>
-            <Row title="Screenshot Saved"><Check checked={opt.soundShot !== false} onChange={(soundShot) => setOpt({ soundShot })} /></Row>
-            <Row title="Session Started & Stopped"><Check checked={opt.soundSession !== false} onChange={(soundSession) => setOpt({ soundSession })} /></Row>
-            <Row title="Auto Clipping" text="Plays a sound when an automatic clip is saved."><Check checked={opt.soundAutoclip !== false} onChange={(soundAutoclip) => setOpt({ soundAutoclip })} /></Row>
+            <PageTitle title="Bildirim sesleri" text="Klip, ekran görüntüsü ve kayıt işlemlerinde çalan kısa “bip” sesi. Değişiklikten sonra Ayarları Kaydet'e bas." />
+            <Row title="Tüm bildirim sesleri" text="Kapatırsan uygulama hiçbir durumda ses çalmaz."><Check checked={opt.allowSounds !== false} onChange={(allowSounds) => setOpt({ allowSounds })} /></Row>
+            <Row title="Otomatik klip kaydedilince" text="Öldürme, ölüm, asist gibi anlarda alınan otomatik kliplerde."><Check checked={opt.soundAutoclip !== false} onChange={(soundAutoclip) => setOpt({ soundAutoclip })} /></Row>
+            <Row title="Kısayolla klip alınca"><Check checked={opt.clipSound !== false} onChange={(clipSound) => setOpt({ clipSound })} /></Row>
+            <Row title="İşaret (bookmark) eklenince"><Check checked={opt.soundBookmark !== false} onChange={(soundBookmark) => setOpt({ soundBookmark })} /></Row>
+            <Row title="Ekran görüntüsü alınınca"><Check checked={opt.soundShot !== false} onChange={(soundShot) => setOpt({ soundShot })} /></Row>
+            <Row title="Uzun kayıt başlayıp bitince"><Check checked={opt.soundSession !== false} onChange={(soundSession) => setOpt({ soundSession })} /></Row>
           </>
         )}
 
@@ -703,19 +718,16 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Start Minimized" text="Start in the background without opening the main window."><Check checked={opt.startMinimized} onChange={(startMinimized) => setOpt({ startMinimized })} /></Row>
             <Row title="Automatically Focus" text="Show the app when you exit your game."><Check checked={opt.focusOnExit} onChange={(focusOnExit) => setOpt({ focusOnExit })} /></Row>
             <Row title="Quit on Close" text="Quit when the main window closes instead of staying in the tray."><Check checked={opt.quitOnClose} onChange={(quitOnClose) => setOpt({ quitOnClose })} /></Row>
-            <Row title="Disable Windows Game Mode" text="Writes AllowAutoGameMode for the current user when this is saved on.">
+            <Row title="Disable Windows Game Mode" text="Windows Oyun Modu bazı sistemlerde kayıtta takılmaya yol açar. Kaydedince Windows ayarı değişir; kapatınca geri açılır.">
               <Check checked={opt.disableGameMode} onChange={(disableGameMode) => setOpt({ disableGameMode })} />
             </Row>
             <Row title="Hardware Accelerated GPU Scheduling (HAGS)" text="Opens the Windows graphics settings page.">
               <button onClick={() => fetch('/api/open-gpu-settings', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Manage GPU Settings</button>
             </Row>
-            <Row title="Always Run as Administrator" text="Oyun pencerelerini ve global kısayolları engellenmeden yakalamak için yönetici yetkisi önerilir.">
+            <Row title="Always Run as Administrator" text="Yönetici olarak açılan oyunlarda kısayollar ve pencere yakalama ancak yönetici yetkisiyle çalışır. Açılışta Windows onay ister (UAC); bir sonraki açılışta geçerli olur.">
               <div className="flex items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-950/80 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  Yönetici Modu Hazır
-                </span>
-                <Check checked={opt.alwaysRunAsAdmin !== false} onChange={(alwaysRunAsAdmin) => setOpt({ alwaysRunAsAdmin })} />
+                <AdminBadge />
+                <Check checked={!!opt.runAsAdmin} onChange={(runAsAdmin) => setOpt({ runAsAdmin })} />
               </div>
             </Row>
           </>
@@ -741,7 +753,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Force Window Capture" text="Only the selected game window is recorded.">
               <Check checked={opt.forceWindow} onChange={(forceWindow) => setOpt({ forceWindow })} />
             </Row>
-            <Row title="HDR Uyumluluğu (HDR to SDR Tone Mapping)" text="HDR monitörlerdeki soluk/parlak renkleri BT.709 renk uzayına ton haritalayarak doğal renklere dönüştürür.">
+            <Row title="HDR Uyumluluğu (HDR to SDR Tone Mapping)" text="Windows'ta HDR açıkken kayıtların soluk ya da patlamış görünmesini önler. Yalnızca HDR açık monitörde devreye girer; ton eşleme işlemcide yapıldığı için biraz CPU kullanır.">
               <Check checked={!!opt.hdrTonemap} onChange={(hdrTonemap) => setOpt({ hdrTonemap })} />
             </Row>
             <Row title="Show Mouse Cursor" text="Turn this on to show your mouse cursor in your videos.">
@@ -1517,6 +1529,24 @@ function PadPreview() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Gerçek yetki durumu: süreç yükseltilmiş mi? */
+function AdminBadge() {
+  const [elevated, setElevated] = useState(null);
+  useEffect(() => {
+    call('is_elevated').then(setElevated).catch(() => setElevated(null));
+  }, []);
+  if (elevated === null) return null;
+  const tone = elevated
+    ? 'bg-emerald-950/80 border-emerald-500/30 text-emerald-400'
+    : 'bg-slate-800/80 border-slate-600/40 text-slate-300';
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${tone}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${elevated ? 'bg-emerald-400' : 'bg-slate-400'}`} />
+      {elevated ? 'Yönetici olarak çalışıyor' : 'Normal yetkiyle çalışıyor'}
+    </span>
   );
 }
 

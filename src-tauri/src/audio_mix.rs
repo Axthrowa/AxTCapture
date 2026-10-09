@@ -43,7 +43,7 @@ pub(crate) fn discord_pid() -> u32 {
 
     unsafe extern "system" fn callback(hwnd: HWND, data: LPARAM) -> BOOL {
         let state = &mut *(data.0 as *mut State);
-        let mut len = GetWindowTextLengthW(hwnd) as usize;
+        let len = GetWindowTextLengthW(hwnd) as usize;
         if len > 0 {
             let mut buf = vec![0u16; len + 1];
             GetWindowTextW(hwnd, &mut buf);

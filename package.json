@@ -1,6 +1,6 @@
 {
   "name": "axt-capture",
-  "version": "2.3.0",
+  "version": "2.4.2",
   "private": true,
   "type": "module",
   "description": "Oyun penceresi kaydı — Tauri, Rust, React",

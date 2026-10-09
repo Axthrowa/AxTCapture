@@ -28,9 +28,20 @@ struct SaveRequest {
     reply: Sender<Result<Clip, String>>,
 }
 
+/// Geçmiş bir zaman aralığından klip (maç sonu analizi: PUBG replay).
+struct RangeRequest {
+    from: SystemTime,
+    to: SystemTime,
+    title: String,
+    event_type: String,
+    detail: String,
+    reply: Sender<Result<Clip, String>>,
+}
+
 enum Cmd {
     Stop,
     Save(SaveRequest),
+    SaveRange(RangeRequest),
     Bookmark(String),
     SessionStart,
     SessionStop,
@@ -52,6 +63,8 @@ pub struct Engine {
     gsi: Mutex<String>,
     open_match: Mutex<Option<MatchRecord>>,
     last_clip: Mutex<HashMap<String, Instant>>,
+    /// Otomatik klibin olay sonrası süresi sürerken gelen olaylar aynı klibe eklenir (Medal gibi).
+    auto_open: Mutex<Option<Instant>>,
     replay_wanted: AtomicBool,
     /// Kullanıcı tamponu elle kapattıysa otomatik başlatma yapılmaz.
     paused: AtomicBool,
@@ -81,6 +94,7 @@ impl Engine {
             gsi: Mutex::new("Oyun verisi bekleniyor".into()),
             open_match: Mutex::new(None),
             last_clip: Mutex::new(HashMap::new()),
+            auto_open: Mutex::new(None),
             replay_wanted: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             recent_events: Mutex::new(VecDeque::new()),
@@ -547,6 +561,42 @@ impl Engine {
         Ok(self.push_clip(clip))
     }
 
+    /// Geçmiş bir aralıktan klip (PUBG maç sonu analizi). Tamponda yoksa hata döner.
+    pub fn save_range(
+        &self,
+        from: SystemTime,
+        to: SystemTime,
+        title: String,
+        event_type: String,
+        detail: String,
+        game: Option<&str>,
+    ) -> Result<Clip, String> {
+        if !self.worker_alive() {
+            return Err("Kayıt açık değil.".into());
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.send(Cmd::SaveRange(RangeRequest { from, to, title, event_type, detail, reply: reply_tx }))?;
+        let mut clip = reply_rx.recv_timeout(Duration::from_secs(90)).map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())??;
+        if let Some(game) = game {
+            clip.game = game.to_string();
+        }
+        Ok(self.push_clip(clip))
+    }
+
+    /// Bu oyunun, verilen andan sonra kaydedilmiş otomatik kliplerinin kapsadığı aralıklar.
+    pub fn auto_clip_spans(&self, game: &str, since: SystemTime) -> Vec<(SystemTime, SystemTime)> {
+        self.clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| c.game == game && c.kind == "clip" && !matches!(c.event_type.as_str(), "manual" | "replay" | ""))
+            .filter_map(|c| {
+                let end: SystemTime = chrono::DateTime::parse_from_rfc3339(&c.created_at).ok()?.into();
+                (end >= since).then(|| (end - Duration::from_secs_f64(c.duration_secs.max(0.0) + 4.0), end))
+            })
+            .collect()
+    }
+
     pub fn delete_clip(&self, id: &str) -> Result<(), String> {
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(index) = clips.iter().position(|c| c.id == id) {
@@ -881,6 +931,9 @@ impl Engine {
             let timing = settings.for_game(&event.game);
             (timing.pre_roll_seconds.max(3), timing.post_roll_seconds.min(30))
         };
+        if event.source != "manual" {
+            *self.auto_open.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs(after as u64));
+        }
         match self.save_labeled(before, after, event.title, event.kind, event.detail) {
             Ok(clip) => {
                 self.add_highlight();
@@ -959,6 +1012,9 @@ impl Engine {
     }
 
     fn clip_allowed(&self, settings: &UserSettings, event: &GameEvent) -> bool {
+        if event.kind == "heartbeat" || event.kind == "status" {
+            return false;
+        }
         if settings.muted_games.iter().any(|name| name.eq_ignore_ascii_case(&event.game)) {
             return false;
         }
@@ -969,6 +1025,10 @@ impl Engine {
             return false;
         }
         if event.kind == "ace" || event.kind == "clutch" {
+            return true;
+        }
+        // Açık otomatik klip varsa olay ona eklenir; bekleme süresi uygulanmaz.
+        if self.auto_open.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|until| Instant::now() < until) {
             return true;
         }
         let last = self.last_clip.lock().unwrap_or_else(|e| e.into_inner());
@@ -1113,7 +1173,8 @@ impl Engine {
             reply: reply_tx,
         }))?;
         let mut clip = reply_rx
-            .recv_timeout(Duration::from_secs(after as u64 + 40))
+            // Sonraki olaylar bu klibi MERGE_LIMIT saniyeye kadar uzatabilir.
+            .recv_timeout(Duration::from_secs(after as u64 + 40 + if after > 0 { MERGE_LIMIT } else { 0 }))
             .map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())??;
         // Klip penceresine düşen oyun olayları zaman çizgisinde işaret olur.
         let start = requested - Duration::from_secs(before as u64);
@@ -1388,6 +1449,29 @@ struct PendingSave {
     due: Instant,
     mark: Option<(u32, u32)>,
     marked_at: Option<Instant>,
+    /// Bu klibe eklenen sonraki olay sayısı.
+    merged: u32,
+}
+
+/// Birleştirilen olayın isteğine verilen yanıt (klip ilk olayın isteğiyle döner).
+pub const MERGED: &str = "Önceki klibe eklendi.";
+/// Birleştirilmiş otomatik klibin en uzun hali (saniye).
+const MERGE_LIMIT: u64 = 90;
+/// PUBG maçı boyunca tutulan kayıt (saniye) ve bunun için gereken en az boş alan.
+const MATCH_KEEP_SECONDS: u32 = 45 * 60;
+const MATCH_MIN_FREE: u64 = 12 * 1024 * 1024 * 1024;
+
+/// Birleşen klibin başlığını belirleyen öncelik: daha değerli olay başlığı korur.
+fn event_rank(kind: &str) -> u8 {
+    match kind {
+        "ace" => 6,
+        "clutch" => 5,
+        "kill" | "headshot" | "goal" => 4,
+        "knock" => 3,
+        "assist" | "save" | "objective" => 2,
+        "death" => 1,
+        _ => 0,
+    }
 }
 
 struct ClosingSession {
@@ -1481,6 +1565,7 @@ fn capture_worker(
     let mut scanned: (u32, u32) = (0, 0);
     let detecting = Arc::new(AtomicBool::new(false));
     let fired: Arc<Mutex<HashMap<String, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
+    let hud = Arc::new(Mutex::new(crate::hud_detect::HudState::default()));
 
     'run: loop {
         loop {
@@ -1488,8 +1573,37 @@ fn capture_worker(
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => break 'run,
                 Err(TryRecvError::Empty) => break,
                 Ok(Cmd::Save(request)) => {
-                    let due = Instant::now() + Duration::from_secs(request.after as u64);
-                    pending.push(PendingSave { request, due, mark: None, marked_at: None });
+                    let now = Instant::now();
+                    let due = now + Duration::from_secs(request.after as u64);
+                    // Olay sonrası süresi dolmamış otomatik klip varsa yeni olay onu uzatır: art arda
+                    // öldürmeler tek klip olur. Klip en fazla MERGE_LIMIT saniyeye kadar büyür.
+                    let open = pending.iter_mut().rev().find(|item| {
+                        item.mark.is_none() && item.request.after > 0 && request.after > 0 && now < item.due
+                    });
+                    match open {
+                        Some(item)
+                            if item.request.before as u64
+                                + request.requested.duration_since(item.request.requested).map(|d| d.as_secs()).unwrap_or(0)
+                                + request.after as u64
+                                <= MERGE_LIMIT =>
+                        {
+                            let elapsed = request.requested.duration_since(item.request.requested).map(|d| d.as_secs()).unwrap_or(0);
+                            item.request.after = (elapsed as u32 + request.after).max(item.request.after);
+                            item.due = item.due.max(due);
+                            item.merged += 1;
+                            if event_rank(&request.event_type) >= event_rank(&item.request.event_type) {
+                                item.request.title = request.title.clone();
+                                item.request.event_type = request.event_type.clone();
+                                item.request.detail = request.detail.clone();
+                            }
+                            let _ = request.reply.send(Err(MERGED.into()));
+                        }
+                        _ => pending.push(PendingSave { request, due, mark: None, marked_at: None, merged: 0 }),
+                    }
+                }
+                Ok(Cmd::SaveRange(request)) => {
+                    let result = save_range(&capture::list_segments(&dir), &request, &game, &clips_dir(&user, &root));
+                    let _ = request.reply.send(result);
                 }
                 Ok(Cmd::Bookmark(label)) => {
                     if let Some(state) = session.as_mut() {
@@ -1698,12 +1812,37 @@ fn capture_worker(
                     .filter(|t| t.enabled && t.game.eq_ignore_ascii_case(&game) && !t.template.is_empty())
                     .cloned()
                     .collect();
-                if segment.key() > scanned && !triggers.is_empty() && !detecting.swap(true, Ordering::SeqCst) {
+                let builtin = user.hud_detect && crate::hud_detect::supports(&game);
+                if segment.key() > scanned && (builtin || !triggers.is_empty()) && !detecting.swap(true, Ordering::SeqCst) {
                     scanned = segment.key();
                     let busy = Arc::clone(&detecting);
                     let fired = Arc::clone(&fired);
+                    let hud = Arc::clone(&hud);
                     let game_name = game.clone();
                     thread::spawn(move || {
+                        // Yerleşik HUD algılayıcısı (PUBG öldürme/yere yıkma).
+                        if builtin {
+                            let mut state = hud.lock().unwrap_or_else(|e| e.into_inner());
+                            let found = crate::hud_detect::scan_segment(&segment.path, &game_name, &mut state).unwrap_or_default();
+                            drop(state);
+                            for event in found {
+                                crate::telemetry::report(GameEvent {
+                                    game: game_name.clone(),
+                                    map: String::new(),
+                                    kind: event.kind.into(),
+                                    title: event.title.clone(),
+                                    detail: "ekrandan algılandı".into(),
+                                    seconds: 0,
+                                    kills: 0,
+                                    deaths: 0,
+                                    assists: 0,
+                                    headshots: 0,
+                                    in_match: true,
+                                    source: "ekran".into(),
+                                    hwnd: 0,
+                                });
+                            }
+                        }
                         for trigger in triggers {
                             let Ok(score) = crate::screen_detect::score(&segment.path, &trigger) else { continue };
                             if score < trigger.threshold {
@@ -1765,7 +1904,11 @@ fn capture_worker(
                 index += 1;
                 continue;
             }
-            let item = pending.remove(index);
+            let mut item = pending.remove(index);
+            if item.merged > 0 {
+                let count = format!("{} olay", item.merged + 1);
+                item.request.detail = if item.request.detail.is_empty() { count } else { format!("{} · {count}", item.request.detail) };
+            }
             let result = match item.mark {
                 Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &clips_dir(&user, &root)),
                 None => Err("Tampon henüz boş. Birkaç saniye bekle.".into()),
@@ -1790,7 +1933,15 @@ fn capture_worker(
 
         // Tampon sınırı: oturum ve bekleyen klip parçalarına dokunma.
         if pending.is_empty() {
-            let keep = (user.buffer_seconds.clamp(15, 1200) / SEGMENT_SECONDS + 3) as usize;
+            let mut keep_seconds = user.buffer_seconds.clamp(15, 1200);
+            // PUBG maç sonu analizi: olaylar maç bitince okunur, kayıt maç boyunca tutulur (diskte yer varsa).
+            if user.pubg_replay && crate::hud_detect::supports(&game) {
+                let free = crate::devices::free_bytes(&dir).unwrap_or(0);
+                if free > MATCH_MIN_FREE {
+                    keep_seconds = keep_seconds.max(MATCH_KEEP_SECONDS);
+                }
+            }
+            let keep = (keep_seconds / SEGMENT_SECONDS + 3) as usize;
             let protect = session
                 .as_ref()
                 .map(|s| s.start)
@@ -1850,6 +2001,50 @@ fn capture_worker(
             s.message = "Anlık tekrar kapalı.".into();
         }
     });
+}
+
+/// Zaman aralığını kapsayan segmentlerden klip. Segmentin değişme zamanı bitiş anıdır.
+fn save_range(segs: &[Segment], request: &RangeRequest, game: &str, out_dir: &Path) -> Result<Clip, String> {
+    let span = Duration::from_secs(SEGMENT_SECONDS as u64);
+    let timed: Vec<(Segment, SystemTime)> = segs
+        .iter()
+        .filter(|s| s.index > 0)
+        .filter_map(|s| s.modified().map(|end| (s.clone(), end)))
+        .filter(|(_, end)| *end >= request.from && *end <= request.to + span)
+        .collect();
+    // Tek kuşak (çözünürlük/kodlayıcı aynı): olayın düştüğü kuşak.
+    let generation = timed
+        .iter()
+        .find(|(_, end)| *end >= request.to)
+        .or_else(|| timed.last())
+        .map(|(s, _)| s.generation)
+        .ok_or("Bu anın kaydı tamponda yok (maç kaydı tutulmamış olabilir).")?;
+    let chosen: Vec<(Segment, SystemTime)> = timed.into_iter().filter(|(s, _)| s.generation == generation).collect();
+    let first_start = chosen.first().map(|(_, end)| *end - span).ok_or("Kayıt bulunamadı.")?;
+    let last_end = chosen.last().map(|(_, end)| *end).ok_or("Kayıt bulunamadı.")?;
+    let from = request.from.max(first_start);
+    let to = request.to.min(last_end);
+    let length = to.duration_since(from).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    if length < 2.0 {
+        return Err("Bu anın kaydı çok kısa.".into());
+    }
+    let from_end = last_end.duration_since(from).map(|d| d.as_secs_f64()).unwrap_or(length);
+    let segments: Vec<Segment> = chosen.into_iter().map(|(s, _)| s).collect();
+    let id = new_id();
+    let output = out_dir.join(format!("{id}.mp4"));
+    let duration = capture::export(&segments, &output, Some((from_end, length)))?;
+    Ok(Clip {
+        id,
+        title: request.title.clone(),
+        game: game.into(),
+        path: output.to_string_lossy().to_string(),
+        created_at: Local::now().to_rfc3339(),
+        kind: "clip".into(),
+        duration_secs: duration,
+        event_type: request.event_type.clone(),
+        detail: request.detail.clone(),
+        ..Default::default()
+    })
 }
 
 fn save_from_segments(
@@ -2125,7 +2320,7 @@ fn settings_path() -> PathBuf {
     default_output_dir().join("settings.json")
 }
 
-fn load_settings() -> UserSettings {
+pub(crate) fn load_settings() -> UserSettings {
     fs::read_to_string(settings_path())
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -2188,12 +2383,47 @@ mod live_tests {
                 gsi: Mutex::new(String::new()),
                 open_match: Mutex::new(None),
                 last_clip: Mutex::new(HashMap::new()),
+            auto_open: Mutex::new(None),
                 replay_wanted: AtomicBool::new(false),
                 paused: AtomicBool::new(false),
             recent_events: Mutex::new(VecDeque::new()),
             manual_hwnd: Mutex::new(0),
             }
         }
+    }
+
+    fn event(game: &str, kind: &str, source: &str) -> GameEvent {
+        GameEvent {
+            game: game.into(),
+            map: String::new(),
+            kind: kind.into(),
+            title: String::new(),
+            detail: String::new(),
+            seconds: 0,
+            kills: 0,
+            deaths: 0,
+            assists: 0,
+            headshots: 0,
+            in_match: true,
+            source: source.into(),
+            hwnd: 0,
+        }
+    }
+
+    /// Oyun sinyali (heartbeat/durum) asla klip üretmez; yalnızca gerçek oyun olayları üretir.
+    #[test]
+    fn only_game_events_make_clips() {
+        let engine = Engine::for_test(UserSettings::default());
+        let settings = UserSettings::default();
+        assert!(!engine.clip_allowed(&settings, &event("Masaüstü", "heartbeat", "pencere")));
+        assert!(!engine.clip_allowed(&settings, &event("Counter-Strike 2", "heartbeat", "cs2-gsi")));
+        assert!(!engine.clip_allowed(&settings, &event("", "status", "")));
+        assert!(engine.clip_allowed(&settings, &event("Counter-Strike 2", "kill", "cs2-gsi")));
+        assert!(engine.clip_allowed(&settings, &event("PUBG: BATTLEGROUNDS", "knock", "ekran")));
+        let mut off = UserSettings::default();
+        off.auto_death = false;
+        assert!(!engine.clip_allowed(&off, &event("League of Legends", "death", "lol-live")));
+        assert!(engine.ingest(event("Masaüstü", "heartbeat", "pencere")).is_none());
     }
 
     /// Gerçek ekran/ses yakalar. `AXT_LIVE_TEST=<klasör>` verilmezse atlanır.
@@ -2206,6 +2436,12 @@ mod live_tests {
         settings.audio_mic = std::env::var("AXT_LIVE_MIC").is_ok();
         settings.allow_sounds = false;
         settings.encoder = std::env::var("AXT_LIVE_ENCODER").unwrap_or_default();
+        // AXT_LIVE_APP=ffplay.exe: yalnız o uygulamanın sesi (süreç yakalama), ses sürekliliği testi için.
+        if let Ok(exe) = std::env::var("AXT_LIVE_APP") {
+            settings.audio_mode = "apps".into();
+            settings.audio_game = false;
+            settings.audio_apps = vec![crate::models::AppVolume { exe, volume: 100 }];
+        }
         let engine = Engine::for_test(settings);
         engine.start_replay().unwrap();
         thread::sleep(Duration::from_secs(14));
@@ -2214,6 +2450,14 @@ mod live_tests {
         let clip = engine.save_clip(6).expect("klip");
         println!("clip {} {:.2}s in {:?}", clip.path, clip.duration_secs, started.elapsed());
         assert!(clip.duration_secs > 4.5 && clip.duration_secs < 9.0, "süre {}", clip.duration_secs);
+        // Geçmiş aralık (PUBG maç sonu analizi): 12–4 sn önce, ~8 sn.
+        thread::sleep(Duration::from_secs(4));
+        let now = SystemTime::now();
+        let range = engine
+            .save_range(now - Duration::from_secs(12), now - Duration::from_secs(4), "aralık".into(), "kill".into(), String::new(), Some("PUBG: BATTLEGROUNDS"))
+            .expect("aralık klibi");
+        println!("range {} {:.2}s {}", range.path, range.duration_secs, range.game);
+        assert!(range.duration_secs > 6.5 && range.duration_secs < 9.5, "aralık süresi {}", range.duration_secs);
         engine.start_session().unwrap();
         thread::sleep(Duration::from_secs(5));
         engine.bookmark("test".into()).unwrap();
