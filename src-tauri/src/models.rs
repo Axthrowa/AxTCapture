@@ -58,6 +58,9 @@ pub struct Clip {
     /// Klip puanı (0-100); henüz ölçülmediyse boş.
     #[serde(default)]
     pub score: Option<f32>,
+    /// Depolama sıkıştırmasından geçti (ya da geçmesine gerek yok).
+    #[serde(default)]
+    pub compressed: bool,
     /// Paylaşım bağlantısı (kendi depolaman).
     #[serde(default)]
     pub share_url: String,
@@ -365,6 +368,9 @@ pub struct UserSettings {
     /// Güncelleme bildirimi (latest.json) adresi; boşsa güncelleme denetlenmez.
     #[serde(default)]
     pub update_url: String,
+    /// Bu kadar günden eski klipler gece yeniden kodlanır (0 = kapalı).
+    #[serde(default)]
+    pub compress_after_days: u32,
     /// Arayüz ölçeği (1.0 = %100).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
@@ -814,6 +820,7 @@ impl Default for UserSettings {
             link_hotkey: hot_link(),
             discord_presence_id: String::new(),
             update_url: String::new(),
+            compress_after_days: 0,
             ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),

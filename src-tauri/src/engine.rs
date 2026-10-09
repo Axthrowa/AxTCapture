@@ -702,6 +702,31 @@ impl Engine {
         Ok(())
     }
 
+    /// `days` günden eski, sıkıştırılmamış bir klibi yeniden kodlar. (başlık, kazanılan bayt) döner.
+    pub fn compress_one(&self, days: u32) -> Option<(String, u64)> {
+        let cutoff = Local::now() - chrono::Duration::days(days as i64);
+        let candidate = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| !c.compressed && !c.external && matches!(c.kind.as_str(), "clip" | "trim" | "session"))
+            .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).is_ok_and(|t| t < cutoff))
+            .find(|c| Path::new(&c.path).exists())
+            .cloned()?;
+        let result = crate::compress::recompress(Path::new(&candidate.path));
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let stored = clips.iter_mut().find(|c| c.id == candidate.id)?;
+        // Başarısız olsa da işaretle: aynı dosya her gece yeniden denenmesin.
+        stored.compressed = true;
+        if result.is_ok() {
+            stored.size_bytes = fs::metadata(&stored.path).map(|m| m.len()).unwrap_or(stored.size_bytes);
+        }
+        save_clips(&root, &clips);
+        result.ok().map(|saved| (candidate.title, saved))
+    }
+
     /// Klibi ölçüp puanlar; dosya yoksa ya da ffmpeg ölçemezse None.
     pub fn score_clip(&self, id: &str) -> Option<f32> {
         let clip = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).cloned()?;

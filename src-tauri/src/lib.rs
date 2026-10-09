@@ -4,6 +4,7 @@ mod av1;
 mod capture;
 mod cleanup;
 mod cloud;
+mod compress;
 mod devices;
 mod discord_rpc;
 mod editor;
@@ -1078,6 +1079,13 @@ pub fn run() {
                     let settings = engine.snapshot().settings;
                     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
                     engine.expire_shares();
+                    // Depolama sıkıştırma: gece ve oyun kapalıyken, dakikada en fazla bir klip.
+                    if !open && settings.compress_after_days > 0 && compress::night(chrono::Timelike::hour(&chrono::Local::now())) {
+                        if let Some((title, saved)) = engine.compress_one(settings.compress_after_days) {
+                            let _ = watcher.emit("notice", format!("Sıkıştırıldı: {title} ({} MB kazanıldı)", saved / 1_000_000));
+                            let _ = watcher.emit("library-changed", 0);
+                        }
+                    }
                     // Puanı olmayan eski klipleri oyun yokken azar azar ölç.
                     if !open && engine.score_backlog(4) > 0 {
                         let _ = watcher.emit("library-changed", 0);

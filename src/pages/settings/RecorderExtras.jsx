@@ -417,6 +417,19 @@ export function StoragePanel({ opt, setOpt }) {
           <span className="text-xs text-slate-400">GB</span>
         </div>
       </Row>
+      <Row title="Eski klipleri sıkıştır" text="Bu süreden eski klipler gece (02:00-07:00) ve oyun kapalıyken AV1 ya da HEVC ile yeniden kodlanır; genelde yarı yarıya yer kazandırır. Yeni dosya doğrulanmadan eskisi değiştirilmez. Harici klasörlerdeki videolara dokunulmaz.">
+        <select
+          value={String(opt.compressAfterDays ?? 0)}
+          onChange={(e) => setOpt({ compressAfterDays: Number(e.target.value) })}
+          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+        >
+          <option value="0">Kapalı</option>
+          <option value="14">14 günden eski</option>
+          <option value="30">30 günden eski</option>
+          <option value="60">60 günden eski</option>
+          <option value="90">90 günden eski</option>
+        </select>
+      </Row>
       <Row title="Harici kayıt klasörleri" text="OBS, ShadowPlay gibi kaydedicilerin klasörlerini bağla; videolar kopyalanmadan kütüphanede görünür. Alt klasör adı oyun adı sayılır. Kütüphaneden kaldırmak dosyayı silmez.">
         <div className="flex flex-col items-end gap-2">
           {linked.map((dir) => (
