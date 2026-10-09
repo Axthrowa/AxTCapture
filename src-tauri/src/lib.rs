@@ -21,6 +21,7 @@ mod people;
 mod record;
 mod rocket_league;
 mod scale;
+mod scoring;
 mod screen_detect;
 mod hud_detect;
 mod pubg_replay;
@@ -167,6 +168,17 @@ fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::Rep
 }
 
 fn finish_clip(engine: &Engine, clip: &Clip) {
+    if matches!(clip.kind.as_str(), "clip" | "trim") {
+        let id = clip.id.clone();
+        std::thread::spawn(move || {
+            affinity::pin_background();
+            if let Some(host) = HOST.get() {
+                if host.state::<Engine>().score_clip(&id).is_some() {
+                    let _ = host.emit("library-changed", 0);
+                }
+            }
+        });
+    }
     let settings = engine.snapshot().settings;
     if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
         av1::transcode_later(clip.path.clone());
@@ -1066,6 +1078,10 @@ pub fn run() {
                     let settings = engine.snapshot().settings;
                     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
                     engine.expire_shares();
+                    // Puanı olmayan eski klipleri oyun yokken azar azar ölç.
+                    if !open && engine.score_backlog(4) > 0 {
+                        let _ = watcher.emit("library-changed", 0);
+                    }
                     if !open {
                         // "Oyun kapanınca" yüklemeleri
                         let pending = cloud::take_pending();

@@ -55,6 +55,9 @@ pub struct Clip {
     /// Bağlı harici klasörden (OBS, ShadowPlay…) gelen dosya; silinince yalnızca kütüphaneden kalkar.
     #[serde(default)]
     pub external: bool,
+    /// Klip puanı (0-100); henüz ölçülmediyse boş.
+    #[serde(default)]
+    pub score: Option<f32>,
     /// Paylaşım bağlantısı (kendi depolaman).
     #[serde(default)]
     pub share_url: String,

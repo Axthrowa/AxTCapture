@@ -1,4 +1,4 @@
-# İmzalı sürüm üretir: kurulum dosyası, imzası, taşınabilir exe ve otomatik güncelleme için latest.json.
+﻿# İmzalı sürüm üretir: kurulum dosyası, imzası, taşınabilir exe ve otomatik güncelleme için latest.json.
 #
 #   powershell -File scripts\release.ps1 -BaseUrl "https://cdn.ornek.com/axt" -Notes "Yenilikler..."
 #

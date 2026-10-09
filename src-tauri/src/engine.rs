@@ -702,6 +702,33 @@ impl Engine {
         Ok(())
     }
 
+    /// Klibi ölçüp puanlar; dosya yoksa ya da ffmpeg ölçemezse None.
+    pub fn score_clip(&self, id: &str) -> Option<f32> {
+        let clip = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).cloned()?;
+        let signals = crate::scoring::analyze(Path::new(&clip.path))?;
+        let value = crate::scoring::score(&clip, signals);
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let stored = clips.iter_mut().find(|c| c.id == id)?;
+        stored.score = Some(value);
+        save_clips(&root, &clips);
+        Some(value)
+    }
+
+    /// Puanı olmayan en yeni `limit` klibi puanlar; puanlanan sayısını döner.
+    pub fn score_backlog(&self, limit: usize) -> usize {
+        let ids: Vec<String> = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| c.score.is_none() && matches!(c.kind.as_str(), "clip" | "trim") && Path::new(&c.path).exists())
+            .take(limit)
+            .map(|c| c.id.clone())
+            .collect();
+        ids.iter().filter(|id| self.score_clip(id).is_some()).count()
+    }
+
     pub fn rename_clip(&self, id: &str, title: String) -> Result<Clip, String> {
         let root = self.output_root();
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());

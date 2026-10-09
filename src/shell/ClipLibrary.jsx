@@ -8,6 +8,7 @@ import { releaseVideo } from './eventMarkers';
 
 const SORTS = [
   ['date', 'Tarih'],
+  ['score', 'Puan'],
   ['duration', 'Süre'],
   ['size', 'Boyut'],
   ['game', 'Oyun'],
@@ -217,11 +218,44 @@ export function matchesSearch(clip, search) {
 function sortClips(list, sort) {
   const by = {
     date: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+    score: (a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.createdAt || 0) - (a.createdAt || 0),
     duration: (a, b) => (b.duration || 0) - (a.duration || 0),
     size: (a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0),
     game: (a, b) => String(a.game || '').localeCompare(String(b.game || ''), 'tr') || (b.createdAt || 0) - (a.createdAt || 0),
   }[sort] || (() => 0);
   return [...list].sort(by);
+}
+
+// Bugün alınan, puanı en yüksek 5 klip (olay sayısı + ses tepesi + hareket).
+function TopToday({ clips, onOpen }) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const best = clips
+    .filter((c) => c.score != null && (c.createdAt || 0) >= start.getTime())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  if (best.length < 2) return null;
+  return (
+    <div className="mb-6">
+      <div className="flex items-center gap-2 mb-2">
+        <Sparkles className="w-4 h-4 text-lime-400" />
+        <h2 className="text-[13px] font-bold text-white">Günün en iyi {best.length} klibi</h2>
+        <span className="text-[11px] text-white/40">olaylar, ses ve hareket yoğunluğuna göre</span>
+      </div>
+      <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+        {best.map((clip, i) => (
+          <button key={clip.id} onClick={() => onOpen(clip)} className="group text-left">
+            <div className="relative aspect-video rounded-xl overflow-hidden bg-white/5 ring-1 ring-white/5 group-hover:ring-lime-400/50">
+              {clip.thumbnailUrl && <img src={clip.thumbnailUrl} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" />}
+              <span className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/75 text-[12px] font-black text-lime-300 flex items-center justify-center">{i + 1}</span>
+              <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-lime-400 text-[11px] font-bold text-black">{Math.round(clip.score)}</span>
+            </div>
+            <p className="mt-1 text-[12px] font-semibold text-white truncate">{clip.title}</p>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function BulkBar({ count, total, onAll, onClear, actions }) {
@@ -453,6 +487,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
           </>
         )}
       </div>
+      {!children && !selecting && <TopToday clips={clips} onOpen={onOpen} />}
       {children || (shown.length === 0 ? (
         <div className="py-24 text-center text-white/40 text-sm">
           {empty || 'Henüz klip yok. Oyundayken klip kısayoluna bas.'}
