@@ -75,6 +75,20 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           <input type="checkbox" className="mt-0.5" checked={opt.matchSummary !== false} onChange={(e) => setOpt({ matchSummary: e.target.checked })} />
           <span>Maç sonu özet videosu: maçın kliplerini tek videoda birleştir ve “Maç özetin hazır” bildirimi göster.</span>
         </label>
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <span>Otomatik düzenleme:</span>
+          <select
+            value={opt.autoEdit || ''}
+            onChange={(e) => setOpt({ autoEdit: e.target.value })}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+          >
+            <option value="">Kapalı</option>
+            <option value="slowmo">Kill anında ağır çekim</option>
+            <option value="zoom">Kill anında yakınlaştırma</option>
+            <option value="slowmo_zoom">Ağır çekim + yakınlaştırma</option>
+          </select>
+          <span className="text-slate-500">Otomatik kliplerin düzenlenmiş kopyası ayrıca kaydedilir; asıl klip olduğu gibi kalır.</span>
+        </label>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <Card title="Counter-Strike 2" method="Resmi GSI" ok={/dinleniyor|cs2/i.test(gsi)} events="Öldürme, kafadan vuruş, 2K/3K/4K, ace, clutch, asist, ölüm">

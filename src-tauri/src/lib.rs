@@ -1,5 +1,6 @@
 mod audio_mix;
 mod affinity;
+mod autoedit;
 mod av1;
 mod capture;
 mod cleanup;
@@ -168,7 +169,32 @@ fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::Rep
     saved
 }
 
+/// Otomatik klibe seçili düzenleme şablonunu uygular; düzenlenmiş kopya ayrı klip olur.
+fn auto_edit(clip: &Clip) {
+    if clip.kind != "clip" || clip.markers.is_empty() || matches!(clip.event_type.as_str(), "manual" | "replay" | "") {
+        return;
+    }
+    let id = clip.id.clone();
+    std::thread::spawn(move || {
+        affinity::pin_background();
+        let Some(host) = HOST.get() else { return };
+        let engine = host.state::<Engine>();
+        match engine.auto_edit_clip(&id) {
+            Ok(Some(edited)) => {
+                finish_clip(&engine, &edited);
+                let _ = host.emit("clip-saved", &edited);
+                let _ = host.emit("notice", format!("Otomatik düzenlendi: {}", edited.title));
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("[düzenleme] {error}"),
+        }
+    });
+}
+
 fn finish_clip(engine: &Engine, clip: &Clip) {
+    if clip.detail != "Otomatik düzenleme" {
+        auto_edit(clip);
+    }
     if matches!(clip.kind.as_str(), "clip" | "trim") {
         let id = clip.id.clone();
         std::thread::spawn(move || {

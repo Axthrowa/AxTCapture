@@ -702,6 +702,35 @@ impl Engine {
         Ok(())
     }
 
+    /// Ayarlı şablon varsa klibin düzenlenmiş kopyasını üretip kütüphaneye ekler.
+    pub fn auto_edit_clip(&self, id: &str) -> Result<Option<Clip>, String> {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(look) = crate::autoedit::template(&settings.auto_edit) else { return Ok(None) };
+        let source = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).cloned().ok_or("Kayıt bulunamadı.")?;
+        let duration = if source.duration_secs > 0.0 { source.duration_secs } else { capture::probe_duration(Path::new(&source.path)).unwrap_or(0.0) };
+        let new_id = new_id();
+        let output = clips_dir(&settings, &self.output_root()).join(format!("{new_id}.mp4"));
+        if crate::autoedit::render(Path::new(&source.path), &output, &source.markers, duration, look).is_err() {
+            return Ok(None);
+        }
+        let clip = Clip {
+            id: new_id,
+            title: format!("{} · düzenlendi", source.title),
+            game: source.game.clone(),
+            map: source.map.clone(),
+            path: output.to_string_lossy().to_string(),
+            created_at: Local::now().to_rfc3339(),
+            kind: "clip".into(),
+            duration_secs: capture::probe_duration(&output).unwrap_or(0.0),
+            event_type: source.event_type.clone(),
+            detail: "Otomatik düzenleme".into(),
+            people: source.people.clone(),
+            hashtags: source.hashtags.clone(),
+            ..Default::default()
+        };
+        Ok(Some(self.push_clip(clip)))
+    }
+
     /// `days` günden eski, sıkıştırılmamış bir klibi yeniden kodlar. (başlık, kazanılan bayt) döner.
     pub fn compress_one(&self, days: u32) -> Option<(String, u64)> {
         let cutoff = Local::now() - chrono::Duration::days(days as i64);

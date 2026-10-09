@@ -371,6 +371,9 @@ pub struct UserSettings {
     /// Bu kadar günden eski klipler gece yeniden kodlanır (0 = kapalı).
     #[serde(default)]
     pub compress_after_days: u32,
+    /// Otomatik kliplere uygulanan düzenleme şablonu: "" | "slowmo" | "zoom" | "slowmo_zoom".
+    #[serde(default)]
+    pub auto_edit: String,
     /// Arayüz ölçeği (1.0 = %100).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
@@ -821,6 +824,7 @@ impl Default for UserSettings {
             discord_presence_id: String::new(),
             update_url: String::new(),
             compress_after_days: 0,
+            auto_edit: String::new(),
             ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),
