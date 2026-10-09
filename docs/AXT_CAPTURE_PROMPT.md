@@ -31,7 +31,7 @@ Sen deneyimli bir masaüstü uygulama geliştiricisisin (Rust, Tauri 2, React 18
 
 Önemli dosyalar:
 
-- `src-tauri/src/engine.rs` — durum, klip kütüphanesi, tampon/oturum yönetimi
+- `src-tauri/src/engine/` — durum, klip kütüphanesi, tampon/oturum yönetimi
 - `src-tauri/src/capture.rs` — ffmpeg yakalama hattı, segmentler, küçük resim/süre
 - `src-tauri/src/audio_mix.rs` — süreç bazlı oyun sesi, Discord, masaüstü, mikrofon
 - `src-tauri/src/telemetry.rs`, `games.rs` — CS2/Dota 2 GSI, LoL Live Client, pencere tabanlı oyun algılama
