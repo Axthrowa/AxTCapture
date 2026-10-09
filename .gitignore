@@ -28,3 +28,7 @@ cikti/
 *.tgz
 data/clips/
 data/*_index.json
+
+# Signing keys never go in git
+*.key
+*.key.password

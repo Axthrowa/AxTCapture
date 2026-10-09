@@ -855,6 +855,36 @@ fn exclude_from_capture(window: &tauri::WebviewWindow) {
     }
 }
 
+fn updater(app: &tauri::AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let url = app.state::<Engine>().snapshot().settings.update_url.trim().to_string();
+    if url.is_empty() {
+        return Err("Güncelleme adresi ayarlanmadı (Ayarlar → Güncellemeler).".into());
+    }
+    let url = tauri::Url::parse(&url).map_err(|e| format!("Güncelleme adresi geçersiz: {e}"))?;
+    app.updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Yeni sürüm varsa numarasını döner.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let update = updater(&app)?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| u.version))
+}
+
+/// Yeni sürümü indirir (imzası doğrulanır), kurar ve uygulamayı yeniden başlatır.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let update = updater(&app)?.check().await.map_err(|e| e.to_string())?.ok_or("Zaten en güncel sürüm.")?;
+    let _ = app.state::<Engine>().stop();
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart();
+}
+
 #[tauri::command]
 fn hide_overlay(app: tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("overlay") {
@@ -892,6 +922,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Engine::new())
         .setup(|app| {
             let _ = HOST.set(app.handle().clone());
@@ -943,6 +974,15 @@ pub fn run() {
                             let _ = pubg.emit("notice", format!("Maç sonu klibi: {}", clip.title));
                         }
                     }
+                }
+            });
+            // Açılıştan biraz sonra güncelleme var mı bak; varsa yalnızca haber ver.
+            let update_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                if let Ok(Some(version)) = check_update(update_app.clone()).await {
+                    let _ = update_app.emit("update-available", &version);
+                    let _ = update_app.emit("notice", format!("AxT Capture {version} hazır. Ayarlar → Güncellemeler'den kurabilirsin."));
                 }
             });
             // Discord Rich Presence: oyun açıkken "CS2 oynuyor · bu oturumda N klip".
@@ -1167,6 +1207,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            check_update,
+            install_update,
             hide_overlay,
             copy_text,
             list_windows,

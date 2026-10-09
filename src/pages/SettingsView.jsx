@@ -89,6 +89,50 @@ function Select({ value, onChange, options }) {
   );
 }
 
+// Güncelleme: adres kaydedildikten sonra denetlenir; kurulum imza doğrulamasıyla yapılır.
+function UpdateRow({ url, onUrl }) {
+  const [state, setState] = useState({ text: '', version: '', busy: false });
+  const check = async () => {
+    setState({ text: 'Denetleniyor…', version: '', busy: true });
+    try {
+      const version = await call('check_update');
+      setState({ text: version ? `Yeni sürüm hazır: ${version}` : 'En güncel sürümü kullanıyorsun.', version: version || '', busy: false });
+    } catch (e) {
+      setState({ text: String(e), version: '', busy: false });
+    }
+  };
+  const install = async () => {
+    setState((s) => ({ ...s, text: 'İndiriliyor ve kuruluyor… Uygulama yeniden başlayacak.', busy: true }));
+    try {
+      await call('install_update');
+    } catch (e) {
+      setState((s) => ({ ...s, text: String(e), busy: false }));
+    }
+  };
+  return (
+    <Row
+      title="Güncellemeler"
+      text="Yeni sürümlerin yayınlandığı latest.json adresi (scripts/release.ps1 üretir). Adresi değiştirdiysen önce ayarları kaydet. Uygulama açılışta da denetler ve yeni sürüm varsa haber verir."
+    >
+      <div className="flex w-80 flex-col items-end gap-2">
+        <input
+          value={url || ''}
+          onChange={(e) => onUrl(e.target.value.trim())}
+          placeholder="https://…/latest.json"
+          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+        />
+        <div className="flex gap-2">
+          <button disabled={state.busy} onClick={check} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Denetle</button>
+          {state.version && (
+            <button disabled={state.busy} onClick={install} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">Kur ve yeniden başlat</button>
+          )}
+        </div>
+        {state.text && <p className="max-w-xs text-right text-[11px] text-slate-400">{state.text}</p>}
+      </div>
+    </Row>
+  );
+}
+
 export default function SettingsView({ config, gpu, onSaveConfig }) {
   const [section, setSection] = useState('hotkeys');
   const [saving, setSaving] = useState(false);
@@ -724,6 +768,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Start Minimized" text="Start in the background without opening the main window."><Check checked={opt.startMinimized} onChange={(startMinimized) => setOpt({ startMinimized })} /></Row>
             <Row title="Automatically Focus" text="Show the app when you exit your game."><Check checked={opt.focusOnExit} onChange={(focusOnExit) => setOpt({ focusOnExit })} /></Row>
             <Row title="Quit on Close" text="Quit when the main window closes instead of staying in the tray."><Check checked={opt.quitOnClose} onChange={(quitOnClose) => setOpt({ quitOnClose })} /></Row>
+            <UpdateRow url={opt.updateUrl} onUrl={(updateUrl) => setOpt({ updateUrl })} />
             <Row title="Disable Windows Game Mode" text="Windows Oyun Modu bazı sistemlerde kayıtta takılmaya yol açar. Kaydedince Windows ayarı değişir; kapatınca geri açılır.">
               <Check checked={opt.disableGameMode} onChange={(disableGameMode) => setOpt({ disableGameMode })} />
             </Row>

@@ -359,6 +359,9 @@ pub struct UserSettings {
     /// Discord Rich Presence için Discord Developer Portal'daki uygulamanın Client ID'si (boş = kapalı).
     #[serde(default)]
     pub discord_presence_id: String,
+    /// Güncelleme bildirimi (latest.json) adresi; boşsa güncelleme denetlenmez.
+    #[serde(default)]
+    pub update_url: String,
     /// Arayüz ölçeği (1.0 = %100).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
@@ -807,6 +810,7 @@ impl Default for UserSettings {
             overlay_hotkey: hot_overlay(),
             link_hotkey: hot_link(),
             discord_presence_id: String::new(),
+            update_url: String::new(),
             ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),
