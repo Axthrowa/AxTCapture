@@ -1736,6 +1736,8 @@ fn capture_worker(
     let mut user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let dir = buffer_dir(&user, &root);
     let _ = fs::create_dir_all(&dir);
+    // Önceki çalıştırma oturum kaydederken çöktüyse kalan segmentlerden oturumu kurtar.
+    recover_session(&dir, &settings, &clips, &root);
     clear_dir(&dir);
     with_live(&live, |state| {
         state.mode = "replay".into();
@@ -1804,6 +1806,7 @@ fn capture_worker(
                         let mark = Bookmark { label, seconds: state.started.elapsed().as_secs_f64() };
                         with_live(&live, |s| s.bookmarks.push(mark.clone()));
                         state.bookmarks.push(mark);
+                        write_session_marker(&dir, state, &game);
                     }
                 }
                 Ok(Cmd::SessionStart) => {
@@ -1819,6 +1822,9 @@ fn capture_worker(
                             None => (generation + 1, 0),
                         };
                         session = Some(SessionState { start, started: Instant::now(), bookmarks: Vec::new() });
+                        if let Some(state) = session.as_ref() {
+                            write_session_marker(&dir, state, &game);
+                        }
                         let name = game.clone();
                         with_live(&live, |s| {
                             s.mode = "session".into();
@@ -1939,6 +1945,9 @@ fn capture_worker(
                     let wants_session = user.profile(&target.game).is_some_and(|pr| pr.recording_mode == "session");
                     if wants_session && session.is_none() && closing.is_none() {
                         session = Some(SessionState { start: (generation, 0), started: Instant::now(), bookmarks: Vec::new() });
+                        if let Some(state) = session.as_ref() {
+                            write_session_marker(&dir, state, &game);
+                        }
                         auto_session = true;
                         with_live(&live, |s| {
                             s.mode = "session".into();
@@ -2125,6 +2134,7 @@ fn capture_worker(
         }
         if let Some(close) = finished {
             finish_session(&segs, close.state, close.end, &game, &settings, &clips, &live, &root);
+            remove_session_marker(&dir);
         }
 
         // Tampon sınırı: oturum ve bekleyen klip parçalarına dokunma.
@@ -2187,6 +2197,7 @@ fn capture_worker(
     if let Some(state) = session.take() {
         finish_session(&segs, state, None, &game, &settings, &clips, &live, &root);
     }
+    remove_session_marker(&dir);
     clear_dir(&dir);
     with_live(&live, |s| {
         s.mode = "idle".into();
@@ -2347,6 +2358,75 @@ fn finish_session(
             s.message = format!("Oturum kaydedilemedi: {error}");
         }),
     }
+}
+
+/// Süren oturum kaydının izi: uygulama çökerse bir sonraki açılışta segmentlerden kurtarılır.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionMarker {
+    start: (u32, u32),
+    game: String,
+    started_at: String,
+    bookmarks: Vec<Bookmark>,
+}
+
+fn session_marker(dir: &Path) -> PathBuf {
+    dir.join("session.json")
+}
+
+fn write_session_marker(dir: &Path, state: &SessionState, game: &str) {
+    let started = chrono::Duration::from_std(state.started.elapsed()).unwrap_or_default();
+    let marker = SessionMarker {
+        start: state.start,
+        game: game.to_string(),
+        started_at: (Local::now() - started).to_rfc3339(),
+        bookmarks: state.bookmarks.clone(),
+    };
+    if let Ok(text) = serde_json::to_string(&marker) {
+        let _ = fs::write(session_marker(dir), text);
+    }
+}
+
+fn remove_session_marker(dir: &Path) {
+    let _ = fs::remove_file(session_marker(dir));
+}
+
+/// Çökmeden kalan oturumu dışa aktarır. Son segment yarım yazılmış olabilir; dışa aktarma
+/// başarısız olursa onsuz yeniden denenir.
+fn recover_session(dir: &Path, settings: &Mutex<UserSettings>, clips: &Mutex<Vec<Clip>>, root: &Path) -> Option<Clip> {
+    let marker: SessionMarker = serde_json::from_str(&fs::read_to_string(session_marker(dir)).ok()?).ok()?;
+    remove_session_marker(dir);
+    let mut files: Vec<Segment> = capture::list_segments(dir).into_iter().filter(|s| s.key() >= marker.start).collect();
+    let user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let id = new_id();
+    let output = clips_dir(&user, root).join(format!("{id}.mp4"));
+    let mut result = capture::export(&files, &output, None);
+    if result.is_err() && files.len() > 1 {
+        files.pop();
+        result = capture::export(&files, &output, None);
+    }
+    let duration = result.ok()?;
+    let clip = Clip {
+        id,
+        title: format!("{} oturum (kurtarıldı)", marker.game),
+        game: marker.game,
+        path: output.to_string_lossy().to_string(),
+        created_at: marker.started_at,
+        kind: "session".into(),
+        duration_secs: duration,
+        markers: marker
+            .bookmarks
+            .iter()
+            .map(|b| Marker { seconds: b.seconds, kind: "bookmark".into(), label: b.label.clone() })
+            .collect(),
+        bookmarks: marker.bookmarks,
+        event_type: "session".into(),
+        ..Default::default()
+    };
+    let stored = store_clip(settings, clips, root, clip);
+    crate::emit("clip-saved", &stored);
+    crate::emit("notice", format!("Yarıda kalan oturum kurtarıldı: {}", stored.title));
+    Some(stored)
 }
 
 /// Dosyayı Windows Geri Dönüşüm Kutusu'na taşır; başarısız olursa kalıcı siler.
@@ -2588,6 +2668,40 @@ mod live_tests {
                 match_jobs: Mutex::new(Vec::new()),
             }
         }
+    }
+
+    /// Oturum kaydederken çöken uygulamanın segmentleri bir sonraki açılışta tek dosyaya döner.
+    #[test]
+    fn crashed_session_is_recovered_from_segments() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("axt-recover-{}", new_id()));
+        let dir = root.join("buffer");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(root.join("clips")).unwrap();
+        for index in 1..=3 {
+            let status = Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+                .arg(dir.join(format!("g0001_{index:06}.mkv")))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let state = SessionState { start: (1, 1), started: Instant::now(), bookmarks: vec![Bookmark { label: "an".into(), seconds: 1.0 }] };
+        write_session_marker(&dir, &state, "Counter-Strike 2");
+        let mut user = UserSettings::default();
+        user.output_dir = root.to_string_lossy().to_string();
+        let settings = Mutex::new(user);
+        let clips = Mutex::new(Vec::new());
+        let clip = recover_session(&dir, &settings, &clips, &root).expect("kurtarılmalı");
+        assert_eq!(clip.title, "Counter-Strike 2 oturum (kurtarıldı)");
+        assert!(clip.duration_secs > 5.0, "süre {}", clip.duration_secs);
+        assert_eq!(clip.markers.len(), 1);
+        assert!(!session_marker(&dir).exists());
+        // İz silindiği için ikinci açılış bir şey kurtarmaz.
+        assert!(recover_session(&dir, &settings, &clips, &root).is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
