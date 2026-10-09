@@ -1,11 +1,58 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CircleDashed, FlaskConical, GraduationCap, Wrench } from 'lucide-react';
-import { call } from '../../lib/desktop';
+import { CheckCircle2, CircleDashed, FlaskConical, GraduationCap, Wrench, Download, Upload } from 'lucide-react';
+import { call, fileUrl } from '../../lib/desktop';
 
 const isPubg = (game) => /pubg|battlegrounds/i.test(game || '');
 
 /** Battlefield 6'da öldürme simgesi nişangahın altında çıkar; öğretirken önerilen bölge. */
 export const BF6_PRESET = { game: 'Battlefield 6', region: [0.4, 0.5, 0.2, 0.12], label: 'BF6 öldürme', event: 'kill' };
+
+// Resmi verisi olmayan oyunlar: kendi öldürme bildiriminin genelde çıktığı bölge (öğretirken düzeltilebilir).
+// Oyun adları games.rs'deki algılanan adlarla aynı olmalı.
+const TEACH_PRESETS = [
+  { ...BF6_PRESET, hint: 'Öldürme simgesi nişangahın altında çıkar.' },
+  { game: 'VALORANT', region: [0.42, 0.74, 0.16, 0.1], label: 'VALORANT öldürme', event: 'kill', hint: 'Öldürünce yetenek çubuğunun üstünde kafatası simgeleri belirir.' },
+  { game: 'Apex Legends', region: [0.38, 0.6, 0.24, 0.08], label: 'Apex öldürme', event: 'kill', hint: 'Nişangahın altında “ELIMINATED / KNOCKED DOWN” yazısı.' },
+  { game: 'Fortnite', region: [0.35, 0.66, 0.3, 0.08], label: 'Fortnite eleme', event: 'kill', hint: 'Ekranın alt ortasında “ELIMINATED” ve oyuncu adı.' },
+  { game: 'Overwatch 2', region: [0.38, 0.62, 0.24, 0.07], label: 'Overwatch eleme', event: 'kill', hint: 'Nişangahın altında “ELIMINATED” ve oyuncu adı.' },
+  { game: 'Rainbow Six Siege', region: [0.55, 0.42, 0.2, 0.12], label: 'R6 öldürme', event: 'kill', hint: 'Nişangahın sağında “+100 ENEMY KILLED” puan yazısı.' },
+];
+
+// Paylaşılabilir tetikleyici paketi: ayarlar + şablon görüntüleri tek bir JSON dosyasında.
+async function exportPack(triggers) {
+  const items = [];
+  for (const t of triggers) {
+    const blob = await fetch(fileUrl(t.template)).then((r) => r.blob());
+    const data = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+      reader.readAsDataURL(blob);
+    });
+    const { id, template, ...rest } = t;
+    items.push({ ...rest, templatePng: data });
+  }
+  const pack = { kind: 'axt-trigger-pack', version: 1, triggers: items };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `axt-tetikleyiciler-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+async function importPack(file) {
+  const pack = JSON.parse(await file.text());
+  if (pack?.kind !== 'axt-trigger-pack' || !Array.isArray(pack.triggers)) throw new Error('Bu bir AxT tetikleyici paketi değil.');
+  const added = [];
+  for (const t of pack.triggers) {
+    const bytes = Array.from(Uint8Array.from(atob(t.templatePng || ''), (c) => c.charCodeAt(0)));
+    if (!bytes.length) continue;
+    const template = await call('save_screen_template', { bytes });
+    const { templatePng, ...rest } = t;
+    added.push({ ...rest, id: `t${Date.now()}${added.length}`, template, enabled: rest.enabled !== false });
+  }
+  return added;
+}
 
 function Card({ title, method, ok, events, children }) {
   return (
@@ -35,7 +82,8 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
   }, []);
 
   const pubgClips = (snap?.clips || []).filter((c) => c.kind !== 'screenshot' && isPubg(c.game)).slice(0, 40);
-  const bf6Taught = (opt.screenTriggers || []).some((t) => /battlefield 6/i.test(t.game) && t.enabled !== false);
+  const taught = (game) => (opt.screenTriggers || []).some((t) => t.game.toLowerCase() === game.toLowerCase() && t.enabled !== false);
+  const [packNote, setPackNote] = useState('');
   const gsi = snap?.gsi || '';
 
   const tryClip = async () => {
@@ -142,14 +190,50 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           {result && <p className="text-[11px] text-slate-300">{result}</p>}
         </Card>
 
-        <Card title="Battlefield 6" method={bf6Taught ? 'Öğretildi' : 'Bir kez öğret'} ok={bf6Taught} events="Öldürme (öğrettiğin bildirim)">
-          <p className="text-[11px] text-slate-500">
-            BF6'nın resmi verisi yok. Öldürme simgesi ekrandayken F7 ile ekran görüntüsü al, sonra “Öğret”e bas ve simgenin bölgesini düzelt.
-          </p>
-          <button onClick={() => onTeach?.(BF6_PRESET)} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">
-            <GraduationCap className="w-3.5 h-3.5" /> Öğret
-          </button>
-        </Card>
+        {TEACH_PRESETS.map(({ hint, ...preset }) => (
+          <Card key={preset.game} title={preset.game} method={taught(preset.game) ? 'Öğretildi' : 'Bir kez öğret'} ok={taught(preset.game)} events="Öldürme (öğrettiğin bildirim)">
+            <p className="text-[11px] text-slate-500">
+              Resmi verisi yok. {hint} Bildirim ekrandayken F7 ile ekran görüntüsü al, “Öğret”e bas ve bölgeyi bildirime göre düzelt.
+            </p>
+            <button onClick={() => onTeach?.(preset)} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">
+              <GraduationCap className="w-3.5 h-3.5" /> Öğret
+            </button>
+          </Card>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <div className="mr-auto">
+          <div className="text-xs font-bold text-white">Tetikleyici paketleri</div>
+          <p className="text-[11px] text-slate-400">Öğrettiğin tetikleyicileri arkadaşlarınla paylaş ya da onlarınkini içe aktar (şablon görüntüleri dahil).</p>
+        </div>
+        <button
+          disabled={!(opt.screenTriggers || []).length}
+          onClick={() => exportPack(opt.screenTriggers || []).then(() => setPackNote('Paket indirildi')).catch((e) => setPackNote(String(e)))}
+          className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+        >
+          <Download className="w-3.5 h-3.5" /> Dışa aktar
+        </button>
+        <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white">
+          <Upload className="w-3.5 h-3.5" /> İçe aktar
+          <input
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const added = await importPack(file);
+                setOpt({ screenTriggers: [...(opt.screenTriggers || []), ...added] });
+                setPackNote(`${added.length} tetikleyici eklendi. Kaydetmeyi unutma.`);
+              } catch (err) {
+                setPackNote(String(err.message || err));
+              }
+            }}
+          />
+        </label>
+        {packNote && <p className="w-full text-right text-[11px] text-slate-400">{packNote}</p>}
       </div>
     </div>
   );

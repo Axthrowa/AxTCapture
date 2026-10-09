@@ -472,6 +472,19 @@ async fn make_screen_template(app: tauri::AppHandle, image: String, region: Vec<
     .map_err(|e| e.to_string())?
 }
 
+/// İçe aktarılan tetikleyici paketindeki şablon görüntüsünü kaydeder.
+#[tauri::command]
+fn save_screen_template(state: State<Engine>, bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.len() < 8 || &bytes[1..4] != b"PNG" {
+        return Err("Şablon PNG değil.".into());
+    }
+    let root = std::path::PathBuf::from(state.snapshot().settings.output_dir).join("templates");
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let out = root.join(format!("sablon-{}-{}.png", chrono::Local::now().timestamp_millis(), bytes.len()));
+    std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
+    Ok(out.to_string_lossy().to_string())
+}
+
 /// Arayüz ölçeği: webview yakınlaştırması (tuval, video ve metin birlikte büyür).
 fn apply_ui_scale(app: &tauri::AppHandle, scale: f32) {
     if let Some(window) = app.get_webview_window("main") {
@@ -1308,6 +1321,7 @@ pub fn run() {
             list_audio_apps,
             rescan_linked,
             make_screen_template,
+            save_screen_template,
             test_screen_trigger,
             share_clip,
             refresh_share_link,
