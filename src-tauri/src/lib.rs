@@ -684,7 +684,7 @@ fn bind_shortcuts(app: &tauri::AppHandle) {
     }
     for (key, fallback, action) in [
         (&settings.game_switch_hotkey, Code::F6, Action::GameSwitch),
-        (&settings.overlay_hotkey, Code::KeyZ, Action::Overlay),
+        (&settings.overlay_hotkey, Code::KeyX, Action::Overlay),
         (&settings.link_hotkey, Code::F8, Action::Link),
     ] {
         if key.trim().is_empty() {

@@ -6,10 +6,15 @@
 # oraya yükle; uygulamada Ayarlar → Windows → Güncellemeler alanına "<BaseUrl>/latest.json" yaz.
 # İmza anahtarı: %USERPROFILE%\.tauri\axtcapture.key (depoya girmez, yedekle; kaybolursa eski
 # sürümler yeni güncellemeleri kabul etmez).
+#
+# Kod imzası (SmartScreen uyarısını kaldırır): bir kod imzalama sertifikası Windows sertifika
+# deposuna kurulduktan sonra parmak izini -CertThumbprint ile ver. Verilmezse exe imzasız kalır.
 param(
-    [Parameter(Mandatory = $true)][string]$BaseUrl,
+    [string]$BaseUrl = "",
     [string]$Notes = "",
-    [string]$KeyPath = "$env:USERPROFILE\.tauri\axtcapture.key"
+    [string]$KeyPath = "$env:USERPROFILE\.tauri\axtcapture.key",
+    [string]$CertThumbprint = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,13 +24,21 @@ if (-not (Test-Path $KeyPath)) { throw "İmza anahtarı bulunamadı: $KeyPath" }
 
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $KeyPath -Raw
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+$bundle = @{ createUpdaterArtifacts = $true }
+if ($CertThumbprint) {
+    $bundle.windows = @{ certificateThumbprint = $CertThumbprint; digestAlgorithm = "sha256"; timestampUrl = $TimestampUrl }
+}
+$override = Join-Path $env:TEMP "axt-release-config.json"
+@{ bundle = $bundle } | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii $override
 Push-Location $root
 try {
-    npx tauri build --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'
+    npx tauri build --config $override
     if ($LASTEXITCODE -ne 0) { throw "Derleme başarısız." }
 } finally {
     Pop-Location
+    Remove-Item $override -ErrorAction SilentlyContinue
 }
+if (-not $CertThumbprint) { Write-Warning "Kod imzası yok: Windows SmartScreen ilk açılışta uyarı gösterebilir." }
 
 $nsis = Join-Path $root "src-tauri\target\release\bundle\nsis"
 $setup = Get-ChildItem $nsis -Filter "*_${version}_x64-setup.exe" | Select-Object -First 1
@@ -36,6 +49,11 @@ Copy-Item $setup.FullName $out -Force
 Copy-Item $sig.FullName $out -Force
 Copy-Item (Join-Path $root "src-tauri\target\release\axt-capture.exe") (Join-Path $out "AxT Capture $version (tasinabilir).exe") -Force
 
+if (-not $BaseUrl) {
+    Write-Warning "-BaseUrl verilmedi: latest.json yazılmadı. Dosyaları yükleyeceğin adresle betiği yeniden çalıştır."
+    Write-Host "Hazır: $out"
+    return
+}
 $name = [Uri]::EscapeDataString($setup.Name)
 $manifest = [ordered]@{
     version   = $version

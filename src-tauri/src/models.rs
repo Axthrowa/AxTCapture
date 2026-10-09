@@ -658,7 +658,7 @@ fn voice_phrase() -> String {
 }
 
 fn hot_overlay() -> String {
-    "Alt+Z".into()
+    "Alt+X".into()
 }
 
 fn hot_link() -> String {

@@ -1,6 +1,6 @@
 [package]
 name = "axt-capture"
-version = "2.4.2"
+version = "2.5.0"
 description = "Oyun penceresi klip kaydı"
 authors = ["Axthrowa"]
 edition = "2021"
