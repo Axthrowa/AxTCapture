@@ -1,357 +1,459 @@
-import { useEffect, useState } from "react";
-import Navbar from "../client/src/components/Navbar";
-import Sidebar from "../client/src/components/Sidebar";
-import LibraryView from "../client/src/pages/LibraryView";
-import ReviewView from "../client/src/pages/ReviewView";
-import MatchesView from "../client/src/pages/MatchesView";
-import MontageView from "../client/src/pages/MontageView";
-import SettingsView from "../client/src/pages/SettingsView";
-import GamesView from "../client/src/pages/GamesView";
-import ScreenshotsView from "../client/src/pages/ScreenshotsView";
-import FullSessionView from "../client/src/pages/FullSessionView";
-import VideoEditorView from "../client/src/pages/VideoEditorView";
-import { api, isDesktop, listWindows, mediaUrl, onEvent, snapshot } from "./api";
-
-function present(clip) {
-  if (!clip) return null;
-  const url = mediaUrl(clip.path);
-  return {
-    ...clip,
-    videoUrl: url,
-    thumbnailUrl: clip.kind === "screenshot" ? url : "",
-    url,
-    duration: clip.durationSecs || clip.duration || 0,
-    fileSize: 0,
-    notes: clip.coachNote || "",
-  };
-}
-
-function toConfig(settings = {}) {
-  const encoder = settings.useAv1 ? "av1_nvenc" : "h264_nvenc";
-  const bitrate = `${settings.bitrateMbps || 30}M`;
-  return {
-    video: {
-      resolution: settings.resolution || "1920x1080",
-      fps: settings.fps || 60,
-      encoder,
-      cq: settings.cq || 23,
-    },
-    session: {
-      resolution: settings.resolution || "1920x1080",
-      fps: settings.fps || 60,
-      bitrate,
-      encoder,
-      cq: settings.cq || 23,
-    },
-    buffer: {
-      durationSeconds: settings.bufferSeconds || 60,
-      preRollSeconds: settings.preRollSeconds || 15,
-      postRollSeconds: settings.postRollSeconds || 5,
-    },
-    capture: { monitorId: "primary" },
-    autoCapture: {
-      cs2: {
-        enabled: true,
-        kill: settings.autoKill !== false,
-        death: settings.autoDeath !== false,
-        assist: settings.autoAssist !== false,
-        ace: settings.autoAce !== false,
-      },
-      lol: {
-        enabled: true,
-        kill: settings.autoKill !== false,
-        death: settings.autoDeath !== false,
-        dragon: true,
-        baron: true,
-        ace: settings.autoAce !== false,
-      },
-    },
-    clipOptions: {
-      ...settings,
-      clipSeconds: settings.clipSeconds || 30,
-      showCursor: settings.captureCursor !== false,
-      forceWindow: !!settings.forceWindowCapture,
-      watermark: !!settings.watermark,
-      watermarkPosition: settings.watermarkPosition || "bottom-right",
-      launchOnStartup: !!settings.launchOnStartup,
-      clipSound: settings.clipSound !== false,
-      outputDir: settings.outputDir || "",
-      storageGb: settings.cleanupGb || 15,
-      storageDays: settings.cleanupDays || 30,
-      cleanupEnabled: settings.cleanupEnabled !== false,
-      onlySessions: !!settings.onlyDeleteSessions,
-      shotHotkey: settings.shotHotkey || "F7",
-      clipHotkey: settings.clipHotkey || "F8",
-      sessionHotkey: settings.sessionHotkey || "F9",
-      markHotkey: settings.markHotkey || "F10",
-      notifyClips: settings.notifyOnClip !== false && !settings.streamerMode,
-      mutedGames: settings.mutedGames || [],
-      discordWebhook: settings.discordWebhook || "",
-      youtubeAuto: !!settings.youtubeAuto,
-      autoAssist: settings.autoAssist !== false,
-      autoAce: settings.autoAce !== false,
-      autoClutch: settings.autoClutch !== false,
-      screenshotsEnabled: settings.screenshotsEnabled !== false,
-      autoGameSwitch: settings.autoGameSwitch !== false,
-      recordOnStart: !!settings.recordOnStart,
-      startMinimized: !!settings.startMinimized,
-      quitOnClose: !!settings.quitOnClose,
-      focusOnExit: !!settings.focusOnExit,
-      allowSounds: settings.allowSounds !== false,
-      soundBookmark: settings.soundBookmark !== false,
-      soundShot: settings.soundShot !== false,
-      soundSession: settings.soundSession !== false,
-      soundAutoclip: settings.soundAutoclip !== false,
-      remindClip: !!settings.remindClip,
-      streamerMode: !!settings.streamerMode,
-      copyOnSave: !!settings.copyOnSave,
-      aspectMode: settings.aspectMode || "fit",
-      advancedWindow: !!settings.advancedWindow,
-      recordingMode: settings.recordingMode || "clips",
-      disableGameMode: !!settings.disableGameMode,
-      audioGame: settings.audioGame !== false,
-      audioDesktop: !!settings.audioDesktop,
-      audioDiscord: !!settings.audioDiscord,
-      audioMic: !!settings.audioMic,
-      audioSeparate: settings.audioSeparate !== false,
-      noiseSuppression: !!settings.noiseSuppression,
-      pushToTalk: !!settings.pushToTalk,
-      pttHotkey: settings.pttHotkey || "V",
-      monoMic: !!settings.monoMic,
-      overlayInputs: !!settings.overlayInputs,
-      overlayKeyboard: settings.overlayKeyboard !== false,
-      overlayMouse: settings.overlayMouse !== false,
-      overlayPad: settings.overlayPad !== false,
-      overlayKeyX: settings.overlayKeyX ?? 4,
-      overlayKeyY: settings.overlayKeyY ?? 70,
-      overlayMouseX: settings.overlayMouseX ?? 26,
-      overlayMouseY: settings.overlayMouseY ?? 66,
-      overlayPadX: settings.overlayPadX ?? 74,
-      overlayPadY: settings.overlayPadY ?? 64,
-      mouseOverlayModel: settings.mouseOverlayModel || "x2_superstrike",
-    },
-    extra: settings,
-  };
-}
-
-function fromConfig(form, previous = {}) {
-  const bitrate = parseInt(String(form.session?.bitrate || form.video?.bitrate || "30"), 10);
-  const opt = form.clipOptions || {};
-  return {
-    ...previous,
-    resolution: form.video?.resolution || previous.resolution,
-    fps: Number(form.video?.fps || previous.fps || 60),
-    bitrateMbps: Number.isFinite(bitrate) ? bitrate : previous.bitrateMbps,
-    bufferSeconds: Number(form.buffer?.durationSeconds || previous.bufferSeconds || 60),
-    preRollSeconds: Number(form.buffer?.preRollSeconds || previous.preRollSeconds || 15),
-    postRollSeconds: Number(form.buffer?.postRollSeconds || previous.postRollSeconds || 5),
-    useAv1: form.video?.encoder === "av1_nvenc",
-    cq: Number(form.session?.cq || form.video?.cq || previous.cq || 23),
-    autoKill: form.autoCapture?.cs2?.kill !== false,
-    autoDeath: form.autoCapture?.cs2?.death !== false,
-    autoAssist: form.autoCapture?.cs2?.assist !== false,
-    autoAce: form.autoCapture?.cs2?.ace !== false,
-    autoClutch: previous.autoClutch !== false,
-    clipSeconds: opt.clipSeconds || previous.clipSeconds || 30,
-    captureCursor: opt.showCursor !== false,
-    outputDir: opt.outputDir || previous.outputDir,
-    clipSound: opt.clipSound !== false,
-    overlayInputs: !!opt.overlayInputs,
-    overlayKeyboard: opt.overlayKeyboard !== false,
-    overlayMouse: opt.overlayMouse !== false,
-    overlayPad: opt.overlayPad !== false,
-    overlayKeyX: Number(opt.overlayKeyX ?? 4),
-    overlayKeyY: Number(opt.overlayKeyY ?? 70),
-    overlayMouseX: Number(opt.overlayMouseX ?? 26),
-    overlayMouseY: Number(opt.overlayMouseY ?? 66),
-    overlayPadX: Number(opt.overlayPadX ?? 74),
-    overlayPadY: Number(opt.overlayPadY ?? 64),
-    mouseOverlayModel: opt.mouseOverlayModel || "x2_superstrike",
-    forceWindowCapture: !!opt.forceWindow,
-    watermark: !!opt.watermark,
-    watermarkPosition: opt.watermarkPosition || "bottom-right",
-    launchOnStartup: !!opt.launchOnStartup,
-    cleanupEnabled: opt.cleanupEnabled !== false,
-    cleanupGb: Number(opt.storageGb || 15),
-    cleanupDays: Number(opt.storageDays || 30),
-    onlyDeleteSessions: !!opt.onlySessions,
-    shotHotkey: opt.shotHotkey || "F7",
-    clipHotkey: opt.clipHotkey || "F8",
-    sessionHotkey: opt.sessionHotkey || "F9",
-    markHotkey: opt.markHotkey || "F10",
-    notifyOnClip: opt.notifyClips !== false,
-    mutedGames: Array.isArray(opt.mutedGames) ? opt.mutedGames : previous.mutedGames || [],
-    discordWebhook: opt.discordWebhook ?? previous.discordWebhook ?? "",
-    youtubeAuto: !!opt.youtubeAuto,
-    screenshotsEnabled: opt.screenshotsEnabled !== false,
-    autoGameSwitch: opt.autoGameSwitch !== false,
-    recordOnStart: !!opt.recordOnStart,
-    startMinimized: !!opt.startMinimized,
-    quitOnClose: !!opt.quitOnClose,
-    focusOnExit: !!opt.focusOnExit,
-    allowSounds: opt.allowSounds !== false,
-    soundBookmark: opt.soundBookmark !== false,
-    soundShot: opt.soundShot !== false,
-    soundSession: opt.soundSession !== false,
-    soundAutoclip: opt.soundAutoclip !== false,
-    remindClip: !!opt.remindClip,
-    streamerMode: !!opt.streamerMode,
-    copyOnSave: !!opt.copyOnSave,
-    aspectMode: opt.aspectMode || "fit",
-    advancedWindow: !!opt.advancedWindow,
-    recordingMode: opt.recordingMode || "clips",
-    disableGameMode: !!opt.disableGameMode,
-    audioGame: opt.audioGame !== false,
-    audioDesktop: !!opt.audioDesktop,
-    audioDiscord: !!opt.audioDiscord,
-    audioMic: !!opt.audioMic,
-    audioSeparate: opt.audioSeparate !== false,
-    noiseSuppression: !!opt.noiseSuppression,
-    pushToTalk: !!opt.pushToTalk,
-    pttHotkey: opt.pttHotkey || "V",
-    monoMic: !!opt.monoMic,
-  };
-}
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { TopBar, Rail } from './shell/Chrome';
+import ClipLibrary, { DraftGrid } from './shell/ClipLibrary';
+import ClipViewer from './shell/ClipViewer';
+import ReviewView from './pages/ReviewView';
+import MatchesView from './pages/MatchesView';
+import MontageView from './pages/MontageView';
+import SettingsView from './pages/SettingsView';
+import GamesView from './pages/GamesView';
+import FullSessionView from './pages/FullSessionView';
+import Editor from './editor/Editor';
+import { desktop } from './lib/desktop';
+import { editorApi } from './editor/api';
+import { installZoomKeys } from './lib/uiScale';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState("library");
+  const [activeTab, setActiveTab] = useState('library');
+  const [history, setHistory] = useState({ stack: ['library'], index: 0 });
   const [selectedClip, setSelectedClip] = useState(null);
-  const [state, setState] = useState(null);
-  const [windows, setWindows] = useState([]);
-  const [notification, setNotification] = useState("");
+  const [clips, setClips] = useState([]);
+  const [shots, setShots] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [status, setStatus] = useState(null);
+  const [gpu, setGpu] = useState(null);
+  const [config, setConfig] = useState(null);
+  const [notification, setNotification] = useState(null);
+  const [isSessionRecording, setIsSessionRecording] = useState(false);
+  const [search, setSearch] = useState('');
+  const [viewer, setViewer] = useState(null); // { ids: [], index }
+  const [libTab, setLibTab] = useState('all'); // all | me | drafts
+  const [meNames, setMeNames] = useState([]);
+  const [drafts, setDrafts] = useState([]);
+  const [editorOpen, setEditorOpen] = useState({ key: 'editor' }); // { clip?, layout?, projectId? }
+  const notifyRef = useRef(true);
+  notifyRef.current = config?.clipOptions?.notifyClips !== false;
 
-  const refresh = async () => {
-    const next = await snapshot();
-    setState(next);
-    return next;
+  const fetchData = async () => {
+    try {
+      const [statusRes, clipsRes, shotsRes, matchesRes, sessionRes] = await Promise.all([
+        fetch('/api/status').then(r => r.json()),
+        fetch('/api/clips').then(r => r.json()),
+        fetch('/api/screenshots').then(r => r.json()),
+        fetch('/api/matches').then(r => r.json()),
+        fetch('/api/session/status').then(r => r.json())
+      ]);
+      setStatus(statusRes.status);
+      setGpu(statusRes.gpu);
+      setConfig(statusRes.config);
+      if (Array.isArray(clipsRes)) setClips(clipsRes);
+      if (Array.isArray(shotsRes)) setShots(shotsRes);
+      if (Array.isArray(matchesRes)) setMatches(matchesRes);
+      setIsSessionRecording(sessionRes.isRecording || false);
+    } catch (e) {
+      console.warn('[App] Fetch data error:', e.message);
+    }
   };
 
-  const showNotification = (msg) => {
-    setNotification(msg);
-    setTimeout(() => setNotification(""), 3500);
+  useEffect(() => installZoomKeys(), []);
+
+  useEffect(() => {
+    desktop.tagCatalog().then((c) => setMeNames(c?.me || [])).catch(() => {});
+  }, []);
+
+  const loadDrafts = () => editorApi.projects().then((list) => setDrafts(Array.isArray(list) ? list : [])).catch(() => setDrafts([]));
+  useEffect(() => {
+    if (activeTab === 'library' && libTab === 'drafts') loadDrafts();
+  }, [activeTab, libTab]);
+
+  const openEditor = (opts = {}) => {
+    setEditorOpen({ key: `${opts.clip?.id || opts.projectId || 'editor'}-${Date.now()}`, ...opts });
+    setSelectedClip(opts.clip || null);
+    setViewer(null);
+    goTab('editor');
   };
 
   useEffect(() => {
-    refresh();
-    listWindows().then(setWindows).catch(() => {});
-    const poll = setInterval(refresh, 1500);
-    const offNotice = onEvent("notice", (event) => showNotification(String(event.payload || "")));
-    const offClip = onEvent("clip-saved", () => refresh());
+    fetchData();
+    const poll = setInterval(async () => {
+      try {
+        const [statusRes, sessionRes] = await Promise.all([
+          fetch('/api/status').then(r => r.json()),
+          fetch('/api/session/status').then(r => r.json())
+        ]);
+        if (statusRes.status) setStatus(statusRes.status);
+        setIsSessionRecording(sessionRes.isRecording || false);
+      } catch (e) {
+        // sessiz: bir sonraki turda tekrar dener
+      }
+    }, 1500);
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === 'library:changed') {
+          fetchData();
+        } else if (data.type === 'notice') {
+          if (data.message) showNotification(data.message);
+        } else if (data.type === 'clip:saved') {
+          const clip = data.payload;
+          const put = (prev) => [clip, ...prev.filter(c => c.id !== clip.id)];
+          if (clip.kind === 'screenshot') setShots(put);
+          else setClips(put);
+          if (notifyRef.current && clip.kind !== 'screenshot') {
+            showNotification(`Yeni klip: ${clip.title}`);
+          }
+        }
+      } catch (err) {
+        console.error('[WS] Parse error:', err);
+      }
+    };
+
+    // Kısayollar (F7/F8/F9…) Rust tarafında global olarak kayıtlı; burada ayrıca dinlenmez,
+    // yoksa uygulama odaktayken aynı tuş iki kez klip alır.
+
     return () => {
       clearInterval(poll);
-      offNotice();
-      offClip();
+      ws.close();
     };
   }, []);
 
-  const clips = (state?.clips || []).map(present);
-  const shots = clips.filter((clip) => clip.kind === "screenshot");
-  const sessions = clips.filter((clip) => clip.kind === "session");
-  const settings = state?.settings || {};
-  const live = state?.live || {};
-  const recording = live.mode === "session";
+  const showNotification = (msg) => {
+    setNotification(msg);
+    setTimeout(() => setNotification(null), 3500);
+  };
 
-  const run = async (fn, ok) => {
-    if (!isDesktop()) {
-      showNotification("Masaüstü uygulamasında çalışır.");
-      return;
-    }
+  const goTab = (tab) => {
+    if (tab === activeTab) return;
+    setActiveTab(tab);
+    setHistory(({ stack, index }) => {
+      const next = [...stack.slice(0, index + 1), tab];
+      return { stack: next, index: next.length - 1 };
+    });
+  };
+  const moveHistory = (delta) => {
+    setHistory(({ stack, index }) => {
+      const next = Math.min(stack.length - 1, Math.max(0, index + delta));
+      setActiveTab(stack[next]);
+      return { stack, index: next };
+    });
+  };
+
+  const handleTakeScreenshot = async () => {
     try {
-      await fn();
-      await refresh();
-      if (ok) showNotification(ok);
-    } catch (error) {
-      showNotification(String(error));
+      const res = await fetch('/api/screenshots', { method: 'POST' });
+      const data = await res.json();
+      if (data.screenshot) {
+        setShots(prev => [data.screenshot, ...prev]);
+        showNotification('📸 Ekran görüntüsü alındı');
+      } else if (data.error) {
+        showNotification(data.error);
+      }
+    } catch (e) {
+      showNotification(String(e.message || e));
     }
   };
 
+  const handleToggleSession = async () => {
+    try {
+      if (isSessionRecording) {
+        const res = await fetch('/api/session/stop', { method: 'POST' });
+        const data = await res.json();
+        if (data.error) return showNotification(data.error);
+        setIsSessionRecording(false);
+        showNotification('Uzun kayıt bitti, dosya hazırlanıyor…');
+      } else {
+        const res = await fetch('/api/session/start', { method: 'POST' });
+        const data = await res.json();
+        if (data.error) return showNotification(data.error);
+        setIsSessionRecording(true);
+        showNotification('🔴 Uzun kayıt başladı');
+      }
+    } catch (e) {
+      showNotification(String(e.message || e));
+    }
+  };
+
+  const handleToggleReplay = async () => {
+    try {
+      const on = status?.isActive;
+      const res = await fetch(on ? '/api/buffer/stop' : '/api/buffer/start', { method: 'POST' });
+      const data = await res.json();
+      if (data.error) return showNotification(data.error);
+      showNotification(on ? 'Anlık tekrar kapatıldı' : 'Anlık tekrar açıldı');
+      fetchData();
+    } catch (e) {
+      showNotification(String(e.message || e));
+    }
+  };
+
+  const handleDeleteClip = async (id) => {
+    try {
+      await fetch(`/api/clips/${id}`, { method: 'DELETE' });
+      setClips(prev => prev.filter(c => c.id !== id));
+      setShots(prev => prev.filter(c => c.id !== id));
+      if (selectedClip?.id === id) setSelectedClip(null);
+    } catch (e) {
+      console.error('[App] Delete clip error:', e.message);
+    }
+  };
+
+  const handleSaveConfig = async (newConfig) => {
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newConfig)
+      });
+      const data = await res.json();
+      if (data.error) return showNotification(data.error);
+      setConfig(data);
+      showNotification('✓ Ayarlar kaydedildi.');
+    } catch (e) {
+      console.error('[App] Save config error:', e.message);
+    }
+  };
+
+  // --- Klip görüntüleyici -------------------------------------------------
+  const allItems = [...clips, ...shots];
+  const openViewer = (list) => (clip) => setViewer({ ids: list.map(c => c.id), index: list.findIndex(c => c.id === clip.id) });
+  const viewerClip = viewer ? allItems.find(c => c.id === viewer.ids[viewer.index]) : null;
+  const navigate = useCallback((delta) => {
+    setViewer(v => (v ? { ...v, index: Math.min(v.ids.length - 1, Math.max(0, v.index + delta)) } : v));
+  }, []);
+  const replaceClip = (next) => {
+    const swap = (prev) => prev.map(c => (c.id === next.id ? { ...c, ...next } : c));
+    setClips(swap);
+    setShots(swap);
+  };
+  const toggleFavorite = async (clip) => {
+    try {
+      const raw = await desktop.favorite(clip.id);
+      replaceClip({ ...clip, favorite: raw.favorite });
+    } catch (e) {
+      showNotification(String(e));
+    }
+  };
+  const deleteFromViewer = async (clip) => {
+    await handleDeleteClip(clip.id);
+    setViewer(v => {
+      if (!v) return v;
+      const ids = v.ids.filter(id => id !== clip.id);
+      if (!ids.length) return null;
+      return { ids, index: Math.min(v.index, ids.length - 1) };
+    });
+  };
+
+  const libraryClips = clips.filter(c => c.kind !== 'session');
+  const sessionClips = clips.filter(c => c.kind === 'session');
+  const lowerMe = meNames.map((n) => n.toLowerCase());
+  const myClips = libraryClips.filter((c) => (c.people || []).some((n) => lowerMe.includes(String(n).toLowerCase())));
+
+  // Toplu işlemler
+  const bulk = (withMontage) => ({
+    remove: async (ids) => {
+      for (const id of ids) await handleDeleteClip(id);
+      showNotification(`${ids.length} klip silindi`);
+    },
+    album: async (ids, name) => {
+      for (const id of ids) {
+        const clip = allItems.find((c) => c.id === id);
+        if (!clip || (clip.albums || []).includes(name)) continue;
+        try {
+          const raw = await desktop.updateClip(id, { albums: [...(clip.albums || []), name] });
+          replaceClip({ ...clip, albums: raw.albums || [] });
+        } catch (e) {
+          showNotification(String(e));
+        }
+      }
+      showNotification(`“${name}” albümüne eklendi`);
+    },
+    // Montaj sihirbazı: seçili kliplerle editörde açılır (olay anları + geçiş + müzik)
+    montage: withMontage ? async (ids) => openEditor({ montageIds: ids }) : null,
+    export: async (ids) => {
+      try {
+        const folder = await desktop.pickFolder();
+        if (!folder) return;
+        const count = await desktop.exportClips(ids, folder);
+        showNotification(`${count} dosya kopyalandı`);
+        desktop.reveal(folder);
+      } catch (e) {
+        showNotification(String(e));
+      }
+    },
+  });
+
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
-      <Navbar
-        status={{ activeGame: live.game }}
-        gpu={{ gpuName: "Donanım", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "h264_nvenc" }}
-        activeGame={live.game}
-        isSessionRecording={recording}
-        hotkeys={settings}
-        onTriggerClip={() => run(() => api.saveClip(settings.clipSeconds || 30), "Klip kaydedildi")}
-        onTakeScreenshot={() => run(() => api.screenshot(), "Ekran görüntüsü alındı")}
-        onToggleSession={() => run(() => (recording ? api.stop() : api.startSession()), recording ? "Oturum durdu" : "Oturum başladı")}
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0c0c0d] text-slate-100">
+      <TopBar
+        status={status}
+        hotkeys={config?.clipOptions}
+        clipSeconds={config?.clipOptions?.clipSeconds}
+        canBack={history.index > 0}
+        canForward={history.index < history.stack.length - 1}
+        onBack={() => moveHistory(-1)}
+        onForward={() => moveHistory(1)}
+        search={search}
+        onSearch={(value) => {
+          setSearch(value);
+          if (value && !['library', 'screenshots', 'session'].includes(activeTab)) goTab('library');
+        }}
+        onToggleReplay={handleToggleReplay}
+        isSessionRecording={isSessionRecording}
+        onToggleSession={handleToggleSession}
       />
+
       <div className="flex-1 flex overflow-hidden">
-        <Sidebar activeTab={activeTab} onSelectTab={setActiveTab} clipsCount={clips.length} />
-        <main className="flex-1 overflow-y-auto bg-gradient-to-b from-[#0b0f19] to-slate-950 relative">
-          {notification && (
-            <div className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-2xl bg-indigo-600 text-white shadow-2xl border border-indigo-400 text-xs font-semibold">
-              {notification}
+        <Rail activeTab={activeTab} onSelectTab={goTab} />
+
+        <main className="flex-1 overflow-y-auto bg-[#111113] relative pb-8 rounded-tl-xl">
+          {status?.message && (
+            <div className="fixed bottom-0 left-14 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-white/5 bg-[#0c0c0d]/95 text-[11px] text-white/45 font-mono truncate">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.mode === 'session' ? 'bg-red-400 animate-pulse' : status.isActive ? 'bg-lime-400' : 'bg-white/20'}`} />
+              <span className="truncate">{status.message}</span>
             </div>
           )}
-          {activeTab === "library" && (
-            <LibraryView
-              clips={clips.filter((clip) => clip.kind !== "screenshot")}
-              onSelectClip={(clip) => {
-                setSelectedClip(clip);
-                setActiveTab("review");
+          {notification && (
+            <div className="fixed bottom-10 right-6 z-[70] flex items-center space-x-2 px-4 py-3 rounded-xl bg-[#1c1c1f] text-white shadow-2xl ring-1 ring-white/10 text-xs font-semibold">
+              <span className="w-1.5 h-1.5 rounded-full bg-lime-400" />
+              <span>{notification}</span>
+            </div>
+          )}
+
+          {activeTab === 'library' && (
+            <ClipLibrary
+              key={libTab}
+              clips={libTab === 'me' ? myClips : libraryClips}
+              search={search}
+              onOpen={openViewer(libTab === 'me' ? myClips : libraryClips)}
+              onFavorite={toggleFavorite}
+              tabs={[
+                { id: 'all', label: 'Klipler', count: libraryClips.length },
+                { id: 'me', label: 'Bulunduğum klipler', count: myClips.length },
+                { id: 'drafts', label: 'Taslaklar', count: libTab === 'drafts' ? drafts.length : undefined },
+              ]}
+              activeTab={libTab}
+              onTab={setLibTab}
+              bulk={bulk(true)}
+              empty={libTab === 'me'
+                ? `Etiketlendiğin klip yok. Bir klipte “Kişi etiketle” ile kendi adını (${meNames.join(', ') || 'Steam adın'}) ekleyebilirsin.`
+                : undefined}
+            >
+              {libTab === 'drafts' && (
+                <DraftGrid
+                  drafts={drafts}
+                  onOpen={(draft) => openEditor({ projectId: draft.id })}
+                  onDelete={async (draft) => {
+                    await editorApi.deleteProject(draft.id).catch(() => {});
+                    await loadDrafts();
+                    showNotification('Taslak silindi (kaynak klip duruyor)');
+                  }}
+                />
+              )}
+            </ClipLibrary>
+          )}
+
+          {activeTab === 'screenshots' && (
+            <ClipLibrary
+              title="Ekran görüntüleri"
+              clips={shots}
+              search={search}
+              onOpen={openViewer(shots)}
+              onFavorite={toggleFavorite}
+              bulk={bulk(false)}
+              empty="Henüz ekran görüntüsü yok. Ekran görüntüsü kısayoluna bas."
+            />
+          )}
+
+          {activeTab === 'session' && (
+            <>
+              <ClipLibrary
+                title="Uzun kayıtlar"
+                clips={sessionClips}
+                search={search}
+                onOpen={openViewer(sessionClips)}
+                onFavorite={toggleFavorite}
+                bulk={bulk(false)}
+                empty="Henüz uzun kayıt yok. Üst çubuktaki “Uzun kayıt” ile başlat."
+              />
+              <FullSessionView activeGame={status?.activeGame} />
+            </>
+          )}
+
+          {activeTab === 'editor' && (
+            <Editor
+              key={editorOpen.key}
+              clips={clips}
+              initialClip={editorOpen.clip}
+              initialLayout={editorOpen.layout}
+              initialProjectId={editorOpen.projectId}
+              initialMontage={editorOpen.montageIds}
+              onExit={() => {
+                setSelectedClip(null);
+                setEditorOpen({ key: 'editor' });
+                goTab('library');
               }}
-              onDeleteClip={(id) => run(() => api.remove(id))}
-              onSimulateEvent={(game, event) => run(() => api.mark(event === "death" ? "death" : "kill"), "An işaretlendi")}
+              onExported={() => fetchData()}
             />
           )}
-          {activeTab === "screenshots" && (
-            <ScreenshotsView shots={shots} onTakeScreenshot={() => run(() => api.screenshot(), "Ekran görüntüsü alındı")} />
-          )}
-          {activeTab === "session" && (
-            <FullSessionView
-              activeGame={live.game}
-              isRecording={recording}
-              sessions={sessions}
-              onStart={() => run(() => api.startSession(), "Oturum başladı")}
-              onStop={() => run(() => api.stop(), "Oturum durdu")}
-              onBookmark={() => run(() => api.bookmark("Önemli an"), "Yer imi bırakıldı")}
+
+          {activeTab === 'review' && (
+            <ReviewView
+              clip={selectedClip || clips[0]}
+              onBack={() => goTab('library')}
             />
           )}
-          {activeTab === "editor" && (
-            <VideoEditorView
-              clips={clips.filter((clip) => clip.kind !== "screenshot")}
-              onExport={async (job) => {
-                const clip = await api.exportEdit({
-                  id: job.clipId,
-                  start: job.startTime,
-                  end: job.endTime,
-                  speed: job.speed || 1,
-                  zoom: job.zoom || 1,
-                  vertical: false,
-                  captions: job.textOverlay ? [{ start: job.startTime, end: job.endTime, text: job.textOverlay }] : [],
-                });
-                await refresh();
-                return present(clip);
+
+          {activeTab === 'matches' && (
+            <MatchesView
+              matches={matches}
+              onDeleteMatch={async (id) => {
+                await fetch(`/api/matches/${id}`, { method: 'DELETE' });
+                setMatches((prev) => prev.filter((match) => match.id !== id));
+              }}
+              onClearMatches={async () => {
+                await fetch('/api/matches', { method: 'DELETE' });
+                setMatches([]);
               }}
             />
           )}
-          {activeTab === "review" && (
-            <ReviewView clip={selectedClip || clips.find((clip) => clip.kind !== "screenshot")} onBack={() => setActiveTab("library")} />
-          )}
-          {activeTab === "matches" && <MatchesView matches={state?.matches || []} />}
-          {activeTab === "montage" && (
+
+          {activeTab === 'montage' && (
             <MontageView
               clips={clips}
-              onGenerate={async (ids) => {
-                await api.montage(ids);
-                await refresh();
-                showNotification("Montaj hazır");
-              }}
+              onSelectClip={(clip) => openViewer(clips)(clip)}
             />
           )}
-          {activeTab === "games" && <GamesView activeGame={live.game} windows={windows} />}
-          {activeTab === "settings" && (
+
+          {activeTab === 'games' && (
+            <GamesView activeGame={status?.activeGame} />
+          )}
+
+          {activeTab === 'settings' && (
             <SettingsView
-              config={toConfig(settings)}
-              gpu={{ gpuName: "Oyun penceresi kaydı", optimalEncoder: settings.useAv1 ? "av1_nvenc" : "h264_nvenc" }}
-              onInstallGsi={() => api.installHooks()}
-              onSaveConfig={(form) => run(() => api.saveSettings(fromConfig(form, settings)), "Ayarlar kaydedildi")}
+              config={config}
+              gpu={gpu}
+              onSaveConfig={handleSaveConfig}
             />
           )}
         </main>
       </div>
+
+      {viewerClip && (
+        <ClipViewer
+          clip={viewerClip}
+          index={viewer.index}
+          total={viewer.ids.length}
+          onClose={() => setViewer(null)}
+          onNavigate={navigate}
+          onDelete={deleteFromViewer}
+          onChanged={replaceClip}
+          onNotify={showNotification}
+          onOpenEditor={(clip, opts = {}) => openEditor({ clip, layout: opts.layout })}
+        />
+      )}
     </div>
   );
 }

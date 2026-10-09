@@ -24,7 +24,7 @@ Sen deneyimli bir masaüstü uygulama geliştiricisisin (Rust, Tauri 2, React 18
 |---|---|
 | Kabuk | Tauri 2 (`src-tauri/`), tepside çalışma, tek örnek, global kısayollar |
 | Arka uç | Rust: yakalama motoru, ses (WASAPI), ffmpeg süreç yönetimi, oyun telemetrisi |
-| Ön yüz | React 18 + Vite + Tailwind (`client/src/`, giriş `src/main.jsx`) |
+| Ön yüz | React 18 + Vite + Tailwind (`src/`, giriş `src/main.jsx`) |
 | Köprü | `src/bridge.js`: ön yüzün `fetch('/api/...')` çağrılarını Tauri `invoke` komutlarına çevirir |
 | Video | ffmpeg 8+ (`gfxcapture` filtresi, NVENC/AMF/QSV, yazılım x264 yedeği) |
 | Editör motoru | WebGL2 (önizleme = dışa aktarma), WebCodecs `VideoEncoder` (H.264 Annex B), ses miksi ffmpeg |
@@ -36,8 +36,8 @@ Sen deneyimli bir masaüstü uygulama geliştiricisisin (Rust, Tauri 2, React 18
 - `src-tauri/src/audio_mix.rs` — süreç bazlı oyun sesi, Discord, masaüstü, mikrofon
 - `src-tauri/src/telemetry.rs`, `games.rs` — CS2/Dota 2 GSI, LoL Live Client, pencere tabanlı oyun algılama
 - `src-tauri/src/editor.rs`, `editor_core.rs` — editör komutları (probe, ara kopya, dalga formu, film şeridi, render oturumu, ses miksi, projeler, kütüphane, whisper)
-- `client/src/App.jsx`, `client/src/shell/*` — ana kabuk, kütüphane, klip görüntüleyici
-- `client/src/editor/*` — tam ekran video editörü
+- `src/App.jsx`, `src/shell/*` — ana kabuk, kütüphane, klip görüntüleyici
+- `src/editor/*` — tam ekran video editörü
 
 ---
 
