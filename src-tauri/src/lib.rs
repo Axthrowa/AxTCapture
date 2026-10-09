@@ -5,6 +5,7 @@ mod capture;
 mod cleanup;
 mod cloud;
 mod devices;
+mod discord_rpc;
 mod editor;
 mod editor_core;
 mod elevate;
@@ -941,6 +942,48 @@ pub fn run() {
                             let _ = pubg.emit("clip-saved", &clip);
                             let _ = pubg.emit("notice", format!("Maç sonu klibi: {}", clip.title));
                         }
+                    }
+                }
+            });
+            // Discord Rich Presence: oyun açıkken "CS2 oynuyor · bu oturumda N klip".
+            let presence_app = app.handle().clone();
+            std::thread::spawn(move || {
+                affinity::pin_background();
+                let opened = chrono::Local::now();
+                let mut presence: Option<(String, discord_rpc::Presence)> = None;
+                let mut shown = (String::new(), 0i64);
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    let snap = presence_app.state::<Engine>().snapshot();
+                    let id = snap.settings.discord_presence_id.trim().to_string();
+                    if id.is_empty() {
+                        presence = None;
+                        continue;
+                    }
+                    if presence.as_ref().map_or(true, |(current, _)| *current != id) {
+                        presence = discord_rpc::Presence::connect(&id).ok().map(|p| (id.clone(), p));
+                        shown = (String::new(), 0);
+                    }
+                    let Some((_, rpc)) = presence.as_mut() else { continue };
+                    let game = snap.live.game.clone();
+                    let result = if game.is_empty() || game == "Masaüstü" {
+                        shown = (String::new(), 0);
+                        rpc.clear()
+                    } else {
+                        if shown.0 != game {
+                            shown = (game.clone(), chrono::Utc::now().timestamp());
+                        }
+                        let count = snap
+                            .clips
+                            .iter()
+                            .filter(|c| c.game == game && matches!(c.kind.as_str(), "clip" | "trim"))
+                            .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).is_ok_and(|t| t >= opened))
+                            .count();
+                        rpc.set(&format!("{game} oynuyor"), &discord_rpc::clip_line(count), shown.1)
+                    };
+                    if result.is_err() {
+                        // Discord kapandı ya da bağlantı koptu; sonraki turda yeniden bağlan.
+                        presence = None;
                     }
                 }
             });

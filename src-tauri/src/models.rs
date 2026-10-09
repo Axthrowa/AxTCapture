@@ -356,6 +356,9 @@ pub struct UserSettings {
     /// Klip al, yükle, linki panoya kopyala.
     #[serde(default = "hot_link")]
     pub link_hotkey: String,
+    /// Discord Rich Presence için Discord Developer Portal'daki uygulamanın Client ID'si (boş = kapalı).
+    #[serde(default)]
+    pub discord_presence_id: String,
     /// Arayüz ölçeği (1.0 = %100).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
@@ -803,6 +806,7 @@ impl Default for UserSettings {
             match_summary: true,
             overlay_hotkey: hot_overlay(),
             link_hotkey: hot_link(),
+            discord_presence_id: String::new(),
             ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),

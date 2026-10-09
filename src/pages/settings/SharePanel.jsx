@@ -113,6 +113,12 @@ export default function SharePanel({ opt, setOpt }) {
       <Row title="Discord webhook" text="Klip görüntüleyicideki “Discord'a gönder” ve otomatik gönderim bu kanala yapılır (25 MB sınırı).">
         <Input value={opt.discordWebhook} onChange={(discordWebhook) => setOpt({ discordWebhook })} placeholder="https://discord.com/api/webhooks/…" />
       </Row>
+      <Row
+        title="Discord durumu (Rich Presence)"
+        text="Discord profilinde “CS2 oynuyor · bu oturumda 12 klip” gösterir. discord.com/developers/applications adresinde “AxT Capture” adlı bir uygulama oluştur ve Application ID'sini buraya yapıştır. Boş bırakılırsa kapalıdır."
+      >
+        <Input value={opt.discordPresenceId || ''} onChange={(discordPresenceId) => setOpt({ discordPresenceId: discordPresenceId.trim() })} placeholder="Application ID (ör. 1234567890123456789)" />
+      </Row>
     </>
   );
 }
