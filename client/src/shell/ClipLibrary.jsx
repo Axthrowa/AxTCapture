@@ -4,6 +4,7 @@ import {
   Trash2, FolderPlus, Sparkles, Download, X, CheckSquare, Square, Clapperboard,
 } from 'lucide-react';
 import { desktop, eventIcon, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+import { releaseVideo } from './eventMarkers';
 
 const SORTS = [
   ['date', 'Tarih'],
@@ -82,6 +83,12 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
   const [hover, setHover] = useState(false);
   const [copied, copy] = useCopy(clip.path);
   const icon = eventIcon(clip);
+  // Önizleme videosu kapanınca bağlantısını bırak; yoksa izleyicideki klipler yüklenmez.
+  useEffect(() => {
+    if (!hover) return undefined;
+    const el = videoRef.current;
+    return () => releaseVideo(el);
+  }, [hover]);
   return (
     <div className="group">
       <div
@@ -90,13 +97,7 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
           setHover(true);
           setTimeout(() => videoRef.current?.play?.().catch(() => {}), 0);
         }}
-        onMouseLeave={() => {
-          setHover(false);
-          if (videoRef.current) {
-            videoRef.current.pause();
-            videoRef.current.currentTime = 0;
-          }
-        }}
+        onMouseLeave={() => setHover(false)}
         className={`relative aspect-video rounded-xl overflow-hidden bg-white/5 cursor-pointer ring-1 transition ${
           selected ? 'ring-2 ring-lime-400' : 'ring-white/5 group-hover:ring-lime-400/50'
         }`}

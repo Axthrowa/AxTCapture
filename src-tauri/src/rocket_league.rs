@@ -152,6 +152,7 @@ impl Track {
             in_match,
             source: "rl-stats".into(),
             hwnd: 0,
+            stats: None,
         }
     }
 

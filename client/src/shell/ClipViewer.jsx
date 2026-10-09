@@ -5,10 +5,7 @@ import {
 } from 'lucide-react';
 import { call, desktop, eventLabel, fileUrl, formatBytes, formatClock, longDate } from '../lib/desktop';
 import ShareMenu from './ShareMenu';
-
-const MARKER_COLOR = {
-  kill: '#a78bfa', ace: '#facc15', clutch: '#fb923c', assist: '#38bdf8', death: '#f87171', bookmark: '#a3e635',
-};
+import { MarkerIcon, laneMarkers, markerStyle, releaseVideo } from './eventMarkers';
 
 function Avatar({ person, size = 18 }) {
   if (person?.avatar) {
@@ -118,6 +115,8 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
     };
   });
   const [start, end] = trim;
+  const placed = laneMarkers(clip.markers || [], duration);
+  const lanes = placed.reduce((n, p) => Math.max(n, p.lane + 1), 0);
   return (
     <div className="select-none">
       <div className="relative h-6 mx-2">
@@ -132,6 +131,21 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
           <span key={i} className={`absolute bottom-0 w-px ${i % step === 0 ? 'h-3 bg-white/40' : 'h-1.5 bg-white/15'}`} style={{ left: pct(i) }} />
         ))}
       </div>
+      {lanes > 0 && (
+        <div className="relative mx-2 mt-1" style={{ height: lanes * 24 + 4 }}>
+          {placed.map(({ marker, pct: left, lane }, i) => (
+            <button
+              key={i}
+              title={`${formatClock(marker.seconds)} · ${marker.label || markerStyle(marker).name}`}
+              onClick={() => onSeek(Math.max(0, marker.seconds - 2))}
+              className="absolute -translate-x-1/2 hover:scale-125 transition-transform"
+              style={{ left: `${left}%`, bottom: lane * 24 }}
+            >
+              <MarkerIcon marker={marker} size={22} dim={time + 0.1 < marker.seconds} />
+            </button>
+          ))}
+        </div>
+      )}
       <div
         ref={ref}
         onPointerDown={(e) => {
@@ -165,9 +179,8 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
         {(clip.markers || []).map((m, i) => (
           <span
             key={i}
-            title={`${formatClock(m.seconds)} · ${m.label}`}
-            className="absolute -top-2 w-2.5 h-2.5 -ml-[5px] rounded-full ring-2 ring-black"
-            style={{ left: pct(m.seconds), background: MARKER_COLOR[m.kind] || '#a78bfa' }}
+            className="absolute inset-y-0 w-0.5 -ml-px pointer-events-none"
+            style={{ left: pct(m.seconds), background: markerStyle(m).bg, opacity: 0.85 }}
           />
         ))}
         <div className="absolute -top-3 -bottom-1 w-0.5 -ml-px bg-lime-400 pointer-events-none" style={{ left: pct(time) }}>
@@ -208,6 +221,17 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
       desktop.filmReel(clip.id).then((path) => setReel(fileUrl(path))).catch(() => {});
     }
     desktop.refreshPeople(clip.id).then((raw) => merge(raw)).catch(() => {});
+  }, [clip.id]);
+
+  // Her klipte yeni bir <video> açılır; eskisinin dosya bağlantısı bırakılmazsa birkaç klip
+  // sonra yeni videolar yüklenmez. Ses ayarı yeni öğeye taşınır, oynatma açıkça başlatılır.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return undefined;
+    el.volume = volume;
+    el.muted = muted;
+    el.play?.().catch(() => {});
+    return () => releaseVideo(el);
   }, [clip.id]);
 
   useEffect(() => {
@@ -324,7 +348,9 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
                   }}>
                     <div className="absolute inset-y-0 left-0 rounded bg-lime-400" style={{ width: `${duration ? (time / duration) * 100 : 0}%` }} />
                     {(clip.markers || []).map((m, i) => (
-                      <span key={i} className="absolute -top-1 w-3 h-3 -ml-1.5 rounded-full" style={{ left: `${(m.seconds / (duration || 1)) * 100}%`, background: MARKER_COLOR[m.kind] || '#a78bfa' }} />
+                      <span key={i} className="absolute -top-[7px] -translate-x-1/2" style={{ left: `${(m.seconds / (duration || 1)) * 100}%` }}>
+                        <MarkerIcon marker={m} size={14} dim={time + 0.1 < m.seconds} />
+                      </span>
                     ))}
                   </div>
                   <div className="flex items-center gap-3 text-white">
@@ -554,7 +580,7 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
                   <div className="space-y-1">
                     {clip.markers.map((m, i) => (
                       <button key={i} onClick={() => seek(Math.max(0, m.seconds - 1.5))} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left">
-                        <span className="w-2 h-2 rounded-full" style={{ background: MARKER_COLOR[m.kind] || '#a78bfa' }} />
+                        <MarkerIcon marker={m} size={18} />
                         <span className="text-[12px] text-white/80 flex-1 truncate">{m.label}</span>
                         <span className="text-[11px] text-white/40 tabular-nums">{formatClock(m.seconds)}</span>
                       </button>

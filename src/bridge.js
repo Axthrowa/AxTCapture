@@ -182,6 +182,53 @@ async function snap() {
   return invoke("snapshot");
 }
 
+const RESULTS = { win: "Zafer", loss: "Mağlubiyet", draw: "Berabere" };
+
+// Kayıtlı maç → sayfa satırı. Oran ve rating, round sayısı biliniyorsa hesaplanır.
+function matchView(match) {
+  const stats = match.stats || {};
+  const rounds = stats.rounds || 0;
+  const per = (n) => (rounds ? n / rounds : null);
+  const kpr = per(match.kills);
+  const dpr = per(match.deaths);
+  const apr = per(match.assists);
+  const adr = per(stats.damage || 0);
+  const kast = rounds ? (100 * (stats.kastRounds || 0)) / rounds : null;
+  // HLTV 2.0'ın yaygın kullanılan yaklaşık formülü (takas verisi olmadan).
+  const impact = rounds ? 2.13 * kpr + 0.42 * apr - 0.41 : null;
+  const rating = rounds ? 0.0073 * kast + 0.3591 * kpr - 0.5329 * dpr + 0.2372 * impact + 0.0032 * adr + 0.1587 : null;
+  const live = !match.endedAt;
+  return {
+    id: match.id,
+    game: match.game,
+    mapName: match.map,
+    date: match.startedAt,
+    endedAt: match.endedAt || "",
+    live,
+    kills: match.kills,
+    deaths: match.deaths,
+    assists: match.assists,
+    headshots: match.headshots,
+    hs: match.kills ? Math.round((100 * Math.min(match.headshots, match.kills)) / match.kills) : null,
+    highlights: match.highlights,
+    aces: match.aces,
+    clutches: match.clutches,
+    rounds,
+    adr: adr == null ? null : adr.toFixed(1),
+    kast: kast == null ? null : Math.round(kast),
+    kpr: kpr == null ? null : kpr.toFixed(2),
+    dpr: dpr == null ? null : dpr.toFixed(2),
+    impact: impact == null ? null : impact.toFixed(2),
+    rating2: rating == null ? null : rating.toFixed(2),
+    mvps: stats.mvps || 0,
+    points: stats.score || 0,
+    teamScore: stats.teamScore || 0,
+    enemyScore: stats.enemyScore || 0,
+    multiKills: stats.multiKills || [0, 0, 0, 0, 0],
+    result: RESULTS[stats.result] || (live ? "Devam ediyor" : null),
+  };
+}
+
 async function handle(url, init) {
   const path = url.split("?")[0];
   const method = (init?.method || "GET").toUpperCase();
@@ -225,19 +272,7 @@ async function handle(url, init) {
     return json({ success: true });
   }
   if (path === "/api/matches") {
-    return json((state.matches || []).map((match) => ({
-      id: match.id,
-      game: match.game,
-      mapName: match.map,
-      date: match.startedAt,
-      score: `${match.kills} / ${match.deaths} / ${match.assists}`,
-      result: match.kills > match.deaths ? "Zafer" : match.kills < match.deaths ? "Mağlubiyet" : "Berabere",
-      kills: match.kills,
-      deaths: match.deaths,
-      assists: match.assists,
-      headshots: match.headshots,
-      rating2: ((match.kills + match.assists * 0.5) / Math.max(match.deaths, 1)).toFixed(2),
-    })));
+    return json((state.matches || []).map(matchView));
   }
   if (path === "/api/analytics") return json({});
   if (path === "/api/settings" && method === "GET") return json(electronConfig(settings));

@@ -107,7 +107,12 @@ impl Engine {
             settings: self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             live: self.live.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             clips: self.clips.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-            matches: self.matches.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            matches: {
+                // Devam eden maç da listede görünsün (bitiş zamanı boş = sürüyor).
+                let open = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let stored = self.matches.lock().unwrap_or_else(|e| e.into_inner());
+                open.filter(|record| record.game != "Masaüstü").into_iter().chain(stored.iter().cloned()).collect()
+            },
             ffmpeg: ffmpeg_available(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
@@ -1004,6 +1009,7 @@ impl Engine {
                 in_match: true,
                 source: "manual".into(),
                 hwnd: 0,
+                stats: None,
             }));
         }
         self.start_replay()?;
@@ -1048,16 +1054,21 @@ impl Engine {
         if event.kind == "heartbeat" && !event.in_match {
             let finished = {
                 let mut open = self.open_match.lock().unwrap_or_else(|e| e.into_inner());
-                if open.as_ref().is_some_and(|record| record.game == event.game) {
-                    open.take()
+                // Boş oyun adı: oyun penceresi kapandı; açık maç hangi oyunsa bitmiştir.
+                if open.as_ref().is_some_and(|record| record.game == event.game || event.game.is_empty()) {
+                    let mut record = open.take();
+                    if let (Some(record), Some(stats)) = (record.as_mut(), event.stats.as_ref()) {
+                        if record.game == event.game {
+                            record.stats = stats.clone();
+                        }
+                    }
+                    record
                 } else {
                     None
                 }
             };
             if let Some(record) = finished {
-                if record.kills + record.deaths + record.assists + record.highlights > 0 {
-                    self.store_match(record);
-                }
+                self.finish_match(record);
             }
             return;
         }
@@ -1085,9 +1096,7 @@ impl Engine {
         });
         if switched {
             if let Some(record) = open.take() {
-                if record.kills + record.deaths + record.assists + record.highlights > 0 {
-                    self.store_match(record);
-                }
+                self.finish_match(record);
             }
         }
         if open.is_none() && event.in_match && event.source != "pencere" {
@@ -1104,6 +1113,8 @@ impl Engine {
                 clutches: 0,
                 highlights: 0,
                 source: event.source.clone(),
+                ended_at: String::new(),
+                stats: Default::default(),
             });
         }
         if let Some(record) = open.as_mut() {
@@ -1111,6 +1122,9 @@ impl Engine {
             record.deaths = event.deaths;
             record.assists = event.assists;
             record.headshots = event.headshots;
+            if let Some(stats) = &event.stats {
+                record.stats = stats.clone();
+            }
             if event.kind == "ace" {
                 record.aces += 1;
             }
@@ -1143,6 +1157,15 @@ impl Engine {
         let mut matches = self.matches.lock().unwrap_or_else(|e| e.into_inner());
         matches.clear();
         save_matches(&root, &matches);
+    }
+
+    fn finish_match(&self, mut record: MatchRecord) {
+        // Masaüstü kaydında maç yoktur; ses/ekran olayları oraya maç açmasın.
+        let played = record.kills + record.deaths + record.assists + record.stats.rounds + record.highlights > 0;
+        if played && record.game != "Masaüstü" {
+            record.ended_at = Local::now().to_rfc3339();
+            self.store_match(record);
+        }
     }
 
     fn store_match(&self, record: MatchRecord) {
@@ -1840,6 +1863,7 @@ fn capture_worker(
                                     in_match: true,
                                     source: "ekran".into(),
                                     hwnd: 0,
+                                    stats: None,
                                 });
                             }
                         }
@@ -1870,6 +1894,7 @@ fn capture_worker(
                                 in_match: true,
                                 source: "ekran".into(),
                                 hwnd: 0,
+                                stats: None,
                             });
                         }
                         busy.store(false, Ordering::SeqCst);
@@ -2407,6 +2432,7 @@ mod live_tests {
             in_match: true,
             source: source.into(),
             hwnd: 0,
+            stats: None,
         }
     }
 

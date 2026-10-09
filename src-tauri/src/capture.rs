@@ -327,6 +327,7 @@ impl PeakMeter {
                 in_match: true,
                 source: if self.mic { "ses-mikrofon".into() } else { "ses-oyun".into() },
                 hwnd: 0,
+                stats: None,
             });
         }
     }

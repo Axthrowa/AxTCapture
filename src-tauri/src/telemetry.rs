@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::models::default_output_dir;
+use crate::models::{default_output_dir, MatchStats};
 
 #[derive(Debug, Clone)]
 pub struct GameEvent {
@@ -24,6 +24,8 @@ pub struct GameEvent {
     pub in_match: bool,
     pub source: String,
     pub hwnd: u64,
+    /// Maç ayrıntıları; yalnızca bunu bilen kaynaklar doldurur.
+    pub stats: Option<MatchStats>,
 }
 
 static SINK: std::sync::OnceLock<std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>> = std::sync::OnceLock::new();
@@ -80,6 +82,7 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 in_match: true,
                 source: "pencere".into(),
                 hwnd: game.hwnd,
+                stats: None,
             });
         } else if !previous.is_empty() {
             previous.clear();
@@ -97,6 +100,7 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 in_match: false,
                 source: "pencere".into(),
                 hwnd: 0,
+                stats: None,
             });
         }
     }
@@ -147,6 +151,7 @@ fn status(text: String) -> GameEvent {
         in_match: false,
         source: "gsi".into(),
         hwnd: 0,
+        stats: None,
     }
 }
 
@@ -210,11 +215,49 @@ struct Cs2Track {
     ace_sent: bool,
     clutch_sent: bool,
     seen: bool,
+    team: String,
+    stats: MatchStats,
+    /// Global round evresi (izlerken de güncellenir): freezetime | live | over.
+    round_phase: String,
+    /// Bu round'daki kendi verilerimiz; round bitince `stats`e işlenir.
+    r_kills: u32,
+    r_damage: u32,
+    r_assist: bool,
+    r_died: bool,
+    r_closed: bool,
 }
 
 impl Cs2Track {
     fn push(&mut self, payload: &Value) -> Option<GameEvent> {
         let player = payload.get("player")?;
+        let map = payload
+            .pointer("/map/name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let round = num(payload.pointer("/map/round"));
+        // Ana menü: harita yok. Maç bitti ya da çıkıldı; son istatistiklerle kapat ve sıfırla.
+        if map.is_empty() {
+            let event = self.board("heartbeat", "", "", false);
+            *self = Cs2Track::default();
+            return Some(event);
+        }
+        // Yeni maç (harita değişti ya da round sayacı geri gitti): eski sayılar karışmasın.
+        if self.seen && (map != self.map || round + 1 < self.round) {
+            *self = Cs2Track::default();
+        }
+        let map_phase = payload.pointer("/map/phase").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // Ölüyken GSI `player` alanına izlenen oyuncuyu koyar; onun kill/asistleri bizim değil.
+        let me = payload.pointer("/provider/steamid").and_then(|v| v.as_str()).unwrap_or("");
+        let id = player.get("steamid").and_then(|v| v.as_str()).unwrap_or("");
+        if !me.is_empty() && !id.is_empty() && id != me {
+            observe_cs2(payload, player, &map);
+            if !self.r_closed && self.round_phase == "live" {
+                self.r_died = true;
+            }
+            self.round_tick(payload, &map_phase);
+            return Some(self.board("heartbeat", "", "", map_phase != "gameover"));
+        }
         let state = player.get("state").cloned().unwrap_or(Value::Null);
         let stats = player.get("match_stats").cloned().unwrap_or(Value::Null);
         let kills = num(stats.get("kills").or_else(|| state.get("kills")));
@@ -223,12 +266,6 @@ impl Cs2Track {
         let round_kills = num(state.get("round_kills"));
         let round_hs = num(state.get("round_killhs"));
         let health = num(state.get("health"));
-        let map = payload
-            .pointer("/map/name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let round = num(payload.pointer("/map/round"));
         let phase = payload
             .pointer("/round/phase")
             .or_else(|| payload.pointer("/map/phase"))
@@ -236,13 +273,27 @@ impl Cs2Track {
             .unwrap_or("")
             .to_string();
         let team = player.get("team").and_then(|v| v.as_str()).unwrap_or("");
+        if !team.is_empty() {
+            self.team = team.to_string();
+        }
+        self.stats.mvps = num(stats.get("mvps"));
+        self.stats.score = num(stats.get("score"));
         let weapon = active_weapon(player);
         observe_cs2(payload, player, &map);
         let place = crate::people::pretty_map(&map);
         let place = if place.is_empty() { "CS2".to_string() } else { place };
         if !self.seen {
             self.remember(kills, deaths, assists, round_kills, round_hs, health, round, &phase, &map);
-            return Some(self.board("heartbeat", "", "", true));
+            self.round_tick(payload, &map_phase);
+            return Some(self.board("heartbeat", "", "", map_phase != "gameover"));
+        }
+        if !self.r_closed && map_phase != "warmup" {
+            self.r_kills = self.r_kills.max(round_kills);
+            self.r_damage = self.r_damage.max(num(state.get("round_totaldmg")));
+            self.r_assist |= assists > self.assists;
+            if health == 0 && matches!(self.round_phase.as_str(), "live" | "over") {
+                self.r_died = true;
+            }
         }
         if round != self.round || map != self.map {
             self.in_clutch = false;
@@ -286,13 +337,67 @@ impl Cs2Track {
             self.total_hs += round_hs;
         }
         self.remember(kills, deaths, assists, round_kills, round_hs, health, round, &phase, &map);
+        self.round_tick(payload, &map_phase);
         if let Some((kind, title, detail, seconds)) = picked {
             let mut event = self.board(kind, &title, &detail, true);
             event.seconds = seconds;
             return Some(event);
         }
-        let live = phase != "gameover" && !map.is_empty();
-        Some(self.board("heartbeat", "", "", live))
+        Some(self.board("heartbeat", "", "", map_phase != "gameover"))
+    }
+
+    /// Round sonu ve maç sonu: kendi round verilerimizi işler, skoru ve sonucu günceller.
+    fn round_tick(&mut self, payload: &Value, map_phase: &str) {
+        let round_phase = payload.pointer("/round/phase").and_then(|v| v.as_str()).unwrap_or("");
+        let ct = num(payload.pointer("/map/team_ct/score"));
+        let t = num(payload.pointer("/map/team_t/score"));
+        let (ours, theirs) = match self.team.as_str() {
+            "CT" => (ct, t),
+            "T" => (t, ct),
+            _ => (self.stats.team_score, self.stats.enemy_score),
+        };
+        self.stats.team_score = ours;
+        self.stats.enemy_score = theirs;
+        if map_phase == "warmup" {
+            self.round_phase = round_phase.to_string();
+            return;
+        }
+        if round_phase == "over" && self.round_phase != "over" && !self.r_closed {
+            self.close_round();
+        }
+        if matches!(round_phase, "freezetime" | "live") && self.r_closed {
+            self.r_kills = 0;
+            self.r_damage = 0;
+            self.r_assist = false;
+            self.r_died = false;
+            self.r_closed = false;
+        }
+        if !round_phase.is_empty() {
+            self.round_phase = round_phase.to_string();
+        }
+        if map_phase == "gameover" {
+            if !self.r_closed && self.stats.rounds < ct + t {
+                self.close_round();
+            }
+            self.stats.result = match ours.cmp(&theirs) {
+                std::cmp::Ordering::Greater => "win",
+                std::cmp::Ordering::Less => "loss",
+                std::cmp::Ordering::Equal => "draw",
+            }
+            .into();
+        }
+    }
+
+    fn close_round(&mut self) {
+        self.r_closed = true;
+        self.stats.rounds += 1;
+        self.stats.damage += self.r_damage;
+        if self.r_kills > 0 || self.r_assist || !self.r_died {
+            self.stats.kast_rounds += 1;
+        }
+        if self.r_kills > 0 {
+            self.stats.multi_kills[(self.r_kills.min(5) - 1) as usize] += 1;
+        }
     }
 
     fn remember(&mut self, kills: u32, deaths: u32, assists: u32, round_kills: u32, round_hs: u32, health: u32, round: u32, phase: &str, map: &str) {
@@ -323,6 +428,7 @@ impl Cs2Track {
             in_match,
             source: "cs2-gsi".into(),
             hwnd: 0,
+            stats: self.seen.then(|| self.stats.clone()),
         }
     }
 }
@@ -416,6 +522,7 @@ impl DotaTrack {
             in_match,
             source: "dota-gsi".into(),
             hwnd: 0,
+            stats: None,
         }
     }
 }
@@ -458,6 +565,7 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                     in_match: false,
                     source: "lol-live".into(),
                     hwnd: 0,
+                    stats: None,
                 });
             }
             continue;
@@ -580,6 +688,7 @@ fn lol_event(kind: &str, title: &str, seconds: u32, kills: u32, deaths: u32, ass
         in_match,
         source: "lol-live".into(),
         hwnd: 0,
+        stats: None,
     }
 }
 
@@ -708,4 +817,78 @@ fn steam_libraries() -> Vec<PathBuf> {
         }
     }
     roots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn cs2(player: &str, kills: u32, assists: u32) -> Value {
+        json!({
+            "provider": { "steamid": "me" },
+            "map": { "name": "de_dust2", "round": 3, "phase": "live" },
+            "round": { "phase": "live" },
+            "player": {
+                "steamid": player,
+                "name": player,
+                "team": "CT",
+                "state": { "health": 100, "round_kills": kills, "round_killhs": 0 },
+                "match_stats": { "kills": kills, "deaths": 0, "assists": assists }
+            }
+        })
+    }
+
+    #[test]
+    fn cs2_ignores_spectated_player_kills() {
+        let mut track = Cs2Track::default();
+        track.push(&cs2("me", 0, 0));
+        let spectated = track.push(&cs2("mate", 4, 2)).unwrap();
+        assert_eq!(spectated.kind, "heartbeat");
+        assert_eq!((spectated.kills, spectated.assists), (0, 0));
+        assert_eq!(track.push(&cs2("me", 1, 0)).unwrap().kind, "kill");
+        assert_eq!(track.push(&cs2("me", 1, 1)).unwrap().kind, "assist");
+    }
+
+    /// Bir GSI karesi: kim izleniyor, round evresi, skor ve kendi sayılarımız.
+    fn frame(player: &str, map_phase: &str, round_phase: &str, ct: u32, t: u32, s: (u32, u32, u32, u32, u32, u32)) -> Value {
+        let (kills, deaths, assists, round_kills, health, dmg) = s;
+        json!({
+            "provider": { "steamid": "me" },
+            "map": { "name": "de_mirage", "round": ct + t, "phase": map_phase,
+                     "team_ct": { "score": ct }, "team_t": { "score": t } },
+            "round": { "phase": round_phase },
+            "player": {
+                "steamid": player, "name": player, "team": "CT",
+                "state": { "health": health, "round_kills": round_kills, "round_killhs": 0, "round_totaldmg": dmg },
+                "match_stats": { "kills": kills, "deaths": deaths, "assists": assists, "mvps": 1, "score": 9 }
+            }
+        })
+    }
+
+    #[test]
+    fn cs2_collects_round_stats_and_keeps_them_in_menu() {
+        let mut t = Cs2Track::default();
+        // Round 1: 2 kill, 150 hasar, hayatta.
+        t.push(&frame("me", "live", "freezetime", 0, 0, (0, 0, 0, 0, 100, 0)));
+        t.push(&frame("me", "live", "live", 0, 0, (2, 0, 0, 2, 100, 150)));
+        t.push(&frame("me", "live", "over", 1, 0, (2, 0, 0, 2, 100, 150)));
+        // Round 2: öldük, takım arkadaşını izlerken o 3 kill aldı.
+        t.push(&frame("me", "live", "freezetime", 1, 0, (2, 0, 0, 0, 100, 0)));
+        t.push(&frame("me", "live", "live", 1, 0, (2, 1, 0, 0, 0, 40)));
+        t.push(&frame("mate", "live", "live", 1, 0, (9, 0, 0, 3, 100, 300)));
+        t.push(&frame("mate", "live", "over", 1, 1, (9, 0, 0, 3, 100, 300)));
+        // Maç sonu.
+        let end = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).unwrap();
+        assert!(!end.in_match);
+        let stats = end.stats.unwrap();
+        assert_eq!((stats.rounds, stats.damage, stats.kast_rounds), (2, 190, 1));
+        assert_eq!(stats.multi_kills, [0, 1, 0, 0, 0]);
+        assert_eq!((stats.team_score, stats.enemy_score, stats.result.as_str()), (1, 1, "draw"));
+        // Menüye dönüş: istatistikler sıfırlanmadan kapanış olayında gelir.
+        let menu = t.push(&json!({ "provider": { "steamid": "me" }, "player": { "steamid": "me" } })).unwrap();
+        assert!(!menu.in_match);
+        assert_eq!((menu.kills, menu.deaths), (2, 1));
+        assert_eq!(menu.stats.unwrap().rounds, 2);
+    }
 }

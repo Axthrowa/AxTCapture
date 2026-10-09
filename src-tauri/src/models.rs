@@ -881,6 +881,30 @@ pub struct MatchRecord {
     pub highlights: u32,
     #[serde(default)]
     pub source: String,
+    #[serde(default)]
+    pub ended_at: String,
+    #[serde(default)]
+    pub stats: MatchStats,
+}
+
+/// Oyun API'sinin verdiği maç ayrıntıları (şimdilik CS2 GSI dolduruyor).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MatchStats {
+    /// Oynanan (biten) round sayısı.
+    pub rounds: u32,
+    /// Toplam verilen hasar.
+    pub damage: u32,
+    /// Kill, asist veya hayatta kalınan round sayısı (KAST, takas hariç).
+    pub kast_rounds: u32,
+    pub mvps: u32,
+    pub score: u32,
+    pub team_score: u32,
+    pub enemy_score: u32,
+    /// Round başına 1K..5K sayıları.
+    pub multi_kills: [u32; 5],
+    /// "win" | "loss" | "draw" | "" (maç bitmeden çıkıldı).
+    pub result: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
