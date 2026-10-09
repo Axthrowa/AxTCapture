@@ -157,7 +157,7 @@ fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::Rep
         }
         let to = group.last + after;
         let from = (group.first - before).max(to - std::time::Duration::from_secs(90));
-        match engine.save_range(from, to, group.title.clone(), group.kind.to_string(), "PUBG replay".into(), Some(GAME)) {
+        match engine.save_range(from, to, group.title.clone(), group.kind.to_string(), "PUBG replay".into(), Some(GAME), &[]) {
             Ok(clip) => saved.push(clip),
             Err(error) => eprintln!("[pubg] {}: {error}", group.title),
         }
@@ -171,7 +171,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
         av1::transcode_later(clip.path.clone());
     }
     share::queue_discord(&settings, &clip.path, &clip.title);
-    if clip.kind != "screenshot" {
+    if clip.kind != "screenshot" && !clip.uploaded {
         match settings.auto_upload.as_str() {
             "now" => {
                 let id = clip.id.clone();
@@ -616,10 +616,17 @@ fn bind_shortcuts(app: &tauri::AppHandle) {
             map.push((shortcut, Action::Clip(Some(extra.seconds.clamp(5, 1200)))));
         }
     }
-    if !settings.game_switch_hotkey.trim().is_empty() {
-        let shortcut = parse_hotkey(&settings.game_switch_hotkey, Code::F6);
+    for (key, fallback, action) in [
+        (&settings.game_switch_hotkey, Code::F6, Action::GameSwitch),
+        (&settings.overlay_hotkey, Code::KeyZ, Action::Overlay),
+        (&settings.link_hotkey, Code::F8, Action::Link),
+    ] {
+        if key.trim().is_empty() {
+            continue;
+        }
+        let shortcut = parse_hotkey(key, fallback);
         if map.iter().all(|(s, _)| s.id() != shortcut.id()) {
-            map.push((shortcut, Action::GameSwitch));
+            map.push((shortcut, action));
         }
     }
     for (shortcut, action) in map {
@@ -685,6 +692,10 @@ enum Action {
     Session,
     Mark,
     GameSwitch,
+    /// Oyun içi kaplamayı aç/kapat.
+    Overlay,
+    /// Klip al, yükle, linki panoya kopyala.
+    Link,
 }
 
 fn run_action(app: &tauri::AppHandle, action: Action) {
@@ -744,12 +755,115 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
             Ok(game) => (format!("Kayıt oyunu: {game}"), true),
             Err(error) => (error, false),
         },
+        Action::Overlay => {
+            toggle_overlay(app);
+            return;
+        }
+        Action::Link => {
+            toast::show("Klip alınıyor, link hazırlanıyor…", true);
+            let seconds = {
+                let snap = engine.snapshot();
+                snap.settings.for_game(&snap.live.game).clip_seconds
+            };
+            match engine.save_clip(seconds) {
+                Ok(clip) => {
+                    let _ = app.emit("clip-saved", &clip);
+                    match engine.share_clip(&clip.id, "", settings.share_expiry_days) {
+                        Ok(shared) => {
+                            engine::copy_text(&shared.share_url);
+                            finish_clip(&engine, &shared);
+                            let _ = app.emit("library-changed", 0);
+                            ("Link panoya kopyalandı".to_string(), true)
+                        }
+                        Err(error) => {
+                            finish_clip(&engine, &clip);
+                            (format!("Klip kaydedildi ama yüklenemedi: {error}"), false)
+                        }
+                    }
+                }
+                Err(error) => (error, false),
+            }
+        }
     };
+    // Link kısayolu sessiz modda da sonucu söyler: kullanıcı panoya bir şey gelmesini bekliyor.
+    let quiet = quiet && !matches!(action, Action::Link);
     if !quiet || !good {
         toast::show(&notice, good);
     }
     let _ = app.emit("notice", notice);
     let _ = app.emit("state", engine.snapshot());
+}
+
+/// Oyun içi kaplama: oyunun üstünde saydam, her zaman üstte, görev çubuğunda görünmeyen pencere.
+/// Kenarlıksız pencere modunda oyunun üstünde görünür; exclusive tam ekranda görünmez.
+fn toggle_overlay(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.set_focus();
+            let _ = app.emit_to("overlay", "overlay-shown", 0);
+        }
+        return;
+    }
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|w| w.primary_monitor().ok().flatten());
+    let builder = tauri::WebviewWindowBuilder::new(app, "overlay", tauri::WebviewUrl::App("index.html#overlay".into()))
+        .title("AxT Capture kaplama")
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .focused(true);
+    let builder = match &monitor {
+        Some(m) => {
+            let scale = m.scale_factor();
+            let size = m.size().to_logical::<f64>(scale);
+            let pos = m.position().to_logical::<f64>(scale);
+            builder.inner_size(size.width, size.height).position(pos.x, pos.y)
+        }
+        None => builder.maximized(true),
+    };
+    match builder.build() {
+        Ok(window) => {
+            exclude_from_capture(&window);
+            let _ = window.set_focus();
+        }
+        Err(error) => {
+            let _ = app.emit("notice", format!("Kaplama açılamadı: {error}"));
+        }
+    }
+}
+
+/// Kaplama kendi kayıtlarımıza (ekran/masaüstü yakalama) girmesin.
+fn exclude_from_capture(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        #[link(name = "user32")]
+        extern "system" {
+            fn SetWindowDisplayAffinity(hwnd: isize, affinity: u32) -> i32;
+        }
+        const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
+        unsafe {
+            SetWindowDisplayAffinity(hwnd.0 as isize, WDA_EXCLUDEFROMCAPTURE);
+        }
+    }
+}
+
+#[tauri::command]
+fn hide_overlay(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn copy_text(text: String) {
+    engine::copy_text(&text);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -828,6 +942,34 @@ pub fn run() {
                             let _ = pubg.emit("notice", format!("Maç sonu klibi: {}", clip.title));
                         }
                     }
+                }
+            });
+            // Maç sonu: "tüm maçı kaydet" vurgularını kes ve özet videoyu hazırla.
+            let matches_app = app.handle().clone();
+            std::thread::spawn(move || {
+                affinity::pin_background();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let engine = matches_app.state::<Engine>();
+                    if !engine.has_match_jobs() {
+                        continue;
+                    }
+                    // Son olayın olay sonrası süresi tampona yazılsın.
+                    std::thread::sleep(std::time::Duration::from_secs(12));
+                    let quiet = engine.snapshot().settings.streamer_mode;
+                    for (clip, summary) in engine.process_match_jobs() {
+                        finish_clip(&engine, &clip);
+                        let _ = matches_app.emit("clip-saved", &clip);
+                        if summary {
+                            if !quiet {
+                                toast::show("Maç özetin hazır", true);
+                            }
+                            let _ = matches_app.emit("notice", format!("Maç özetin hazır: {}", clip.title));
+                        } else {
+                            let _ = matches_app.emit("notice", format!("Maç vurgusu: {}", clip.title));
+                        }
+                    }
+                    let _ = matches_app.emit("library-changed", 0);
                 }
             });
             let watcher = app.handle().clone();
@@ -982,6 +1124,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            hide_overlay,
+            copy_text,
             list_windows,
             select_window,
             save_settings,

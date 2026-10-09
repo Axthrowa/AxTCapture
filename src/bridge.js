@@ -40,6 +40,7 @@ const PASSTHROUGH = [
   "fallbackDir", "minFreeGb", "linkedDirs", "captureWithoutGame", "screenTriggers", "autoHighlight",
   "shareTarget", "s3Endpoint", "s3Region", "s3Bucket", "s3AccessKey", "s3PublicBase", "shareHttpUrl",
   "sharePrivacy", "shareExpiryDays", "autoUpload", "hudDetect", "pubgReplay",
+  "matchHighlights", "matchSummary", "overlayHotkey", "linkHotkey",
 ];
 
 function electronConfig(settings = {}) {

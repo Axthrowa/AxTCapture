@@ -344,6 +344,18 @@ pub struct UserSettings {
     /// PUBG maç sonu analizi (Medal yöntemi): oyunun replay olaylarından klip.
     #[serde(default = "yes")]
     pub pubg_replay: bool,
+    /// Tüm maçı tamponda tut, maç bitince yalnızca olayların çevresini klip olarak kes (Outplayed yöntemi).
+    #[serde(default)]
+    pub match_highlights: bool,
+    /// Maç bitince o maçın kliplerinden tek bir özet video yap.
+    #[serde(default = "yes")]
+    pub match_summary: bool,
+    /// Oyun içi kaplamayı açıp kapatan kısayol.
+    #[serde(default = "hot_overlay")]
+    pub overlay_hotkey: String,
+    /// Klip al, yükle, linki panoya kopyala.
+    #[serde(default = "hot_link")]
+    pub link_hotkey: String,
     /// Arayüz ölçeği (1.0 = %100).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
@@ -618,6 +630,14 @@ fn hot_clip() -> String {
     "F8".into()
 }
 
+fn hot_overlay() -> String {
+    "Alt+Z".into()
+}
+
+fn hot_link() -> String {
+    "Ctrl+F8".into()
+}
+
 fn hot_session() -> String {
     "F9".into()
 }
@@ -779,6 +799,10 @@ impl Default for UserSettings {
             screen_triggers: Vec::new(),
             hud_detect: true,
             pubg_replay: true,
+            match_highlights: false,
+            match_summary: true,
+            overlay_hotkey: hot_overlay(),
+            link_hotkey: hot_link(),
             ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),

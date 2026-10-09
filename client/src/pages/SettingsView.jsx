@@ -44,7 +44,7 @@ const NAV = [
 ];
 
 const HOTKEYS = [
-  'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+  'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'Alt+Z', 'Alt+X',
   'Alt+F8', 'Alt+F9', 'Alt+F10', 'Alt+F12',
   'Ctrl+F8', 'Ctrl+F9', 'Ctrl+F10',
   'Shift+F8', 'Shift+F9', 'Shift+F10',
@@ -349,6 +349,12 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             </Row>
             <Row title="Oyun değiştirme kısayolu" text="Birden fazla oyun açıkken kaydedilen oyunu sıradakine geçirir. Elle seçilen oyun, penceresi kapanana kadar otomatik değişmez.">
               <Select value={opt.gameSwitchHotkey || ''} onChange={(gameSwitchHotkey) => setOpt({ gameSwitchHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
+            </Row>
+            <Row title="Oyun içi kaplama" text="Oyundan çıkmadan son kliplerini gör, oynat, sil ve linkini kopyala. Kenarlıksız pencere modunda çalışır; tam ekran (exclusive) modda görünmez.">
+              <Select value={opt.overlayHotkey ?? 'Alt+Z'} onChange={(overlayHotkey) => setOpt({ overlayHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
+            </Row>
+            <Row title="Tek tuşla link" text="Klip alır, buluta yükler ve linki panoya kopyalar. Paylaşım ayarlarında bir yükleme hedefi seçili olmalı.">
+              <Select value={opt.linkHotkey ?? 'Ctrl+F8'} onChange={(linkHotkey) => setOpt({ linkHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>
             <Row title="Voice Clipping (Sesle Tetiklenen Klip)" text="Mikrofondaki ani yüksek ses ve çığlık anlarında (hype/reaksiyon) otomatik klip kaydeder.">
               <div className="flex items-center gap-3">

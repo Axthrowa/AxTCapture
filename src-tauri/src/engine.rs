@@ -38,6 +38,23 @@ struct RangeRequest {
     reply: Sender<Result<Clip, String>>,
 }
 
+/// "Tüm maçı kaydet" açıkken tampon, maç bitip vurgular kesilene kadar kısaltılmaz.
+static MATCH_HOLD: AtomicBool = AtomicBool::new(false);
+
+/// Oyun API'si olan kaynaklar: maç başı/sonu ve olay zamanı güvenilir.
+fn api_source(source: &str) -> bool {
+    matches!(source, "cs2-gsi" | "dota-gsi" | "lol-live" | "rl-stats")
+}
+
+/// Maç bitince arka planda yapılacak iş: vurguları kes ve/veya özet video yap.
+pub struct MatchJob {
+    pub game: String,
+    pub map: String,
+    pub started: SystemTime,
+    /// (zaman, tür, başlık); yalnızca "tüm maçı kaydet" modunda dolu.
+    pub events: Vec<(SystemTime, String, String)>,
+}
+
 enum Cmd {
     Stop,
     Save(SaveRequest),
@@ -72,6 +89,10 @@ pub struct Engine {
     recent_events: Mutex<VecDeque<(SystemTime, String, String)>>,
     /// Kısayolla elle seçilen oyun penceresi; açık kaldıkça otomatik oyun değiştirme onu ezmez.
     manual_hwnd: Mutex<u64>,
+    /// Açık maçın olayları ("tüm maçı kaydet" modunda klip yerine biriktirilir).
+    match_events: Mutex<Vec<(SystemTime, String, String)>>,
+    /// Bitmiş, işlenmeyi bekleyen maçlar.
+    match_jobs: Mutex<Vec<MatchJob>>,
 }
 
 impl Engine {
@@ -99,6 +120,8 @@ impl Engine {
             paused: AtomicBool::new(false),
             recent_events: Mutex::new(VecDeque::new()),
             manual_hwnd: Mutex::new(0),
+            match_events: Mutex::new(Vec::new()),
+            match_jobs: Mutex::new(Vec::new()),
         }
     }
 
@@ -263,7 +286,22 @@ impl Engine {
             .map(|c| PathBuf::from(&c.path))
             .ok_or("Kayıt bulunamadı.")?;
         let privacy = if privacy.is_empty() { settings.share_privacy.as_str() } else { privacy };
-        let uploaded = crate::cloud::upload(&settings, &path, privacy, expiry_days)?;
+        let mut uploaded = crate::cloud::upload(&settings, &path, privacy, expiry_days)?;
+        // Herkese açık S3 linkinde Discord önizlemesi için Open Graph sayfası; olmazsa doğrudan video linki kalır.
+        if privacy != "private" && settings.share_target == "s3" && !settings.s3_public_base.trim().is_empty() {
+            let (title, thumb) = self
+                .clips
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| (c.title.clone(), PathBuf::from(&c.thumbnail_path)))
+                .unwrap_or_default();
+            let size = capture::probe_size(&path).unwrap_or((1920, 1080));
+            if let Ok(page) = crate::cloud::publish_page(&settings, &uploaded.key, &uploaded.url, &title, Some(&thumb), size) {
+                uploaded.url = page;
+            }
+        }
         let root = self.output_root();
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         let clip = clips.iter_mut().find(|c| c.id == id).ok_or("Kayıt bulunamadı.")?;
@@ -311,6 +349,9 @@ impl Engine {
         let mut removed = 0;
         for (id, key) in due {
             if crate::cloud::s3_delete(&settings, &key).is_ok() {
+                for companion in crate::cloud::companion_keys(&key) {
+                    let _ = crate::cloud::s3_delete(&settings, &companion);
+                }
                 let root = self.output_root();
                 let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(clip) = clips.iter_mut().find(|c| c.id == id) {
@@ -575,6 +616,7 @@ impl Engine {
         event_type: String,
         detail: String,
         game: Option<&str>,
+        events: &[(SystemTime, String, String)],
     ) -> Result<Clip, String> {
         if !self.worker_alive() {
             return Err("Kayıt açık değil.".into());
@@ -585,6 +627,15 @@ impl Engine {
         if let Some(game) = game {
             clip.game = game.to_string();
         }
+        // Klibin başı: bitişten süre kadar geri (aralığın başı tampon dışında kalmış olabilir).
+        let start = to - Duration::from_secs_f64(clip.duration_secs.max(0.0));
+        clip.markers = events
+            .iter()
+            .filter_map(|(at, kind, label)| {
+                let offset = at.duration_since(start).ok()?.as_secs_f64();
+                (offset <= clip.duration_secs).then(|| Marker { seconds: offset, kind: kind.clone(), label: label.clone() })
+            })
+            .collect();
         Ok(self.push_clip(clip))
     }
 
@@ -929,6 +980,13 @@ impl Engine {
         if mode == "session" {
             let _ = self.bookmark(event.title.clone());
         }
+        // Tüm maçı kaydet: olay anında klip alınmaz, maç sonunda tampondan kesilir.
+        let in_open_match = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.game == event.game);
+        if settings.match_highlights && api_source(&event.source) && in_open_match {
+            self.match_events.lock().unwrap_or_else(|e| e.into_inner()).push((SystemTime::now(), event.kind.clone(), event.title.clone()));
+            self.add_highlight();
+            return None;
+        }
         self.mark_clipped(&event.kind);
         let (before, after) = if event.source == "manual" {
             (event.seconds.max(5), 0)
@@ -1100,6 +1158,10 @@ impl Engine {
             }
         }
         if open.is_none() && event.in_match && event.source != "pencere" {
+            self.match_events.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            if api_source(&event.source) && self.settings.lock().unwrap_or_else(|e| e.into_inner()).match_highlights {
+                MATCH_HOLD.store(true, Ordering::SeqCst);
+            }
             *open = Some(MatchRecord {
                 id: new_id(),
                 game: event.game.clone(),
@@ -1160,12 +1222,90 @@ impl Engine {
     }
 
     fn finish_match(&self, mut record: MatchRecord) {
+        let events = std::mem::take(&mut *self.match_events.lock().unwrap_or_else(|e| e.into_inner()));
         // Masaüstü kaydında maç yoktur; ses/ekran olayları oraya maç açmasın.
         let played = record.kills + record.deaths + record.assists + record.stats.rounds + record.highlights > 0;
-        if played && record.game != "Masaüstü" {
-            record.ended_at = Local::now().to_rfc3339();
-            self.store_match(record);
+        if !played || record.game == "Masaüstü" {
+            MATCH_HOLD.store(false, Ordering::SeqCst);
+            return;
         }
+        record.ended_at = Local::now().to_rfc3339();
+        let summary = self.settings.lock().unwrap_or_else(|e| e.into_inner()).match_summary;
+        if !events.is_empty() || (summary && api_source(&record.source)) {
+            let started = chrono::DateTime::parse_from_rfc3339(&record.started_at)
+                .map(SystemTime::from)
+                .unwrap_or_else(|_| SystemTime::now());
+            self.match_jobs.lock().unwrap_or_else(|e| e.into_inner()).push(MatchJob {
+                game: record.game.clone(),
+                map: record.map.clone(),
+                started,
+                events,
+            });
+        } else {
+            MATCH_HOLD.store(false, Ordering::SeqCst);
+        }
+        self.store_match(record);
+    }
+
+    pub fn has_match_jobs(&self) -> bool {
+        !self.match_jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    /// Bitmiş maçları işler: biriken olayları kliplere keser, istenirse özet video yapar.
+    /// ffmpeg yüzünden uzun sürebilir; arka plan iş parçacığından çağrılır.
+    /// Dönen her öğe: (klip, özet videosu mu).
+    pub fn process_match_jobs(&self) -> Vec<(Clip, bool)> {
+        let jobs = std::mem::take(&mut *self.match_jobs.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut made = Vec::new();
+        for job in jobs {
+            let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let timing = settings.for_game(&job.game);
+            let before = Duration::from_secs(timing.pre_roll_seconds.max(3) as u64);
+            let after = Duration::from_secs(timing.post_roll_seconds.clamp(2, 30) as u64);
+            let mut clips = Vec::new();
+            for group in group_events(&job.events, before + after) {
+                let first = group.first().map(|e| e.0).unwrap_or_else(SystemTime::now);
+                let last = group.last().map(|e| e.0).unwrap_or(first);
+                let to = last + after;
+                let from = (first - before).max(to - Duration::from_secs(90));
+                let (kind, title) = group_title(&group, &job.map);
+                match self.save_range(from, to, title, kind, "Maç vurgusu".into(), Some(&job.game), &group) {
+                    Ok(clip) => {
+                        made.push((clip.clone(), false));
+                        clips.push(clip);
+                    }
+                    Err(error) => eprintln!("[maç] vurgu kesilemedi: {error}"),
+                }
+            }
+            if job.events.is_empty() {
+                // Normal mod: maç sırasında alınmış otomatik klipler (eskiden yeniye).
+                let since = job.started;
+                clips = self
+                    .clips
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .filter(|c| c.game == job.game && c.kind == "clip" && !matches!(c.event_type.as_str(), "manual" | "replay" | ""))
+                    .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).map(SystemTime::from).is_ok_and(|t| t >= since))
+                    .cloned()
+                    .collect();
+                clips.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+            }
+            if settings.match_summary && clips.len() >= 2 {
+                let dir = clips_dir(&settings, &self.output_root());
+                let output = dir.join(format!("summary-{}.mp4", new_id()));
+                if crate::montage::build(&clips, &output).is_ok() {
+                    let place = crate::people::pretty_map(&job.map);
+                    let title = if place.is_empty() { format!("Maç özeti · {}", job.game) } else { format!("Maç özeti · {place}") };
+                    let clip = self.adopt_file(output.to_string_lossy().to_string(), title, job.game.clone());
+                    made.push((clip, true));
+                }
+            }
+        }
+        if self.open_match.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            MATCH_HOLD.store(false, Ordering::SeqCst);
+        }
+        made
     }
 
     fn store_match(&self, record: MatchRecord) {
@@ -1485,6 +1625,37 @@ const MATCH_KEEP_SECONDS: u32 = 45 * 60;
 const MATCH_MIN_FREE: u64 = 12 * 1024 * 1024 * 1024;
 
 /// Birleşen klibin başlığını belirleyen öncelik: daha değerli olay başlığı korur.
+/// Olayları, aralarındaki boşluk `gap`ten kısa olanlar aynı klibe düşecek şekilde gruplar.
+fn group_events(events: &[(SystemTime, String, String)], gap: Duration) -> Vec<Vec<(SystemTime, String, String)>> {
+    let mut sorted = events.to_vec();
+    sorted.sort_by_key(|e| e.0);
+    let mut groups: Vec<Vec<(SystemTime, String, String)>> = Vec::new();
+    for event in sorted {
+        match groups.last_mut() {
+            Some(group) if group.last().is_some_and(|prev| event.0.duration_since(prev.0).unwrap_or_default() <= gap) => group.push(event),
+            _ => groups.push(vec![event]),
+        }
+    }
+    groups
+}
+
+/// Grup için tür ve başlık: en değerli olay türü; birden çok kill varsa "3K".
+fn group_title(group: &[(SystemTime, String, String)], map: &str) -> (String, String) {
+    let best = group.iter().max_by_key(|e| event_rank(&e.1));
+    let kind = best.map(|e| e.1.clone()).unwrap_or_else(|| "kill".into());
+    let kills = group.iter().filter(|e| matches!(e.1.as_str(), "kill" | "headshot" | "ace")).count();
+    let place = crate::people::pretty_map(map);
+    let place = if place.is_empty() { "Maç".to_string() } else { place };
+    let title = if kind == "ace" {
+        format!("ACE - {place}")
+    } else if kills >= 2 {
+        format!("{kills}K - {place}")
+    } else {
+        best.map(|e| e.2.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Vurgu - {place}"))
+    };
+    (kind, title)
+}
+
 fn event_rank(kind: &str) -> u8 {
     match kind {
         "ace" => 6,
@@ -1960,7 +2131,7 @@ fn capture_worker(
         if pending.is_empty() {
             let mut keep_seconds = user.buffer_seconds.clamp(15, 1200);
             // PUBG maç sonu analizi: olaylar maç bitince okunur, kayıt maç boyunca tutulur (diskte yer varsa).
-            if user.pubg_replay && crate::hud_detect::supports(&game) {
+            if MATCH_HOLD.load(Ordering::SeqCst) || (user.pubg_replay && crate::hud_detect::supports(&game)) {
                 let free = crate::devices::free_bytes(&dir).unwrap_or(0);
                 if free > MATCH_MIN_FREE {
                     keep_seconds = keep_seconds.max(MATCH_KEEP_SECONDS);
@@ -2285,7 +2456,7 @@ fn sound_for(settings: &UserSettings, clip: &Clip) -> bool {
     settings.clip_sound
 }
 
-fn copy_text(text: &str) {
+pub(crate) fn copy_text(text: &str) {
     let _ = hidden_command("powershell")
         .args(["-NoProfile", "-Command", &format!("Set-Clipboard -Value '{}'", text.replace('\'', ""))])
         .status();
@@ -2413,8 +2584,23 @@ mod live_tests {
                 paused: AtomicBool::new(false),
             recent_events: Mutex::new(VecDeque::new()),
             manual_hwnd: Mutex::new(0),
+                match_events: Mutex::new(Vec::new()),
+                match_jobs: Mutex::new(Vec::new()),
             }
         }
+    }
+
+    #[test]
+    fn match_events_group_into_highlights() {
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let at = |s: u64, kind: &str| (t0 + Duration::from_secs(s), kind.to_string(), format!("{kind} {s}"));
+        // 0-8 sn arası üç kill tek klip; 60. sn'deki asist ayrı klip.
+        let events = vec![at(8, "kill"), at(0, "kill"), at(4, "kill"), at(60, "assist")];
+        let groups = group_events(&events, Duration::from_secs(15));
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].len(), 3);
+        assert_eq!(group_title(&groups[0], "de_mirage"), ("kill".to_string(), "3K - Mirage".to_string()));
+        assert_eq!(group_title(&groups[1], "de_mirage"), ("assist".to_string(), "assist 60".to_string()));
     }
 
     fn event(game: &str, kind: &str, source: &str) -> GameEvent {
@@ -2480,7 +2666,7 @@ mod live_tests {
         thread::sleep(Duration::from_secs(4));
         let now = SystemTime::now();
         let range = engine
-            .save_range(now - Duration::from_secs(12), now - Duration::from_secs(4), "aralık".into(), "kill".into(), String::new(), Some("PUBG: BATTLEGROUNDS"))
+            .save_range(now - Duration::from_secs(12), now - Duration::from_secs(4), "aralık".into(), "kill".into(), String::new(), Some("PUBG: BATTLEGROUNDS"), &[])
             .expect("aralık klibi");
         println!("range {} {:.2}s {}", range.path, range.duration_secs, range.game);
         assert!(range.duration_secs > 6.5 && range.duration_secs < 9.5, "aralık süresi {}", range.duration_secs);

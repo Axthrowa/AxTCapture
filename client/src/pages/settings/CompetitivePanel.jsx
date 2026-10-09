@@ -61,6 +61,21 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           Yalnızca oyunların resmi verisi ve kendi ekran kaydın kullanılır; oyun belleğine dokunulmaz (hile korumasıyla sorun çıkmaz).
         </p>
       </div>
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2">
+        <div className="text-xs font-bold text-white">Maç modu</div>
+        <label className="flex items-start gap-2 text-xs text-slate-300">
+          <input type="checkbox" className="mt-0.5" checked={!!opt.matchHighlights} onChange={(e) => setOpt({ matchHighlights: e.target.checked })} />
+          <span>
+            Tüm maçı kaydet, sadece önemli anları sakla (Outplayed yöntemi): maç sırasında klip alınmaz, kayıt maç boyunca tutulur.
+            Maç bitince her olayın çevresi (olay öncesi/sonrası sürelerinle) klip olarak kesilir, yakın olaylar tek klipte birleşir, gerisi silinir.
+            CS2, Dota 2, LoL ve Rocket League için. Kayıt en fazla 45 dk tutulur ve diskte 12 GB'tan fazla boş yer gerekir.
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-xs text-slate-300">
+          <input type="checkbox" className="mt-0.5" checked={opt.matchSummary !== false} onChange={(e) => setOpt({ matchSummary: e.target.checked })} />
+          <span>Maç sonu özet videosu: maçın kliplerini tek videoda birleştir ve “Maç özetin hazır” bildirimi göster.</span>
+        </label>
+      </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <Card title="Counter-Strike 2" method="Resmi GSI" ok={/dinleniyor|cs2/i.test(gsi)} events="Öldürme, kafadan vuruş, 2K/3K/4K, ace, clutch, asist, ölüm">
           <p className="text-[11px] text-slate-500">{gsi || 'Durum bilinmiyor'}</p>

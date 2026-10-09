@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "AxT Capture varsayılan izinleri",
-  "windows": ["main"],
+  "windows": ["main", "overlay"],
   "permissions": [
     "core:default",
     "opener:default"

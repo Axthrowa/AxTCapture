@@ -1193,6 +1193,19 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// Videonun genişlik ve yüksekliği.
+pub fn probe_size(path: &Path) -> Option<(u32, u32)> {
+    let out = hidden("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (w, h) = text.trim().split_once('x')?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
 pub fn thumbnail(video: &Path) -> Option<PathBuf> {
     let thumb = video.with_extension("jpg");
     let duration = probe_duration(video).unwrap_or(0.0);

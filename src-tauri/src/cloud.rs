@@ -277,6 +277,96 @@ pub fn s3_delete(settings: &UserSettings, key: &str) -> Result<(), String> {
     }
 }
 
+/// Videonun yanındaki önizleme sayfası ve kapak resmi (yalnızca herkese açık S3 paylaşımında).
+pub fn companion_keys(key: &str) -> [String; 2] {
+    let stem = key.strip_suffix(".mp4").unwrap_or(key);
+    [format!("{stem}.html"), format!("{stem}.jpg")]
+}
+
+/// Herkese açık S3 paylaşımı için Open Graph etiketli küçük bir oynatıcı sayfası yükler; Discord ve
+/// diğer uygulamalar linki video önizlemesiyle gösterir. Sayfanın adresini döner.
+pub fn publish_page(settings: &UserSettings, key: &str, video_url: &str, title: &str, thumbnail: Option<&Path>, size: (u32, u32)) -> Result<String, String> {
+    let public = settings.s3_public_base.trim().trim_end_matches('/');
+    if settings.share_target != "s3" || public.is_empty() {
+        return Err("Önizleme sayfası yalnızca herkese açık S3 adresiyle yapılabilir.".into());
+    }
+    let [page_key, image_key] = companion_keys(key);
+    let mut image_url = String::new();
+    if let Some(thumb) = thumbnail.filter(|p| p.exists()) {
+        let bytes = std::fs::read(thumb).map_err(|e| e.to_string())?;
+        s3_put(settings, &image_key, bytes, "image/jpeg")?;
+        image_url = format!("{public}/{}", uri_encode(&image_key, true));
+    }
+    let html = og_page(title, video_url, &image_url, size);
+    s3_put(settings, &page_key, html.into_bytes(), "text/html; charset=utf-8")?;
+    Ok(format!("{public}/{}", uri_encode(&page_key, true)))
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub fn og_page(title: &str, video: &str, image: &str, (width, height): (u32, u32)) -> String {
+    let title = html_escape(title);
+    let video = html_escape(video);
+    let image = html_escape(image);
+    let image_tags = if image.is_empty() {
+        String::new()
+    } else {
+        format!("<meta property=\"og:image\" content=\"{image}\">\n<meta name=\"twitter:image\" content=\"{image}\">\n")
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"tr\"><head><meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>{title}</title>\n\
+<meta property=\"og:site_name\" content=\"AxT Capture\">\n\
+<meta property=\"og:title\" content=\"{title}\">\n\
+<meta property=\"og:type\" content=\"video.other\">\n\
+<meta property=\"og:video\" content=\"{video}\">\n\
+<meta property=\"og:video:secure_url\" content=\"{video}\">\n\
+<meta property=\"og:video:type\" content=\"video/mp4\">\n\
+<meta property=\"og:video:width\" content=\"{width}\">\n\
+<meta property=\"og:video:height\" content=\"{height}\">\n\
+<meta name=\"twitter:card\" content=\"player\">\n\
+{image_tags}\
+<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif}}\
+main{{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}}\
+video{{max-width:100%;max-height:85vh}}</style>\n\
+</head><body><main><video src=\"{video}\" controls autoplay playsinline></video><div>{title}</div></main></body></html>\n"
+    )
+}
+
+/// Bayt dizisini S3'e koyar (küçük dosyalar: sayfa, kapak resmi).
+fn s3_put(settings: &UserSettings, key: &str, body: Vec<u8>, content_type: &str) -> Result<(), String> {
+    let (endpoint, bucket, access, secret_key) = s3_settings(settings)?;
+    let region = region(settings);
+    let creds = Credentials { access_key: &access, secret_key: &secret_key, region: &region };
+    let object_path = format!("/{bucket}/{key}");
+    let now = Utc::now();
+    let headers = vec![
+        ("content-type".to_string(), content_type.to_string()),
+        ("host".to_string(), host_of(&endpoint)),
+        ("x-amz-content-sha256".to_string(), "UNSIGNED-PAYLOAD".to_string()),
+        ("x-amz-date".to_string(), now.format("%Y%m%dT%H%M%SZ").to_string()),
+    ];
+    let (sig, signed) = signature(&creds, "PUT", &object_path, &[], &headers, "UNSIGNED-PAYLOAD", now);
+    let mut request = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?
+        .put(format!("{endpoint}{}", uri_encode(&object_path, true)))
+        .header("Authorization", authorization(&creds, &sig, &signed, now));
+    for (k, v) in headers.iter().filter(|(k, _)| k != "host") {
+        request = request.header(k, v);
+    }
+    let response = request.body(body).send().map_err(|e| format!("Yükleme başarısız: {e}"))?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("Depolama yüklemeyi reddetti ({})", response.status()))
+    }
+}
+
 /// Özel S3 bağlantısını yeniler (imzalı bağlantılar en fazla 7 gün geçerlidir).
 pub fn refresh_link(settings: &UserSettings, key: &str) -> Result<(String, String), String> {
     let (endpoint, bucket, access, secret_key) = s3_settings(settings)?;
