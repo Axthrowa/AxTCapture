@@ -459,6 +459,15 @@ fn whisper_find(app: &AppHandle) -> (Option<PathBuf>, Option<PathBuf>) {
     (exe, model)
 }
 
+/// Kurulu whisper programı ve modeli (sesli komut için).
+pub(crate) fn whisper_paths() -> Option<(PathBuf, PathBuf)> {
+    let app = crate::host()?;
+    match whisper_find(app) {
+        (Some(exe), Some(model)) => Some((exe, model)),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 pub async fn editor_whisper_status(app: AppHandle) -> Result<serde_json::Value, String> {
     let (exe, model) = whisper_find(&app);

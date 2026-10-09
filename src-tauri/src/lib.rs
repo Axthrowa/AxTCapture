@@ -31,6 +31,7 @@ mod share;
 mod stats;
 mod telemetry;
 mod toast;
+mod voice;
 mod youtube;
 
 use std::sync::OnceLock;
@@ -252,6 +253,18 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
 }
 
 static HOST: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub(crate) fn host() -> Option<&'static tauri::AppHandle> {
+    HOST.get()
+}
+
+/// Sesli komut duyuldu: klip kısayoluyla aynı işi yap.
+pub(crate) fn voice_clip(heard: &str) {
+    if let Some(app) = HOST.get() {
+        let _ = app.emit("notice", format!("Sesli komut: “{}”", heard.trim()));
+        run_action(app, Action::Clip(None));
+    }
+}
 
 /// Arka plan iş parçacıklarından arayüze olay gönderir.
 pub(crate) fn emit<S: serde::Serialize + Clone>(name: &str, payload: S) {

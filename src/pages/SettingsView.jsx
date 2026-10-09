@@ -89,6 +89,48 @@ function Select({ value, onChange, options }) {
   );
 }
 
+// Sesli komut: yerel whisper kurulu değilse buradan kurulur (editörün altyazısıyla aynı kurulum).
+function VoiceCommandRow({ opt, setOpt }) {
+  const [whisper, setWhisper] = useState(null);
+  const [busy, setBusy] = useState('');
+  const refresh = () => call('editor_whisper_status').then(setWhisper).catch(() => setWhisper({ available: false }));
+  useEffect(() => { refresh(); }, []);
+  const install = async () => {
+    setBusy('Whisper indiriliyor… (bir kez, ~150 MB)');
+    try {
+      await call('editor_whisper_install', { model: 'base' });
+      setBusy('');
+      refresh();
+    } catch (e) {
+      setBusy(String(e));
+    }
+  };
+  return (
+    <Row
+      title="Sesli komutla klip"
+      text="Mikrofona komutu söyle, klip alınsın. Konuşma bilgisayarında whisper.cpp ile çözülür; hiçbir ses dışarı gönderilmez. Konuşma sırasında az miktar işlemci kullanır."
+    >
+      <div className="flex flex-col items-end gap-2">
+        <div className="flex items-center gap-2">
+          <input
+            value={opt.voicePhrase ?? 'klip al'}
+            onChange={(e) => setOpt({ voicePhrase: e.target.value })}
+            className="w-32 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+            title="Komut"
+          />
+          <Check checked={!!opt.voiceCommand} disabled={whisper && !whisper.available} onChange={(voiceCommand) => setOpt({ voiceCommand })} />
+        </div>
+        {whisper && !whisper.available && (
+          <button onClick={install} disabled={!!busy} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+            Whisper'ı kur
+          </button>
+        )}
+        {busy && <p className="max-w-[240px] text-right text-[11px] text-slate-400">{busy}</p>}
+      </div>
+    </Row>
+  );
+}
+
 // Güncelleme: adres kaydedildikten sonra denetlenir; kurulum imza doğrulamasıyla yapılır.
 function UpdateRow({ url, onUrl }) {
   const [state, setState] = useState({ text: '', version: '', busy: false });
@@ -400,6 +442,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
             <Row title="Tek tuşla link" text="Klip alır, buluta yükler ve linki panoya kopyalar. Paylaşım ayarlarında bir yükleme hedefi seçili olmalı.">
               <Select value={opt.linkHotkey ?? 'Ctrl+F8'} onChange={(linkHotkey) => setOpt({ linkHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>
+            <VoiceCommandRow opt={opt} setOpt={setOpt} />
             <Row title="Voice Clipping (Sesle Tetiklenen Klip)" text="Mikrofondaki ani yüksek ses ve çığlık anlarında (hype/reaksiyon) otomatik klip kaydeder.">
               <div className="flex items-center gap-3">
                 <Check checked={!!opt.voiceClipping} onChange={(voiceClipping) => setOpt({ voiceClipping })} />

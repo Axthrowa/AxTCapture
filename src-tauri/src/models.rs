@@ -374,6 +374,11 @@ pub struct UserSettings {
     /// Otomatik kliplere uygulanan düzenleme şablonu: "" | "slowmo" | "zoom" | "slowmo_zoom".
     #[serde(default)]
     pub auto_edit: String,
+    /// Sesli komutla klip: mikrofonda komut (yerel whisper) duyulunca klip al.
+    #[serde(default)]
+    pub voice_command: bool,
+    #[serde(default = "voice_phrase")]
+    pub voice_phrase: String,
     /// Arayüz ölçeği (1.0 = %100).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
@@ -648,6 +653,10 @@ fn hot_clip() -> String {
     "F8".into()
 }
 
+fn voice_phrase() -> String {
+    "klip al".into()
+}
+
 fn hot_overlay() -> String {
     "Alt+Z".into()
 }
@@ -825,6 +834,8 @@ impl Default for UserSettings {
             update_url: String::new(),
             compress_after_days: 0,
             auto_edit: String::new(),
+            voice_command: false,
+            voice_phrase: voice_phrase(),
             ui_scale: default_ui_scale(),
             auto_highlight: true,
             share_target: String::new(),

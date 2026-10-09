@@ -266,14 +266,21 @@ pub struct PeakMeter {
     hot: u32,
     started: Instant,
     last: Option<Instant>,
+    /// Sesli komut dinleyicisi (yalnızca mikrofonda).
+    voice: Option<crate::voice::VoiceListener>,
+    /// Bağırma/ani ses vurgusu bildirilsin mi (yalnızca sesli komut için açıldıysa hayır).
+    report: bool,
 }
 
 impl PeakMeter {
     fn new(mic: bool, game: &str, threshold_db: f32) -> Self {
-        Self { mic, game: game.into(), threshold_db, acc: 0.0, count: 0, baseline: -50.0, hot: 0, started: Instant::now(), last: None }
+        Self { mic, game: game.into(), threshold_db, acc: 0.0, count: 0, baseline: -50.0, hot: 0, started: Instant::now(), last: None, voice: None, report: true }
     }
 
     fn feed(&mut self, samples: &[f32]) {
+        if let Some(voice) = self.voice.as_mut() {
+            voice.feed(samples);
+        }
         for s in samples {
             self.acc += (*s as f64) * (*s as f64);
             self.count += 1;
@@ -298,6 +305,12 @@ impl PeakMeter {
     }
 
     fn window(&mut self, db: f32) {
+        if let Some(voice) = self.voice.as_mut() {
+            voice.window(db);
+        }
+        if !self.report {
+            return;
+        }
         let warm = self.started.elapsed() > Duration::from_secs(5);
         let fire = if self.mic {
             self.hot = if db > self.threshold_db { self.hot + 1 } else { 0 };
@@ -634,7 +647,15 @@ impl Pipeline {
         for (Track { label, source, .. }, listener) in plan.into_iter().zip(listeners) {
             let flag = Arc::clone(&stop);
             let meter = match label.as_str() {
-                "Mikrofon" if user.voice_clipping || highlights => Some(PeakMeter::new(true, &target.game, mic_db)),
+                "Mikrofon" if user.voice_clipping || highlights || user.voice_command => {
+                    let mut meter = PeakMeter::new(true, &target.game, mic_db);
+                    meter.report = user.voice_clipping || highlights;
+                    if user.voice_command {
+                        // Konuşma eşiği bağırma eşiğinden düşük: normal konuşulan komut da yakalanır.
+                        meter.voice = Some(crate::voice::VoiceListener::new(&user.voice_phrase, -42.0));
+                    }
+                    Some(meter)
+                }
                 "Oyun" | "Sistem" if highlights => Some(PeakMeter::new(false, &target.game, 0.0)),
                 _ => None,
             };
