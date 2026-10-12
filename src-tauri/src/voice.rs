@@ -155,7 +155,7 @@ fn spawn_check(audio: Vec<f32>, phrase: String) {
         let mut job = Some((audio, phrase));
         while let Some((audio, phrase)) = job.take() {
             let started = std::time::Instant::now();
-            let heard = transcribe(&audio);
+            let heard = transcribe(&audio, &phrase);
             let matched = heard.as_deref().is_some_and(|h| matches_command(h, &phrase));
             log(&format!(
                 "{:.1} sn konuşma · {} ms · duyulan: {:?} · komut: {}",
@@ -184,14 +184,27 @@ fn log(line: &str) {
     }
 }
 
-fn transcribe(audio: &[f32]) -> Option<String> {
+fn transcribe(audio: &[f32], phrase: &str) -> Option<String> {
     let (exe, model) = crate::editor::whisper_paths()?;
-    transcribe_with(&exe, &model, audio)
+    transcribe_with(&exe, &model, audio, phrase)
 }
 
-fn transcribe_with(exe: &Path, model: &Path, audio: &[f32]) -> Option<String> {
-    let wav = std::env::temp_dir().join(format!("axt-voice-{}.wav", std::process::id()));
+/// Son konuşmaların ses dosyaları (%TEMP%\axt-voice\): sorun giderme ve eşik ayarı için son 20'si saklanır.
+fn keep_wav(audio: &[f32]) -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join("axt-voice");
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut old: Vec<PathBuf> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wav")).collect();
+    old.sort();
+    while old.len() >= 20 {
+        let _ = std::fs::remove_file(old.remove(0));
+    }
+    let wav = dir.join(format!("{}.wav", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
     write_wav(&wav, audio).ok()?;
+    Some(wav)
+}
+
+fn transcribe_with(exe: &Path, model: &Path, audio: &[f32], phrase: &str) -> Option<String> {
+    let wav = keep_wav(audio)?;
     let threads = std::thread::available_parallelism().map(|n| (n.get() / 4).clamp(2, 4)).unwrap_or(2);
     // Düşük öncelik: oyun kare hızından çalmasın.
     let out = crate::capture::background(&exe.to_string_lossy())
@@ -201,10 +214,11 @@ fn transcribe_with(exe: &Path, model: &Path, audio: &[f32]) -> Option<String> {
         .arg("-f")
         .arg(&wav)
         .args(["-l", "tr", "-nt", "-np", "-t", &threads.to_string()])
+        // Komut ipucu: kısa Türkçe komutu ("klip al") modelin "Kali palf", "Gilipli al" gibi yazmasını azaltır.
+        .args(["--prompt", &format!("{}.", phrase.trim())])
         .stdin(Stdio::null())
         .output()
         .ok();
-    let _ = std::fs::remove_file(&wav);
     let out = out?;
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -256,18 +270,41 @@ fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-/// Komut geçiyor mu? Whisper "klip al"ı "klibal", "clip al" gibi yazabildiği için "klip" içeren
-/// komutlarda bu kelimenin her biçimi kabul edilir.
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + usize::from(ca != cb)));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Komut geçiyor mu? Whisper kısa Türkçe komutları sık yanlış yazar ("klip al" → "Kali palf",
+/// "Gilipli al", "Clip Al"). Boşluksuz metinde komuta en fazla ~1/3 harf farkla benzeyen bir parça
+/// aranır. Eşik gerçek kayıtlarla ayarlandı: sohbetten gelen cümlelerin hepsi 3+ harf uzakta kaldı.
 pub fn matches_command(heard: &str, phrase: &str) -> bool {
-    let heard = normalize(heard);
-    let phrase = normalize(phrase);
+    let squash = |t: &str| normalize(t).chars().filter(|c| *c != ' ').collect::<Vec<char>>();
+    let words = normalize(heard).split(' ').filter(|w| !w.is_empty()).count();
+    let heard = squash(heard);
+    let phrase = squash(phrase);
     if heard.is_empty() || phrase.is_empty() {
         return false;
     }
-    if heard.contains(&phrase) {
+    if heard.windows(phrase.len()).any(|w| w == phrase.as_slice()) {
         return true;
     }
-    phrase.contains("klip") && heard.split(' ').any(|w| w.starts_with("klip") || w.starts_with("klib") || w.starts_with("clip"))
+    // Benzer yazım yalnızca kısa çeviride: komut 1-2 kelimedir. Whisper gürültüde uzun altyazı
+    // cümleleri uydurur ("… Göklal Film tarafından …"); onların içindeki benzer parça sayılmaz.
+    let limit = (phrase.len() / 3).max(1);
+    if phrase.len() < 4 || words > 4 {
+        return false;
+    }
+    (0..heard.len()).any(|i| {
+        (i + 1..=(i + phrase.len() + 2).min(heard.len())).any(|j| levenshtein(&phrase, &heard[i..j]) <= limit)
+    })
 }
 
 #[cfg(test)]
@@ -283,6 +320,22 @@ mod tests {
         assert!(!matches_command("sağdan geliyor", "klip al"));
         assert!(matches_command("kaydet bunu", "kaydet bunu"));
         assert!(!matches_command("", "klip al"));
+        // Gerçek kayıtlar (axt-voice.log): "klip al" denirken whisper'ın yazdıkları…
+        for heard in ["Kali palf.", "Gilipli al.", "Clip Al", "Kilip al", "clip all"] {
+            assert!(matches_command(heard, "klip al"), "{heard}");
+        }
+        // …ve aynı oturumdaki sohbet: hiçbiri komut sayılmamalı.
+        for heard in [
+            "Hıhıhıhıhı", "On basırtı.", "(Kahkahalar)", "Haza abim yel seni bekliyoruz.", "Slobi'ye gelene kadar da mutol değildir.",
+            "Ne olmuş ki ne?", "Ah.", "Ben merdiğim.", "Tam dayaklı.", "Hmm.", "Fane ağabeyin yok oğlum.", "Söyle bıraksın giz.",
+            "Haa?", "Yokla abist almışım sen.", "Kalım mı braya oynayalım mı?", "Allah.", "4 dün yini yapalım.", "Hah.", "Yolun.",
+            "Adamlar geliyor iptal edin.", "Bizim buraya geliyorlar direkt.", "Dörtüde.", "aşağı atladı", "Ç.", "Direkt çıktım ben.",
+            "La şu programı deniyorum ben.", "Yo ölümce falan alıyor da otomatik.", "Sessizle yapıyorum.",
+            // Gürültüde whisper'ın uydurduğu altyazı cümlesi.
+            "Bu dizinin betimlemesi Göklal Film tarafından Sesli Betimleme Derneği'ne yaptırılmıştır.",
+        ] {
+            assert!(!matches_command(heard, "klip al"), "{heard}");
+        }
     }
 
     static GOT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -371,7 +424,7 @@ mod tests {
         play(&mut v, &noise(1.0, fan));
         let audio = AUDIO.lock().unwrap().clone();
         assert!(!audio.is_empty(), "konuşma yakalanmalı");
-        let heard = transcribe_with(&exe, &model, &audio).unwrap();
+        let heard = transcribe_with(&exe, &model, &audio, "klip al").unwrap();
         assert!(matches_command(&heard, "klip al"), "duyulan: {heard:?}");
     }
 }
