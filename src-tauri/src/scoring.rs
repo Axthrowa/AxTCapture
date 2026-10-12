@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use crate::capture::hidden;
 use crate::models::Clip;
 
 /// Videodan ölçülenler: en yüksek ses (dB, 0 = tam ölçek) ve sahne değişimi sayısı.
@@ -15,7 +14,7 @@ pub struct Signals {
 
 /// Tek geçişte ölçer; düşük çözünürlük ve kare hızıyla, oyun sürerken bile hafif kalır.
 pub fn analyze(path: &Path) -> Option<Signals> {
-    let out = hidden("ffmpeg")
+    let out = crate::capture::background("ffmpeg")
         .args(["-hide_banner", "-nostats", "-i"])
         .arg(path)
         .args([

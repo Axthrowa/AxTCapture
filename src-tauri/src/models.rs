@@ -50,6 +50,9 @@ pub struct Clip {
     pub markers: Vec<Marker>,
     #[serde(default)]
     pub size_bytes: u64,
+    /// FAZ M11 · Dosya parmak izi (boyut + baş/son 1 MB SHA-256); taşınan dosyayı yeniden bulmak için.
+    #[serde(default)]
+    pub fingerprint: String,
     #[serde(default)]
     pub map: String,
     /// Bağlı harici klasörden (OBS, ShadowPlay…) gelen dosya; silinince yalnızca kütüphaneden kalkar.
@@ -385,6 +388,18 @@ pub struct UserSettings {
     /// Ses vurgularını (bağırma, ani ses) zaman çizgisine "olası an" olarak işaretle.
     #[serde(default = "yes")]
     pub auto_highlight: bool,
+    /// Medal "Auto Capture Events": tüm oyunlarda otomatik klip ana anahtarı.
+    #[serde(default = "yes")]
+    pub auto_capture_events: bool,
+    /// Otomatik klibi kapatılmış oyunlar (Auto Clipping Games listesindeki anahtar).
+    #[serde(default)]
+    pub auto_clip_off_games: Vec<String>,
+    /// War Thunder oyun içi kullanıcı adı (HUD mesajlarında kendi olaylarını ayırmak için).
+    #[serde(default)]
+    pub war_thunder_name: String,
+    /// Minecraft kullanıcı adı (boşsa günlükteki "Setting user" satırından bulunur).
+    #[serde(default)]
+    pub minecraft_name: String,
     /// Paylaşım hedefi: "" (kapalı) | "s3" | "http". Gizli anahtarlar keyring'de.
     #[serde(default)]
     pub share_target: String,
@@ -410,7 +425,27 @@ pub struct UserSettings {
     /// "never" | "now" | "on_game_exit"
     #[serde(default = "never")]
     pub auto_upload: String,
+    /// FAZ K1 · Oyun açılınca tüm oturumu kaydet, oyun kapanınca bitir (oyun ayarındaki "Uzun kayıt" gibi, tüm oyunlar için).
+    #[serde(default)]
+    pub auto_session: bool,
+    /// FAZ K3 · Mikrofon cihazı (WASAPI uç nokta kimliği); boşsa Windows varsayılanı.
+    #[serde(default)]
+    pub mic_device: String,
+    /// FAZ M1 · Full Match: resmi API'li oyunlarda maçın tamamı tek video olur, olaylar yer imi.
+    #[serde(default)]
+    pub match_full: bool,
+    /// FAZ M4 · Son Silinenler: elle silinen klipler kaç gün saklansın (0 = hemen sil).
+    #[serde(default = "three")]
+    pub trash_days: u32,
+    /// FAZ M7 · Otomatik klip (yakalanan olay) bildirimleri.
+    #[serde(default = "yes")]
+    pub notify_events: bool,
 }
+
+fn three() -> u32 {
+    3
+}
+
 
 fn fourteen() -> u32 {
     14
@@ -493,6 +528,25 @@ pub struct GameProfile {
     pub pre_roll_seconds: u32,
     #[serde(default)]
     pub post_roll_seconds: u32,
+    /// Olay başına olay öncesi / sonrası süre (Outplayed gibi; 0 = oyun/genel ayar).
+    #[serde(default)]
+    pub event_rolls: Vec<EventRoll>,
+    /// FAZ K6 · Bu oyunda ana klip kısayolunun yerine geçen tuş (boşsa genel kısayol).
+    #[serde(default)]
+    pub clip_hotkey: String,
+    /// FAZ M1 · "" (genel ayar) | "normal" | "events" (maç sonunda vurgular) | "full" (tüm maç tek video)
+    #[serde(default)]
+    pub match_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EventRoll {
+    pub id: String,
+    #[serde(default)]
+    pub pre: u32,
+    #[serde(default)]
+    pub post: u32,
 }
 
 impl UserSettings {
@@ -501,6 +555,18 @@ impl UserSettings {
             return None;
         }
         self.game_profiles.iter().find(|p| p.game.eq_ignore_ascii_case(game))
+    }
+
+    /// Kayıtta kullanılan sabit kalite (CQ, H.264/HEVC ölçeği). Hazır kalite ayarları kendi değerini
+    /// getirir; "Özel"de kullanıcının seçtiği CQ geçerlidir.
+    pub fn quality_cq(&self) -> u32 {
+        match self.quality_preset.as_str() {
+            "low" => 30,
+            "standard" => 28,
+            "balanced" => 28,
+            "high" => 26,
+            _ => self.cq,
+        }
     }
 
     /// Oyun profili uygulanmış ayarlar.
@@ -544,15 +610,92 @@ impl UserSettings {
     }
 
     /// Bu oyun için kayıt kapalı mı?
+    /// FAZ K1 · Bu oyun açıkken oturum kendiliğinden kaydedilsin mi? Oyun ayarı önce gelir
+    /// ("Klipler" seçilmişse genel "tüm oturumu kaydet" anahtarı bu oyunda çalışmaz).
+    pub fn wants_session(&self, game: &str, known: bool) -> bool {
+        match self.profile(game).map(|p| p.recording_mode.as_str()) {
+            Some("session") => true,
+            Some("clips") | Some("off") => false,
+            _ => self.auto_session && known,
+        }
+    }
+
+    /// FAZ M1 · Bu oyundaki maç yakalama biçimi: "normal" (olay anında klip), "events" (maç boyunca
+    /// tampon tutulur, vurgular maç sonunda kesilir) ya da "full" (maçın tamamı tek video).
+    pub fn match_capture(&self, game: &str) -> &'static str {
+        match self.profile(game).map(|p| p.match_mode.as_str()) {
+            Some("normal") => "normal",
+            Some("events") => "events",
+            Some("full") => "full",
+            _ if self.match_full => "full",
+            _ if self.match_highlights => "events",
+            _ => "normal",
+        }
+    }
+
+    /// FAZ K6 · Oyuna özel klip kısayolu (boşsa None).
+    pub fn game_clip_hotkey(&self, game: &str) -> Option<&str> {
+        self.profile(game).map(|p| p.clip_hotkey.trim()).filter(|k| !k.is_empty())
+    }
+
     pub fn capture_off(&self, game: &str) -> bool {
         self.profile(game).is_some_and(|p| p.recording_mode == "off")
     }
 
     /// Olay bu oyunda klip üretir mi? Profil olay listesi varsa o, yoksa genel anahtarlar.
     pub fn event_enabled(&self, game: &str, kind: &str) -> bool {
-        if let Some(p) = self.profile(game).filter(|p| !p.events.is_empty()) {
-            return p.events.iter().any(|e| e == kind);
+        self.event_enabled_sub(game, kind, "")
+    }
+
+    /// Ayrıntılı olay (ör. "3k", "baron_steal") için karar. Sıra:
+    /// ana anahtar → oyun anahtarı → oyun profilindeki olay listesi → katalog varsayılanı + genel anahtar.
+    pub fn event_enabled_sub(&self, game: &str, kind: &str, sub: &str) -> bool {
+        // Ses vurguları ("olası an") ayrı ayardır; ana anahtardan etkilenmez.
+        if kind != "highlight" {
+            if !self.auto_capture_events {
+                return false;
+            }
+            if !game.is_empty() && self.auto_clip_off_games.iter().any(|g| g.eq_ignore_ascii_case(game)) {
+                return false;
+            }
         }
+        let id = if sub.is_empty() { kind } else { sub };
+        if let Some(p) = self.profile(game).filter(|p| !p.events.is_empty()) {
+            // Eski profiller genel türü ("kill") listeler; kataloğa özgü ayrıntılar ayrıca seçilir.
+            return p.events.iter().any(|e| e == id)
+                || (p.events.iter().any(|e| e == kind) && !crate::auto_events::known(game, id));
+        }
+        let general = self.kind_enabled(kind);
+        match crate::auto_events::event(game, id) {
+            Some(def) => general && def.default_on,
+            None => general,
+        }
+    }
+
+    /// Olay başına süre: profil → katalog önerisi → oyun/genel ayar. Dönen: (önce, sonra)
+    pub fn event_timing(&self, game: &str, id: &str) -> (u32, u32) {
+        let base = self.for_game(game);
+        let (mut pre, mut post) = (base.pre_roll_seconds, base.post_roll_seconds);
+        if let Some(def) = crate::auto_events::event(game, id) {
+            if def.pre > 0 && self.profile(game).map_or(true, |p| p.pre_roll_seconds == 0) {
+                pre = pre.max(def.pre);
+            }
+            if def.post > 0 && self.profile(game).map_or(true, |p| p.post_roll_seconds == 0) {
+                post = post.max(def.post);
+            }
+        }
+        if let Some(roll) = self.profile(game).and_then(|p| p.event_rolls.iter().find(|r| r.id == id)) {
+            if roll.pre > 0 {
+                pre = roll.pre;
+            }
+            if roll.post > 0 {
+                post = roll.post;
+            }
+        }
+        (pre.min(180), post.min(180))
+    }
+
+    fn kind_enabled(&self, kind: &str) -> bool {
         match kind {
             "kill" | "headshot" | "knock" => self.auto_kill,
             "death" | "down" => self.auto_death,
@@ -838,6 +981,10 @@ impl Default for UserSettings {
             voice_phrase: voice_phrase(),
             ui_scale: default_ui_scale(),
             auto_highlight: true,
+            auto_capture_events: true,
+            auto_clip_off_games: Vec::new(),
+            war_thunder_name: String::new(),
+            minecraft_name: String::new(),
             share_target: String::new(),
             s3_endpoint: String::new(),
             s3_region: String::new(),
@@ -848,6 +995,11 @@ impl Default for UserSettings {
             share_privacy: unlisted(),
             share_expiry_days: 14,
             auto_upload: never(),
+            auto_session: false,
+            mic_device: String::new(),
+            match_full: false,
+            trash_days: 3,
+            notify_events: true,
         }
     }
 }
@@ -881,6 +1033,8 @@ pub struct LiveState {
     pub bookmarks: Vec<Bookmark>,
     pub score: Scoreboard,
     pub feed: Vec<FeedItem>,
+    /// FAZ M6 · Şu anki oyunun kaydına başlanma zamanı (oyun içi panodaki oynama süresi).
+    pub game_since: String,
 }
 
 impl Default for LiveState {
@@ -896,6 +1050,7 @@ impl Default for LiveState {
             bookmarks: Vec::new(),
             score: Scoreboard::default(),
             feed: Vec::new(),
+            game_since: String::new(),
         }
     }
 }
@@ -973,6 +1128,9 @@ pub struct AppSnapshot {
     pub matches: Vec<MatchRecord>,
     pub ffmpeg: bool,
     pub gsi: String,
+    /// Dosyası diskte bulunmayan kliplerin kimlikleri (silinmiş/taşınmış; kütüphanede uyarı gösterilir).
+    #[serde(default)]
+    pub missing: Vec<String>,
 }
 
 #[cfg(test)]
@@ -991,6 +1149,104 @@ mod settings_tests {
         assert_eq!(loaded.gpu_index, -1);
         assert!(loaded.clip_hotkeys.is_empty());
         assert!(loaded.game_switch_hotkey.is_empty());
+    }
+
+    #[test]
+    fn auto_clipping_switches_and_event_selection() {
+        let mut s = UserSettings::default();
+        // Katalog varsayılanı: CS2 3K açık, Rocket League kendi kalesine kapalı
+        assert!(s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
+        assert!(!s.event_enabled_sub("Rocket League", "goal", "own_goal"));
+        // Genel tür anahtarı kataloğun önünde gelir
+        s.auto_kill = false;
+        assert!(!s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
+        s.auto_kill = true;
+        // Oyun kapatma ve ana anahtar
+        s.auto_clip_off_games = vec!["counter-strike 2".into()];
+        assert!(!s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
+        assert!(s.event_enabled_sub("Dota 2", "kill", ""));
+        s.auto_clip_off_games.clear();
+        s.auto_capture_events = false;
+        assert!(!s.event_enabled_sub("Dota 2", "kill", ""));
+        assert!(s.event_enabled_sub("Dota 2", "highlight", ""), "ses vurgusu ana anahtardan bağımsız");
+        s.auto_capture_events = true;
+        // Oyun profili: açık seçim listesi + olay başına süre
+        s.game_profiles = vec![GameProfile {
+            game: "Counter-Strike 2".into(),
+            events: vec!["ace".into(), "headshot".into()],
+            event_rolls: vec![EventRoll { id: "ace".into(), pre: 40, post: 9 }],
+            ..Default::default()
+        }];
+        assert!(s.event_enabled_sub("Counter-Strike 2", "ace", "ace"));
+        assert!(s.event_enabled_sub("Counter-Strike 2", "kill", "headshot"));
+        assert!(!s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
+        assert_eq!(s.event_timing("Counter-Strike 2", "ace"), (40, 9));
+        // Katalog önerisi (clutch 30/6) genel süreden uzunsa kullanılır
+        let (pre, post) = s.event_timing("Counter-Strike 2", "clutch");
+        assert!(pre >= 30 && post >= 6);
+        // Eski profil yalnızca genel türü listeler: düz öldürme açık, ayrıntılı 3K seçilmemiş
+        s.game_profiles[0].events = vec!["kill".into()];
+        assert!(s.event_enabled_sub("Counter-Strike 2", "kill", ""));
+        assert!(!s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
+    }
+
+    /// FAZ N · Geri uyumluluk: ilk sürümlerin (tek izli, etiketsiz) klip kaydı ve boş ayar dosyası okunur.
+    #[test]
+    fn old_clip_and_settings_files_load() {
+        let old = r#"[{"id":"1","title":"Klip","game":"Counter-Strike 2","path":"C:\\v\\a.mp4","createdAt":"2026-09-01T10:00:00+03:00","kind":"clip","durationSecs":30.0,"bookmarks":[{"label":"x","seconds":3.0}]}]"#;
+        let clips: Vec<Clip> = serde_json::from_str(old).expect("eski klip kaydı");
+        let c = &clips[0];
+        assert!(c.albums.is_empty() && c.markers.is_empty() && c.fingerprint.is_empty() && !c.favorite);
+        assert_eq!(c.event_type, "");
+        // Eski ayar dosyası: sonradan eklenen alanlar yok
+        let mut raw = serde_json::to_value(UserSettings::default()).unwrap();
+        for k in ["autoBuffer", "trashDays", "notifyEvents", "autoSession", "micDevice", "matchFull", "gameProfiles", "clipHotkeys"] {
+            raw.as_object_mut().unwrap().remove(k);
+        }
+        let s: UserSettings = serde_json::from_value(raw).expect("eski ayar");
+        assert!(s.auto_buffer, "anlık tekrar varsayılan açık");
+        assert_eq!(s.trash_days, 3);
+        assert!(s.notify_events && !s.auto_session && s.mic_device.is_empty());
+        let p: GameProfile = serde_json::from_str(r#"{"game":"Dota 2"}"#).unwrap();
+        assert!(p.clip_hotkey.is_empty() && p.match_mode.is_empty());
+    }
+
+    #[test]
+    fn auto_session_and_game_hotkey() {
+        let mut s = UserSettings::default();
+        assert!(!s.wants_session("Valorant", true));
+        s.auto_session = true;
+        assert!(s.wants_session("Valorant", true));
+        assert!(!s.wants_session("Masaüstü", false), "oyun yokken oturum açılmaz");
+        s.game_profiles = vec![
+            GameProfile { game: "Counter-Strike 2".into(), recording_mode: "clips".into(), clip_hotkey: " Alt+F8 ".into(), ..Default::default() },
+            GameProfile { game: "Minecraft".into(), recording_mode: "session".into(), ..Default::default() },
+        ];
+        assert!(!s.wants_session("counter-strike 2", true));
+        s.auto_session = false;
+        assert!(s.wants_session("Minecraft", true));
+        assert_eq!(s.game_clip_hotkey("Counter-Strike 2"), Some("Alt+F8"));
+        assert_eq!(s.game_clip_hotkey("Minecraft"), None);
+        let back: UserSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.game_profiles[0].clip_hotkey, " Alt+F8 ");
+    }
+
+    #[test]
+    fn match_capture_modes() {
+        let mut s = UserSettings::default();
+        assert_eq!(s.match_capture("Counter-Strike 2"), "normal");
+        s.match_highlights = true;
+        assert_eq!(s.match_capture("Counter-Strike 2"), "events");
+        s.match_full = true;
+        assert_eq!(s.match_capture("Counter-Strike 2"), "full");
+        s.game_profiles = vec![GameProfile { game: "Dota 2".into(), match_mode: "normal".into(), ..Default::default() }];
+        assert_eq!(s.match_capture("dota 2"), "normal");
+        let mut raw = serde_json::to_value(UserSettings::default()).unwrap();
+        raw.as_object_mut().unwrap().remove("trashDays");
+        raw.as_object_mut().unwrap().remove("notifyEvents");
+        let old: UserSettings = serde_json::from_value(raw).unwrap();
+        assert_eq!(old.trash_days, 3);
+        assert!(old.notify_events);
     }
 
     #[test]

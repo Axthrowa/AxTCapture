@@ -10,6 +10,8 @@ export class Player {
     this.onRender = onRender;
     this.canvas = canvas;
     this.gl = createGL(canvas, { preserve: true });
+    // GPU bağlamı geri gelince kareyi yeniden çiz (dokular kendiliğinden yeniden yüklenir)
+    this.gl.onRestore = () => { this.lastErr = ''; this.dirty = true; };
     this.onTime = onTime;
     this.onState = onState;
     this.onError = onError;
@@ -17,6 +19,7 @@ export class Player {
     this.time = 0;
     this.playing = false;
     this.loopEnd = null;
+    this.rate = 1; // JKL: oynatma hızı (negatif = geri)
     this.audioCtx = null;
     this.master = null;
     this.masterVolume = 1;
@@ -71,15 +74,26 @@ export class Player {
     if (!this.project) return;
     this.ensureAudio();
     const dur = this.duration();
-    if (this.time >= dur - 0.01) this.time = 0;
+    if (this.rate > 0 && this.time >= dur - 0.01) this.time = 0;
     this.playing = true;
     this.clockStart = performance.now();
     this.clockBase = this.time;
     this.onState?.(true);
   }
 
+  // JKL mekiği: hız değişince saat tabanı yenilenir
+  setRate(rate) {
+    this.rate = rate || 1;
+    if (this.playing) {
+      this.clockStart = performance.now();
+      this.clockBase = this.time;
+    }
+    this.syncMedia(true);
+  }
+
   pause() {
     this.playing = false;
+    this.rate = 1;
     this.sources.pauseAll();
     this.onState?.(false);
     this.dirty = true;
@@ -116,6 +130,7 @@ export class Player {
     const p = this.project;
     if (!p) return;
     const t = this.time;
+    const anySolo = p.tracks.some((tr) => tr.solo && tr.kind === 'audio');
     for (const item of p.items) {
       if (!hasTimedSource(item)) continue;
       const track = p.tracks.find((tr) => tr.id === item.trackId);
@@ -131,7 +146,8 @@ export class Player {
       const inside = t >= item.start && t < itemEnd(item) + (item.type === 'video' ? 0.5 : 0);
       const activeAudio = t >= item.start && t < itemEnd(item);
       // ses kazancı
-      let vol = item.muted || track?.muted ? 0 : item.volume ?? 1;
+      const silenced = item.disabled || item.muted || track?.muted || (anySolo && !(track?.solo && track.kind === 'audio'));
+      let vol = silenced ? 0 : (item.volume ?? 1) * (track?.volume ?? 1);
       if (activeAudio) {
         const local = t - item.start;
         if (item.fadeIn > 0 && local < item.fadeIn) vol *= local / item.fadeIn;
@@ -143,8 +159,8 @@ export class Player {
       this.sources.setVolume(entry, vol);
       this.sources.setFx?.(entry, item.audioFx);
       el.preservesPitch = item.preservePitch !== false;
-      if (this.playing && inside && !item.freeze && t >= item.start) {
-        const rate = Math.max(0.0625, Math.min(16, speedAt(item, t - item.start)));
+      if (this.playing && this.rate > 0 && inside && !item.freeze && t >= item.start) {
+        const rate = Math.max(0.0625, Math.min(16, speedAt(item, t - item.start) * this.rate));
         if (Math.abs(el.playbackRate - rate) > 0.001) el.playbackRate = rate;
         if (Math.abs(el.currentTime - target) > 0.25 || forceSeek) { entry.seekTarget = target; el.currentTime = Math.max(0, target); }
         if (el.paused) el.play().catch(() => {});
@@ -169,7 +185,7 @@ export class Player {
       if (other.id === self.id || other.duck > 0 || other.muted || other.freeze) continue;
       if (other.type !== 'audio' && other.type !== 'video') continue;
       if (t < other.start || t >= itemEnd(other)) continue;
-      const peaks = peaksFor(other.media?.path);
+      const peaks = peaksFor(other.media?.path, other.type === 'audio' ? other.stream || 0 : 0);
       if (!peaks) continue;
       const i = Math.floor(sourceTime(other, t) * 50);
       let peak = 0;
@@ -184,10 +200,13 @@ export class Player {
     if (!this.project) return;
     if (this.playing) {
       const dur = this.duration();
-      this.time = this.clockBase + (now - this.clockStart) / 1000;
+      this.time = this.clockBase + ((now - this.clockStart) / 1000) * this.rate;
       const end = this.loopEnd ?? dur;
       if (this.time >= end) {
         this.time = end;
+        this.pause();
+      } else if (this.time <= 0) {
+        this.time = 0;
         this.pause();
       }
       this.syncMedia();
@@ -195,6 +214,8 @@ export class Player {
       this.dirty = true;
     }
     if (!this.dirty) return;
+    // Bağlam kayıpken çizme: hata göstermeden geri gelmesini bekle
+    if (this.gl.isLost?.()) return;
     this.dirty = false;
     try {
       if (!this.playing) this.syncMedia();

@@ -186,7 +186,216 @@ const SOUNDS = {
   } },
 };
 
-export const SFX_LIST = Object.entries(SOUNDS).map(([id, s]) => ({ id, name: s.name, duration: s.len }));
+// FAZ F2: ek özgün sesler
+Object.assign(SOUNDS, {
+  vinylStop: { name: 'Plak durması', len: 1.4, make: (c, o) => {
+    const x = c.createOscillator(); x.type = 'sawtooth'; x.frequency.setValueAtTime(220, 0); x.frequency.exponentialRampToValueAtTime(18, 1.3);
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(3000, 0); f.frequency.exponentialRampToValueAtTime(120, 1.3);
+    const g = c.createGain(); env(c, g, 0, 0.005, 0.5, 1.3); x.connect(f).connect(g).connect(o); x.start(0); x.stop(1.4);
+    noise(c, 0, 1.2, o, { type: 'lowpass', f0: 2000, f1: 100, gain: 0.12 });
+  } },
+  hitmarker: { name: 'Hitmarker', len: 0.15, make: (c, o) => {
+    noise(c, 0, 0.04, o, { type: 'highpass', f0: 3500, gain: 0.9, attack: 0.001 });
+    osc(c, 'square', 2600, 0, 0.05, o, { gain: 0.2, attack: 0.001 });
+  } },
+  headshot: { name: 'Headshot "ding"', len: 1.2, make: (c, o) => {
+    osc(c, 'sine', 1760, 0, 1.1, o, { gain: 0.45, attack: 0.001 });
+    osc(c, 'sine', 2349, 0, 0.7, o, { gain: 0.2, attack: 0.001 });
+    noise(c, 0, 0.03, o, { type: 'highpass', f0: 5000, gain: 0.5, attack: 0.001 });
+  } },
+  killBeep: { name: 'Kill bip', len: 0.35, make: (c, o) => {
+    osc(c, 'square', 988, 0, 0.08, o, { gain: 0.2, attack: 0.001 });
+    osc(c, 'square', 1319, 0.1, 0.18, o, { gain: 0.2, attack: 0.001 });
+  } },
+  airhorn: { name: 'Hava kornası', len: 1.8, make: (c, o) => {
+    const d = shaper(c, 6); d.connect(o);
+    [440, 554, 659].forEach((f, i) => { for (const t of [0, 0.35, 0.7]) osc(c, 'sawtooth', f * (1 + i * 0.002), t, t === 0.7 ? 1 : 0.25, d, { gain: 0.16, attack: 0.01 }); });
+  } },
+  crowdCheer: { name: 'Kalabalık tezahürat', len: 3.5, make: (c, o) => {
+    noise(c, 0, 3.3, o, { type: 'bandpass', f0: 900, q: 0.6, gain: 0.45, attack: 0.4 });
+    let sd = 3;
+    for (let i = 0; i < 40; i++) { sd = (sd * 9301 + 49297) % 233280; const t = (sd / 233280) * 3; osc(c, 'triangle', 300 + (i % 9) * 60, t, 0.25, o, { f1: 520 + (i % 5) * 80, gain: 0.05, attack: 0.05, ramp: 'lin' }); }
+  } },
+  swish: { name: 'Hızlı geçiş', len: 0.4, make: (c, o) => noise(c, 0, 0.32, o, { type: 'bandpass', f0: 800, f1: 6000, q: 2.5, gain: 0.8, attack: 0.08 }) },
+  bell: { name: 'Zil', len: 2.2, make: (c, o) => {
+    [[880, 0.4], [1760, 0.15], [2640, 0.08], [3520, 0.05]].forEach(([f, g]) => osc(c, 'sine', f, 0, 2, o, { gain: g, attack: 0.002 }));
+  } },
+  drumRoll: { name: 'Davul ruloso', len: 2.4, make: (c, o) => {
+    for (let i = 0; i < 40; i++) noise(c, i * 0.05, 0.06, o, { type: 'bandpass', f0: 400, q: 1, gain: 0.1 + i * 0.008, attack: 0.002 });
+    noise(c, 2.0, 0.4, o, { type: 'highpass', f0: 3000, gain: 0.6, attack: 0.002 });
+    osc(c, 'sine', 120, 2.0, 0.35, o, { f1: 50, gain: 0.8 });
+  } },
+  gong: { name: 'Gong', len: 3.5, make: (c, o) => {
+    [[110, 0.4], [163, 0.25], [233, 0.15], [347, 0.1]].forEach(([f, g]) => osc(c, 'sine', f, 0, 3.3, o, { gain: g, attack: 0.01 }));
+    noise(c, 0, 0.6, o, { type: 'lowpass', f0: 1200, gain: 0.2 });
+  } },
+  ghost: { name: 'Hayalet (korku)', len: 3, make: (c, o) => {
+    const x = c.createOscillator(); x.type = 'sine'; x.frequency.setValueAtTime(440, 0); x.frequency.linearRampToValueAtTime(330, 2.8);
+    const v = c.createOscillator(); v.frequency.value = 5; const vg = c.createGain(); vg.gain.value = 25; v.connect(vg).connect(x.frequency);
+    const g = c.createGain(); env(c, g, 0, 0.8, 0.3, 2); x.connect(g).connect(o); x.start(0); v.start(0); x.stop(3); v.stop(3);
+    noise(c, 0, 2.8, o, { type: 'bandpass', f0: 600, q: 8, gain: 0.08, attack: 1 });
+  } },
+  jumpscare: { name: 'Ani korku', len: 1.2, make: (c, o) => {
+    const d = shaper(c, 30); d.connect(o);
+    [233, 247, 262].forEach((f) => osc(c, 'sawtooth', f, 0, 1, d, { gain: 0.2, attack: 0.002 }));
+    noise(c, 0, 0.9, o, { type: 'highpass', f0: 1500, gain: 0.4, attack: 0.002 });
+  } },
+  wrong: { name: 'Yanlış cevap', len: 0.9, make: (c, o) => {
+    osc(c, 'square', 220, 0, 0.3, o, { gain: 0.2 }); osc(c, 'square', 165, 0.32, 0.5, o, { gain: 0.2 });
+  } },
+  cartoonRun: { name: 'Çizgi film koşu', len: 1, make: (c, o) => {
+    for (let i = 0; i < 10; i++) osc(c, 'sine', 600 + i * 40, i * 0.08, 0.06, o, { f1: 900 + i * 40, gain: 0.25, attack: 0.002 });
+  } },
+});
+
+// FAZ F2: kategoriler
+export const SFX_CATEGORIES = [
+  ['all', 'Tümü'], ['meme', 'Meme'], ['reaction', 'Tepki'], ['game', 'Oyun'], ['transition', 'Geçiş'], ['funny', 'Komik'],
+  ['horror', 'Korku'], ['crowd', 'Kalabalık'], ['notify', 'Bildirim'],
+];
+const SFX_CAT = {
+  airhorn: 'meme', rimshot: 'meme', sadTrombone: 'meme', vinylStop: 'meme', scratch: 'meme', horn: 'meme', bassDrop: 'meme',
+  boing: 'reaction', wrong: 'reaction', error: 'reaction', heartbeat: 'reaction', victory: 'reaction',
+  hitmarker: 'game', headshot: 'game', killBeep: 'game', coin: 'game', levelUp: 'game', laser: 'game', glitch: 'game', explosion: 'game', punch: 'game',
+  whoosh: 'transition', swooshDown: 'transition', swish: 'transition', riser: 'transition', impact: 'transition', boom: 'transition',
+  slideWhistle: 'funny', pop: 'funny', cartoonRun: 'funny', drumRoll: 'funny', gong: 'funny',
+  suspense: 'horror', ghost: 'horror', jumpscare: 'horror',
+  applause: 'crowd', crowdCheer: 'crowd',
+  ding: 'notify', notify: 'notify', bell: 'notify', click: 'notify', tick: 'notify', shutter: 'notify',
+};
+
+export const SFX_LIST = Object.entries(SOUNDS).map(([id, s]) => ({ id, name: s.name, duration: s.len, cat: SFX_CAT[id] || 'funny' }));
+
+// Ses dalga formu (dahili sesler için): wav baytlarından kaba tepe değerleri
+const peakCache = new Map();
+export async function sfxPeaks(id, bins = 48) {
+  const key = `${id}:${bins}`;
+  if (peakCache.has(key)) return peakCache.get(key);
+  const bytes = id.startsWith('music:') ? await renderMusic(id.slice(6)) : await renderSfx(id);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ch = view.getUint16(22, true);
+  const frames = (bytes.byteLength - 44) / (2 * ch);
+  const out = new Float32Array(bins);
+  const step = Math.max(1, Math.floor(frames / bins));
+  for (let b = 0; b < bins; b++) {
+    let m = 0;
+    for (let i = b * step; i < Math.min(frames, (b + 1) * step); i += 16) m = Math.max(m, Math.abs(view.getInt16(44 + i * ch * 2, true)) / 32768);
+    out[b] = m;
+  }
+  peakCache.set(key, out);
+  return out;
+}
+
+// ---------------- FAZ F3: özgün müzik döngüleri (prosedürel, telifsiz) ----------------
+export const MUSIC_GENRES = [['all', 'Tümü'], ['phonk', 'Phonk'], ['hype', 'Hype'], ['lofi', 'Lo-fi'], ['cinematic', 'Sinematik'], ['funny', 'Komik']];
+
+const NOTE = (n) => 440 * 2 ** ((n - 69) / 12);
+function kick(c, t, o, g = 1) { osc(c, 'sine', 150, t, 0.35, o, { f1: 40, gain: 0.9 * g, attack: 0.002 }); }
+function snare(c, t, o, g = 1) { noise(c, t, 0.18, o, { type: 'bandpass', f0: 1800, q: 0.8, gain: 0.45 * g, attack: 0.001 }); osc(c, 'triangle', 220, t, 0.1, o, { f1: 160, gain: 0.25 * g, attack: 0.001 }); }
+function hat(c, t, o, g = 1) { noise(c, t, 0.04, o, { type: 'highpass', f0: 7000, gain: 0.18 * g, attack: 0.001 }); }
+function cowbell(c, t, o, n) { osc(c, 'square', NOTE(n), t, 0.22, o, { gain: 0.08, attack: 0.002 }); osc(c, 'square', NOTE(n) * 1.48, t, 0.22, o, { gain: 0.05, attack: 0.002 }); }
+function pad(c, t, dur, o, notes, g = 0.05, type = 'sawtooth') {
+  const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400; f.connect(o);
+  for (const n of notes) osc(c, type, NOTE(n), t, dur, f, { gain: g, attack: Math.min(0.4, dur / 3) });
+}
+
+export const MUSIC = {
+  phonkDrift: { name: 'Gece driftı', genre: 'phonk', bpm: 130, bars: 8, make: (c, o, beat) => {
+    const d = shaper(c, 4); d.connect(o);
+    const prog = [53, 53, 51, 48];
+    for (let bar = 0; bar < 8; bar++) {
+      const b0 = bar * 4 * beat;
+      [0, 1.5, 2.5].forEach((x) => kick(c, b0 + x * beat, d));
+      [1, 3].forEach((x) => snare(c, b0 + x * beat, o));
+      for (let i = 0; i < 8; i++) hat(c, b0 + i * beat / 2, o, i % 2 ? 0.6 : 1);
+      const root = prog[bar % 4];
+      [0, 0.75, 1.5, 2, 2.75, 3.5].forEach((x, i) => cowbell(c, b0 + x * beat, o, root + 24 + [0, 3, 7, 10, 7, 3][i]));
+      osc(c, 'sine', NOTE(root - 12), b0, 4 * beat * 0.95, d, { gain: 0.35, attack: 0.01 });
+    }
+  } },
+  hypeTrap: { name: 'Hype yükselişi', genre: 'hype', bpm: 145, bars: 8, make: (c, o, beat) => {
+    const prog = [57, 53, 60, 55];
+    for (let bar = 0; bar < 8; bar++) {
+      const b0 = bar * 4 * beat;
+      [0, 2.25].forEach((x) => kick(c, b0 + x * beat, o));
+      snare(c, b0 + 2 * beat, o);
+      for (let i = 0; i < 16; i++) if (i % 3 !== 2 || bar % 2) hat(c, b0 + i * beat / 4, o, 0.7);
+      pad(c, b0, 4 * beat, o, [prog[bar % 4], prog[bar % 4] + 4, prog[bar % 4] + 7].map((n) => n + 12), 0.035);
+      osc(c, 'sawtooth', NOTE(prog[bar % 4] - 12), b0, 4 * beat, o, { gain: 0.12, attack: 0.02 });
+    }
+  } },
+  lofiRain: { name: 'Yağmurlu oda', genre: 'lofi', bpm: 82, bars: 8, make: (c, o, beat) => {
+    const chords = [[57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 65], [52, 55, 59, 62]];
+    noise(c, 0, 8 * 4 * beat, o, { type: 'lowpass', f0: 900, gain: 0.03, attack: 0.5 });
+    for (let bar = 0; bar < 8; bar++) {
+      const b0 = bar * 4 * beat;
+      kick(c, b0, o, 0.7); kick(c, b0 + 2.5 * beat, o, 0.6);
+      snare(c, b0 + beat, o, 0.5); snare(c, b0 + 3 * beat, o, 0.5);
+      for (let i = 0; i < 8; i++) hat(c, b0 + i * beat / 2 + (i % 2 ? 0.03 : 0), o, 0.5);
+      pad(c, b0, 4 * beat, o, chords[bar % 4], 0.03, 'triangle');
+    }
+  } },
+  epicRise: { name: 'Destansı an', genre: 'cinematic', bpm: 90, bars: 8, make: (c, o, beat) => {
+    const prog = [50, 46, 53, 48];
+    for (let bar = 0; bar < 8; bar++) {
+      const b0 = bar * 4 * beat;
+      pad(c, b0, 4 * beat, o, [prog[bar % 4], prog[bar % 4] + 7, prog[bar % 4] + 12, prog[bar % 4] + 15], 0.04);
+      if (bar >= 2) { kick(c, b0, o, 1.2); kick(c, b0 + 2 * beat, o, 1.1); }
+      if (bar >= 4) for (let i = 0; i < 4; i++) noise(c, b0 + i * beat, 0.25, o, { type: 'bandpass', f0: 300, q: 1, gain: 0.25 });
+      if (bar === 7) noise(c, b0, 4 * beat, o, { type: 'bandpass', f0: 300, f1: 6000, q: 1, gain: 0.25, attack: 4 * beat * 0.9 });
+    }
+  } },
+  silly: { name: 'Komik yürüyüş', genre: 'funny', bpm: 120, bars: 8, make: (c, o, beat) => {
+    const mel = [72, 74, 76, 72, 76, 77, 79, 0, 79, 81, 79, 77, 76, 72, 74, 0];
+    for (let bar = 0; bar < 8; bar++) {
+      const b0 = bar * 4 * beat;
+      for (let i = 0; i < 4; i++) osc(c, 'triangle', NOTE((i % 2 ? 55 : 48) + (bar % 2 ? 5 : 0)), b0 + i * beat, beat * 0.4, o, { gain: 0.25, attack: 0.005 });
+      for (let i = 0; i < 4; i++) { const n = mel[(bar % 4) * 4 + i]; if (n) osc(c, 'square', NOTE(n), b0 + i * beat, beat * 0.5, o, { gain: 0.07, attack: 0.005 }); }
+      hat(c, b0 + beat, o); hat(c, b0 + 3 * beat, o);
+    }
+  } },
+  hypeHouse: { name: 'Kulüp enerjisi', genre: 'hype', bpm: 126, bars: 8, make: (c, o, beat) => {
+    for (let bar = 0; bar < 8; bar++) {
+      const b0 = bar * 4 * beat;
+      for (let i = 0; i < 4; i++) { kick(c, b0 + i * beat, o); hat(c, b0 + (i + 0.5) * beat, o, 1.2); }
+      snare(c, b0 + beat, o, 0.6); snare(c, b0 + 3 * beat, o, 0.6);
+      const r = [57, 57, 53, 55][bar % 4];
+      for (let i = 0; i < 8; i++) osc(c, 'sawtooth', NOTE(r - 12 + (i % 2 ? 12 : 0)), b0 + i * beat / 2 + beat / 4, beat * 0.2, o, { gain: 0.1, attack: 0.002 });
+    }
+  } },
+};
+export const MUSIC_LIST = Object.entries(MUSIC).map(([id, m]) => ({ id, name: m.name, genre: m.genre, bpm: m.bpm, duration: (m.bars * 4 * 60) / m.bpm }));
+
+// Müzikteki vuruş zamanları (saniye) — eklenince mıknatıs ve "vuruşa kes" hazır gelir
+export function musicBeats(id) {
+  const m = MUSIC[id];
+  if (!m) return [];
+  const beat = 60 / m.bpm;
+  return Array.from({ length: m.bars * 4 }, (_, i) => Math.round(i * beat * 1000) / 1000);
+}
+
+const renderedMusic = new Map();
+export async function renderMusic(id) {
+  if (renderedMusic.has(id)) return renderedMusic.get(id);
+  const m = MUSIC[id];
+  const job = (async () => {
+    const rate = 44100;
+    const beat = 60 / m.bpm;
+    const len = m.bars * 4 * beat + 1.2;
+    const ctx = new OfflineAudioContext(2, Math.ceil(rate * len), rate);
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 4;
+    const master = ctx.createGain();
+    master.gain.value = 0.8;
+    comp.connect(master).connect(ctx.destination);
+    m.make(ctx, comp, beat);
+    return toWav(await ctx.startRendering());
+  })();
+  renderedMusic.set(id, job);
+  return job;
+}
+export async function previewMusic(id) { return playBytes(await renderMusic(id)); }
+
 
 function toWav(buffer) {
   const ch = buffer.numberOfChannels;

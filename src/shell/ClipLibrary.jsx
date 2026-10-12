@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Star, Copy, HardDrive, Users, Hash, Gamepad2, MapPin, FolderOpen, Check, LayoutGrid, List, ArrowDownUp,
-  Trash2, FolderPlus, Sparkles, Download, X, CheckSquare, Square, Clapperboard,
+  Trash2, FolderPlus, Sparkles, Download, X, CheckSquare, Square, Clapperboard, FileX2, Film,
 } from 'lucide-react';
 import { desktop, eventIcon, formatBytes, formatClock, timeAgo } from '../lib/desktop';
 import { releaseVideo } from './eventMarkers';
@@ -79,6 +79,29 @@ function useCopy(path) {
   return [copied, copy];
 }
 
+// Küçük resim: dosyası silinmiş klipte uyarı, küçük resmi açılamayan klipte düz yer tutucu
+// (tarayıcının kırık resim simgesi görünmesin).
+export function Thumb({ clip, className = 'absolute inset-0 w-full h-full object-cover', small = false }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [clip.thumbnailUrl]);
+  if (clip.missing) {
+    return (
+      <div className={`${className} flex flex-col items-center justify-center gap-1 bg-[#161618] text-white/35`}>
+        <FileX2 className={small ? 'w-4 h-4' : 'w-6 h-6'} />
+        {!small && <span className="text-[11px] font-semibold">Dosya bulunamadı</span>}
+      </div>
+    );
+  }
+  if (!clip.thumbnailUrl || failed) {
+    return (
+      <div className={`${className} flex items-center justify-center bg-gradient-to-br from-[#1b1b1e] to-[#121214] text-white/20`}>
+        <Film className={small ? 'w-4 h-4' : 'w-7 h-7'} />
+      </div>
+    );
+  }
+  return <img src={clip.thumbnailUrl} alt="" className={className} loading="lazy" onError={() => setFailed(true)} />;
+}
+
 function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
   const videoRef = useRef(null);
   const [hover, setHover] = useState(false);
@@ -103,8 +126,8 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
           selected ? 'ring-2 ring-lime-400' : 'ring-white/5 group-hover:ring-lime-400/50'
         }`}
       >
-        {clip.thumbnailUrl && <img src={clip.thumbnailUrl} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" />}
-        {hover && !selecting && clip.kind !== 'screenshot' && clip.videoUrl && (
+        <Thumb clip={clip} />
+        {hover && !selecting && !clip.missing && clip.kind !== 'screenshot' && clip.videoUrl && (
           <video ref={videoRef} src={clip.videoUrl} muted playsInline loop className="absolute inset-0 w-full h-full object-cover" />
         )}
         {clip.kind !== 'screenshot' && (
@@ -171,7 +194,7 @@ function ClipRow({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
     >
       <SelectBox selected={selected} onToggle={onSelect} className={selected || selecting ? '' : 'opacity-0 group-hover:opacity-100'} />
       <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-white/5 shrink-0">
-        {clip.thumbnailUrl && <img src={clip.thumbnailUrl} alt="" className="w-full h-full object-cover" loading="lazy" />}
+        <Thumb clip={clip} className="w-full h-full object-cover" small />
         {clip.kind !== 'screenshot' && (
           <span className="absolute bottom-1 right-1 px-1 rounded bg-black/70 text-[10px] font-semibold text-white">{formatClock(clip.duration)}</span>
         )}
@@ -246,7 +269,7 @@ function TopToday({ clips, onOpen }) {
         {best.map((clip, i) => (
           <button key={clip.id} onClick={() => onOpen(clip)} className="group text-left">
             <div className="relative aspect-video rounded-xl overflow-hidden bg-white/5 ring-1 ring-white/5 group-hover:ring-lime-400/50">
-              {clip.thumbnailUrl && <img src={clip.thumbnailUrl} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" />}
+              <Thumb clip={clip} />
               <span className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/75 text-[12px] font-black text-lime-300 flex items-center justify-center">{i + 1}</span>
               <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-lime-400 text-[11px] font-bold text-black">{Math.round(clip.score)}</span>
             </div>
@@ -324,7 +347,7 @@ function BulkBar({ count, total, onAll, onClear, actions }) {
  * Klip ızgarası / listesi. `tabs` verilirse başlık yanında sekmeler gösterilir;
  * `bulk` verilirse çoklu seçim ve toplu işlemler açılır.
  */
-export default function ClipLibrary({ clips, search, onOpen, onFavorite, title = 'Klipler', empty, tabs, activeTab, onTab, bulk, children }) {
+export default function ClipLibrary({ clips, search, onOpen, onFavorite, title = 'Klipler', empty, tabs, activeTab, onTab, bulk, children, notice, toolbar }) {
   const [game, setGame] = useState('');
   const [map, setMap] = useState('');
   const [person, setPerson] = useState('');
@@ -426,7 +449,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
       {confirm && (
         <div className="mb-4 flex items-center gap-3 rounded-xl bg-red-500/10 ring-1 ring-red-500/40 px-4 py-3 text-[13px] text-white">
           <Trash2 className="w-4 h-4 text-red-300" />
-          {selected.size} klip silinsin mi? Bu işlem geri alınamaz.
+          {selected.size} klip silinsin mi? {bulk?.deleteNote || 'Bu işlem geri alınamaz.'}
           <div className="flex-1" />
           <button
             onClick={async () => {
@@ -475,6 +498,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
               Favoriler
             </button>
             <div className="flex-1" />
+            {toolbar}
             <Filter icon={ArrowDownUp} value={sort} onChange={(v) => setSort(v || 'date')} options={SORTS} placeholder="Sırala" />
             <div className="flex items-center rounded-lg bg-white/5 p-0.5">
               <button onClick={() => setView('grid')} title="Izgara" className={`p-1.5 rounded-md ${view === 'grid' ? 'bg-white/15 text-white' : 'text-white/50'}`}>
@@ -487,6 +511,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
           </>
         )}
       </div>
+      {notice}
       {!children && !selecting && <TopToday clips={clips} onOpen={onOpen} />}
       {children || (shown.length === 0 ? (
         <div className="py-24 text-center text-white/40 text-sm">

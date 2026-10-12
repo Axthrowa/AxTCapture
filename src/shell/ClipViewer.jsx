@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import logo from '../assets/logo.png';
 import {
   X, ChevronLeft, ChevronRight, Play, Pause, Volume2, VolumeX, Maximize, Scissors, FolderOpen, Star,
   Zap, AtSign, Plus, Hash, Monitor, Trash2, Clapperboard, Check, Smartphone,
 } from 'lucide-react';
 import { call, desktop, eventLabel, fileUrl, formatBytes, formatClock, longDate } from '../lib/desktop';
 import ShareMenu from './ShareMenu';
+import { useTrackMixer } from './trackMixer';
 import { MarkerIcon, laneMarkers, markerStyle, releaseVideo } from './eventMarkers';
 
 function Avatar({ person, size = 18 }) {
@@ -191,7 +193,7 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
   );
 }
 
-export default function ClipViewer({ clip, index, total, onClose, onNavigate, onDelete, onChanged, onOpenEditor, onNotify }) {
+export default function ClipViewer({ clip, index, total, startAt = 0, onClose, onNavigate, onDelete, onChanged, onOpenEditor, onNotify }) {
   const videoRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -206,6 +208,7 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
   const [adding, setAdding] = useState('');
   const [catalog, setCatalog] = useState({ friends: [], people: [], hashtags: [], albums: [] });
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [tracksOpen, setTracksOpen] = useState(false);
   const isShot = clip.kind === 'screenshot';
 
   useEffect(() => {
@@ -223,11 +226,15 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
     desktop.refreshPeople(clip.id).then((raw) => merge(raw)).catch(() => {});
   }, [clip.id]);
 
+  const mixer = useTrackMixer(videoRef, isShot ? null : clip.path, { volume, muted });
+
   // Her klipte yeni bir <video> açılır; eskisinin dosya bağlantısı bırakılmazsa birkaç klip
   // sonra yeni videolar yüklenmez. Ses ayarı yeni öğeye taşınır, oynatma açıkça başlatılır.
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return undefined;
+    // React geliştirme modunda efekt iki kez çalışır: ilk temizlik kaynağı bırakmışsa geri ver
+    if (!el.getAttribute('src') && clip.videoUrl) el.src = clip.videoUrl;
     el.volume = volume;
     el.muted = muted;
     el.play?.().catch(() => {});
@@ -313,7 +320,14 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
 
         <div className="w-full max-w-[1280px] rounded-2xl overflow-hidden bg-[#111113] ring-1 ring-white/10">
           <div className="relative bg-black aspect-video group">
-            {isShot ? (
+            {clip.missing ? (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center px-8">
+                <div className="text-[15px] font-bold text-white">Klip dosyası bulunamadı</div>
+                <p className="text-[12px] text-white/50 max-w-md break-all">{clip.path}</p>
+                <p className="text-[12px] text-white/40 max-w-md">Dosya silinmiş, taşınmış ya da bağlı olduğu disk takılı değil. Kütüphane kaydını kaldırabilirsin; diskte hiçbir şey silinmez.</p>
+                <button onClick={() => onDelete(clip)} className="h-9 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-bold text-white">Kütüphaneden kaldır</button>
+              </div>
+            ) : isShot ? (
               <img src={clip.videoUrl} alt="" className="w-full h-full object-contain" />
             ) : (
               <>
@@ -331,6 +345,8 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
                     if (Number.isFinite(d) && d > 0) {
                       setDuration(d);
                       setTrim([0, d]);
+                      // Maç zaman çizelgesinden gelindiyse o ana atla
+                      if (startAt > 0 && startAt < d) e.currentTarget.currentTime = startAt;
                     }
                   }}
                   onTimeUpdate={(e) => {
@@ -371,8 +387,26 @@ export default function ClipViewer({ clip, index, total, onClose, onNavigate, on
                       setVolume(v);
                       setMuted(v === 0);
                     }} className="w-20 accent-lime-400" />
+                    {mixer.tracks.length > 1 && (
+                      <div className="relative">
+                        <button onClick={() => setTracksOpen((o) => !o)} title="Ses izleri" className={`text-[11px] font-bold px-2 h-6 rounded ${mixer.active ? 'bg-lime-400 text-black' : 'bg-white/15 text-white'}`}>
+                          İzler {mixer.active ? `${mixer.tracks.length - mixer.off.size}/${mixer.tracks.length}` : ''}
+                        </button>
+                        {tracksOpen && (
+                          <div className="absolute bottom-8 left-0 z-20 w-44 rounded-lg bg-[#16161a] border border-white/10 p-2 space-y-1 shadow-xl">
+                            <div className="text-[10px] text-white/45 px-1 pb-1">Duymak istediğin sesler</div>
+                            {mixer.tracks.map((t) => (
+                              <label key={t.index} className="flex items-center gap-2 px-1 py-1 rounded hover:bg-white/5 cursor-pointer text-[12px]">
+                                <input type="checkbox" className="accent-lime-400" checked={!mixer.off.has(t.index)} onChange={() => mixer.toggle(t.index)} />
+                                {t.label}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div className="flex-1" />
-                    <span className="text-[12px] font-bold tracking-wide text-white/80">AxT</span>
+                    <img src={logo} alt="AxT" draggable={false} className="w-5 h-5 rounded opacity-80" />
                     <button onClick={() => videoRef.current?.requestFullscreen?.()}>
                       <Maximize className="w-4 h-4" />
                     </button>

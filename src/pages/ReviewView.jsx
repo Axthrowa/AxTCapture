@@ -43,11 +43,12 @@ export default function ReviewView({ clip, onBack }) {
       type: /ölüm|death/i.test(mark.label) ? 'death' : /asist|assist/i.test(mark.label) ? 'assist' : /ace/i.test(mark.label) ? 'ace' : 'kill',
       title: mark.label
     }))),
-    {
-      timeSeconds: Math.max(0.4, (clip?.duration || duration || 8) * 0.62),
-      type: clip?.eventType || 'kill',
-      title: eventTitle(clip?.eventType)
-    }
+    // Gerçek olay işaretleri (kayıt sırasında zaman çizgisine yazılan anlar)
+    ...((clip?.markers || []).map((m) => ({
+      timeSeconds: m.seconds,
+      type: m.kind || 'kill',
+      title: m.label || eventTitle(m.kind),
+    }))),
   ];
 
   useEffect(() => {
@@ -136,7 +137,7 @@ export default function ReviewView({ clip, onBack }) {
 
         <div className="flex items-center space-x-2 text-xs">
           <span className="text-slate-400">Kodlayıcı:</span>
-          <span className="font-mono text-cyan-400 font-semibold uppercase">{clip.encoder || 'AV1 NVENC'}</span>
+          <span className="font-mono text-cyan-400 font-semibold uppercase">{String(clip.encoder || '—').replace('_', ' ')}</span>
         </div>
       </div>
 
@@ -262,7 +263,7 @@ export default function ReviewView({ clip, onBack }) {
               </div>
               <div className="flex justify-between items-center py-1.5 border-b border-slate-800">
                 <span className="text-slate-400">Silah / Şampiyon:</span>
-                <span className="font-semibold text-white font-mono">{clip.metadata?.weapon || 'AK-47'}</span>
+                <span className="font-semibold text-white font-mono truncate max-w-[60%] text-right" title={clip.metadata?.weapon || ''}>{clip.metadata?.weapon || '—'}</span>
               </div>
               <div className="flex justify-between items-center py-1.5 border-b border-slate-800">
                 <span className="text-slate-400">Headshot:</span>
@@ -271,16 +272,18 @@ export default function ReviewView({ clip, onBack }) {
                 </span>
               </div>
 
-              {/* Trade Analysis Metric */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 font-medium">Takas (Trade) Durumu:</span>
-                  <span className="text-emerald-400 font-bold font-mono">Takaslandı ⚡</span>
+              {/* Klipteki olay işaretleri (gerçek veriler) */}
+              {clipEvents.length > 0 && (
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                  <div className="text-slate-400 font-medium">Klipteki anlar</div>
+                  {clipEvents.slice(0, 6).map((ev, i) => (
+                    <button key={i} onClick={() => handleSeek(ev.timeSeconds ?? 0)} className="w-full flex items-center justify-between text-[11px] text-slate-300 hover:text-white">
+                      <span className="truncate">{ev.title || ev.type}</span>
+                      <span className="font-mono text-slate-500">{`${Math.floor((ev.timeSeconds ?? 0) / 60)}:${String(Math.floor((ev.timeSeconds ?? 0) % 60)).padStart(2, '0')}`}</span>
+                    </button>
+                  ))}
                 </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  Öldükten 2.4 saniye sonra takım arkadaşın intikamını aldı. Pozisyonlama başarılı.
-                </p>
-              </div>
+              )}
             </div>
           </div>
 

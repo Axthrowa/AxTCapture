@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import SubtitlesPanelView from './SubtitlesPanel';
+import RecordPanelView from './RecordPanel';
+import AudioPanelView from './AudioPanel';
+import VfxPanelView from './VfxPanel';
+import ElementsPanelView from './ElementsPanel';
 import {
   Library, Type, Shapes, Sparkles, ArrowLeftRight, Music, Mic, Captions, Search, FolderPlus, Upload, Play, Square,
   Pause, Plus, Trash2, Wand2, Pencil, FileText, Download, RefreshCw, Film, Image as ImageIcon, X, LayoutTemplate,
@@ -7,10 +12,10 @@ import { PanelHeader, Tile, Empty, Select, ACCENT } from './ui';
 import { TEXT_PRESETS, TEXT_ANIM_PRESETS, SHAPES, makeTextStyle, rasterText, rasterShape, defaultShape } from './engine/text';
 import { EFFECTS } from './engine/effects';
 import { FILTERS } from './engine/filters';
-import { TRANSITIONS } from './engine/transitions';
+import { TRANSITIONS, TRANSITION_CATEGORIES } from './engine/transitions';
 import { IN_ANIMS, LOOP_ANIMS } from './engine/animations';
 import { SFX_LIST, previewSfx, playUrl, stopPreview } from './engine/sfx';
-import { thumb } from './engine/thumbs';
+import { thumb, drawTransitionFrame } from './engine/thumbs';
 import { editorApi, onProgress } from './api';
 import { fmtTime } from './model';
 import { parseSrt, toSrt } from './srt';
@@ -41,7 +46,11 @@ function fmtDur(s) {
 function LibraryPanel({ ctx }) {
   const [tab, setTab] = useState('clips');
   const [q, setQ] = useState('');
-  const clips = (ctx.clips || []).filter((c) => c.kind !== 'screenshot' && (!q || `${c.title} ${c.game}`.toLowerCase().includes(q.toLowerCase())));
+  const [album, setAlbum] = useState('');
+  const albumNames = [...new Set((ctx.clips || []).flatMap((c) => c.albums || []))].sort((a, b) => a.localeCompare(b, 'tr'));
+  const clips = (ctx.clips || []).filter((c) => c.kind !== 'screenshot'
+    && (!album || (c.albums || []).some((a) => a.toLowerCase() === album.toLowerCase()))
+    && (!q || `${c.title} ${c.game}`.toLowerCase().includes(q.toLowerCase())));
   const imported = ctx.imported.filter((m) => !q || m.name.toLowerCase().includes(q.toLowerCase()));
   const folders = ctx.library.folders.filter((f) => f.category === 'media');
   return (
@@ -56,6 +65,12 @@ function LibraryPanel({ ctx }) {
           <Search className="w-3.5 h-3.5 text-white/40" />
           <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Ara" className="bg-transparent outline-none text-[12px] flex-1" />
         </label>
+        {tab === 'clips' && albumNames.length > 0 && (
+          <select value={album} onChange={(e) => setAlbum(e.target.value)} title="Albüme göre süz" className="w-full h-8 px-2 rounded-md bg-black/30 text-[12px] outline-none">
+            <option value="">Tüm albümler</option>
+            {albumNames.map((a) => <option key={a} value={a}>📁 {a}</option>)}
+          </select>
+        )}
         {tab === 'imported' && (
           <div className="grid grid-cols-2 gap-1.5">
             <button onClick={() => ctx.importFiles('media')} className="h-8 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold flex items-center justify-center gap-1.5"><Upload className="w-3.5 h-3.5" /> İçe aktar</button>
@@ -219,91 +234,13 @@ function TextPanel({ ctx }) {
 }
 
 // ---------------- Öğeler ----------------
-const shapeThumbCache = new Map();
-function shapeThumb(kind) {
-  if (shapeThumbCache.has(kind)) return shapeThumbCache.get(kind);
-  const c = document.createElement('canvas');
-  c.width = 192;
-  c.height = 108;
-  const x = c.getContext('2d');
-  x.fillStyle = '#0b0b0d';
-  x.fillRect(0, 0, 192, 108);
-  const r = rasterShape(defaultShape(kind), { unit: 0.22, k: 1 });
-  x.drawImage(r.canvas, (192 - r.canvas.width) / 2, (108 - r.canvas.height) / 2);
-  const url = c.toDataURL();
-  shapeThumbCache.set(kind, url);
-  return url;
-}
-
 function ElementsPanel({ ctx }) {
-  const chroma = ctx.library.folders.filter((f) => f.category === 'chroma');
-  const gifs = ctx.library.folders.filter((f) => f.category === 'gif');
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-5">
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[11px] font-bold text-white/70">Yeşil ekran (Chroma)</div>
-          <div className="flex gap-2">
-            <button title="Dosya ekle" onClick={() => ctx.importFiles('video', 'chroma')} className="text-white/50 hover:text-white"><Upload className="w-3.5 h-3.5" /></button>
-            <button title="Klasör ekle" onClick={() => ctx.addFolder('chroma')} className="text-white/50 hover:text-white"><FolderPlus className="w-3.5 h-3.5" /></button>
-          </div>
-        </div>
-        {chroma.length === 0 && <Empty>Yeşil ekran videolarının olduğu bir klasör ekle. Eklenen videolar otomatik Chroma Key ile gelir.</Empty>}
-        {chroma.map((f) => <FolderGrid key={f.path} folder={f} ctx={ctx} />)}
-        <button onClick={() => ctx.setLeft('audio')} className="mt-3 w-full h-9 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold">Meme sesi mi arıyorsun?</button>
-      </div>
-      <div>
-        <div className="text-[11px] font-bold text-white/70 mb-2">Şekiller</div>
-        <div className="grid grid-cols-3 gap-2">
-          {SHAPES.map((s) => (
-            <Tile key={s.id} label={s.name} image={shapeThumb(s.id)} onClick={() => ctx.addShape(s.id)} draggable onDragStart={drag({ kind: 'shape', shape: s.id })} />
-          ))}
-        </div>
-      </div>
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[11px] font-bold text-white/70">GIF'ler ve çıkartmalar</div>
-          <div className="flex gap-2">
-            <button title="Dosya ekle" onClick={() => ctx.importFiles('image', 'gif')} className="text-white/50 hover:text-white"><Upload className="w-3.5 h-3.5" /></button>
-            <button title="Klasör ekle" onClick={() => ctx.addFolder('gif')} className="text-white/50 hover:text-white"><FolderPlus className="w-3.5 h-3.5" /></button>
-          </div>
-        </div>
-        {gifs.length === 0 && <Empty>GIF / PNG çıkartma klasörü ekle.</Empty>}
-        {gifs.map((f) => <FolderGrid key={f.path} folder={f} ctx={ctx} />)}
-      </div>
-    </div>
-  );
+  return <ElementsPanelView ctx={ctx} FolderGrid={FolderGrid} />;
 }
 
 // ---------------- VFX ----------------
 function VfxPanel({ ctx }) {
-  const [tab, setTab] = useState('effects');
-  return (
-    <div className="flex flex-col flex-1 min-h-0">
-      <div className="px-3 space-y-2">
-        <button onClick={() => ctx.addAdjustment({})} draggable onDragStart={drag({ kind: 'vfx' })} className="w-full h-9 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-bold">Boş VFX katmanı</button>
-        <div className="grid grid-cols-3 border-b border-white/10">
-          {[['effects', 'Efektler'], ['filters', 'Filtreler'], ['anims', 'Animasyonlar']].map(([id, l]) => (
-            <button key={id} onClick={() => setTab(id)} className={`h-8 text-[12px] font-semibold border-b-2 ${tab === id ? 'text-white border-white' : 'text-white/50 border-transparent'}`}>{l}</button>
-          ))}
-        </div>
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">
-        <div className="text-[10px] text-white/40 mb-2">Tıkla: oynatma kafasına VFX katmanı ekler · Sürükle: zaman çizelgesindeki bir öğenin üzerine bırak</div>
-        <div className="grid grid-cols-3 gap-2">
-          {tab === 'effects' && EFFECTS.map((e) => (
-            <Tile key={e.id} label={e.name} image={thumb('effect', e.id)} badge={e.isNew ? 'YENİ' : null} onClick={() => ctx.addAdjustment({ effect: e.id })} draggable onDragStart={drag({ kind: 'effect', id: e.id })} />
-          ))}
-          {tab === 'filters' && FILTERS.filter((f) => f.id !== 'normal').map((f) => (
-            <Tile key={f.id} label={f.name} image={thumb('filter', f.id)} onClick={() => ctx.addAdjustment({ filter: f.id })} draggable onDragStart={drag({ kind: 'filter', id: f.id })} />
-          ))}
-          {tab === 'anims' && [...IN_ANIMS.slice(0, 12).map((a) => ({ ...a, slot: 'in' })), ...LOOP_ANIMS.map((a) => ({ ...a, slot: 'loop' }))].map((a) => (
-            <AnimTile key={`${a.slot}-${a.id}`} anim={a} onClick={() => ctx.addAdjustment({ anim: { slot: a.slot, type: a.id } })} draggable onDragStart={drag({ kind: 'anim', slot: a.slot, id: a.id })} />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
+  return <VfxPanelView ctx={ctx} AnimTile={AnimTile} />;
 }
 
 export function AnimTile({ anim, onClick, active, draggable, onDragStart, slot }) {
@@ -348,14 +285,68 @@ export function AnimTile({ anim, onClick, active, draggable, onDragStart, slot }
 }
 
 // ---------------- Geçişler ----------------
-function TransitionsPanel({ ctx }) {
+// Fareyle üzerine gelince A→B örneğini oynatan geçiş kutucuğu
+export function TransitionTile({ t, active, onClick, draggable, onDragStart }) {
+  const ref = useRef(null);
+  const raf = useRef(0);
+  const [hover, setHover] = useState(false);
+  useEffect(() => {
+    if (!hover) return undefined;
+    const t0 = performance.now();
+    const loop = () => {
+      const k = ((performance.now() - t0) / 1000) % 1.8;
+      if (ref.current) drawTransitionFrame(t.id, Math.min(1, Math.max(0, (k - 0.2) / 1.2)), ref.current);
+      raf.current = requestAnimationFrame(loop);
+    };
+    raf.current = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf.current);
+  }, [hover, t.id]);
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-3">
-      <div className="text-[10px] text-white/40 mb-2">Tıkla: seçili öğenin başına ekler · Sürükle: iki klibin birleştiği öğenin üzerine bırak</div>
-      <div className="grid grid-cols-3 gap-2">
-        {TRANSITIONS.map((t) => (
-          <Tile key={t.id} label={t.name} image={thumb('transition', t.id)} onClick={() => ctx.applyTransition(t.id)} draggable onDragStart={drag({ kind: 'transition', id: t.id })} />
+    <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className="relative min-w-0 flex flex-col">
+      <Tile label={t.name} image={thumb('transition', t.id)} active={active} onClick={onClick} draggable={draggable} onDragStart={onDragStart}>
+        {hover && <canvas ref={ref} width={192} height={108} className="absolute inset-0 w-full h-full pointer-events-none" />}
+      </Tile>
+    </div>
+  );
+}
+
+function TransitionsPanel({ ctx }) {
+  const [cat, setCat] = useState('all');
+  const [edge, setEdge] = useState('in');
+  const list = TRANSITIONS.filter((t) => cat === 'all' || t.cat === cat);
+  const p = ctx.project;
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+      <div className="grid grid-cols-3 gap-1">
+        {[['in', 'Kesim / baş'], ['out', 'Klip sonu']].map(([id, l]) => (
+          <button key={id} onClick={() => setEdge(id)} className={`h-7 rounded-md text-[11px] font-semibold ${edge === id ? 'bg-white text-black' : 'bg-white/[0.06] text-white/70 hover:text-white'}`}>{l}</button>
         ))}
+        <button onClick={() => ctx.applyTransitionAll('random')} title="Her kesime rastgele bir geçiş" className="h-7 rounded-md bg-white/[0.06] text-white/70 hover:text-white text-[11px] font-semibold">🎲 Rastgele</button>
+      </div>
+      <div className="text-[10px] text-white/40">
+        {edge === 'in' ? 'Tıkla: seçili klibin başına / en yakın kesime ekler (önceki klip yoksa siyahtan açılır) · Sürükle: kesimdeki klibin üzerine bırak' : 'Tıkla: seçili klibin sonuna ekler (siyaha / boşluğa kapanış)'} · Üzerine gel: önizle
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {TRANSITION_CATEGORIES.map(([id, label]) => (
+          <button key={id} onClick={() => setCat(id)} className={`h-6 px-2 rounded-full text-[11px] font-semibold ${cat === id ? 'bg-white text-black' : 'bg-white/[0.06] text-white/70 hover:text-white'}`}>{label}</button>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {list.map((t) => (
+          <TransitionTile key={t.id} t={t} onClick={() => ctx.applyTransition(t.id, undefined, edge)} draggable onDragStart={drag({ kind: 'transition', id: t.id })} />
+        ))}
+      </div>
+      <div className="rounded-lg bg-white/[0.035] p-3 space-y-2">
+        <div className="text-[11px] font-semibold text-white/70">Varsayılanlar</div>
+        <div className="flex items-center gap-2 text-[11px] text-white/60">
+          <span className="flex-1">Geçiş süresi</span>
+          <input type="range" min={0.1} max={3} step={0.05} value={p.transitionDuration || 0.6} onChange={(e) => ctx.setProjectProp({ transitionDuration: Number(e.target.value) })} className="axt-range w-24" style={{ '--pct': `${(((p.transitionDuration || 0.6) - 0.1) / 2.9) * 100}%` }} />
+          <span className="w-10 text-right font-mono">{(p.transitionDuration || 0.6).toFixed(2)}</span>
+        </div>
+        <label className="flex items-center justify-between text-[11px] text-white/60 cursor-pointer">
+          <span>Geçişe "vuuş" sesi ekle</span>
+          <input type="checkbox" checked={!!p.transitionSound} onChange={(e) => ctx.setProjectProp({ transitionSound: e.target.checked })} />
+        </label>
       </div>
     </div>
   );
@@ -375,8 +366,8 @@ function SoundRow({ name, duration, playing, onPlay, onAdd, dragPayload, icon })
   );
 }
 
-function AudioPanel({ ctx }) {
-  const [cat, setCat] = useState(null);
+function AudioPanel({ ctx, initialCat = null, hideBuiltin = false }) {
+  const [cat, setCat] = useState(initialCat);
   const [q, setQ] = useState('');
   const hit = (name) => !q || String(name).toLocaleLowerCase('tr').includes(q.toLocaleLowerCase('tr'));
   const [playing, setPlaying] = useState(null);
@@ -391,7 +382,7 @@ function AudioPanel({ ctx }) {
   useEffect(() => { for (const f of folders) if (!ctx.folderFiles[f.path]) ctx.scanFolder(f.path); }, [folders.length]); // eslint-disable-line
   if (!cat) {
     const cats = [
-      { id: 'builtin', name: 'Dahili efektler', count: SFX_LIST.length },
+      ...(hideBuiltin ? [] : [{ id: 'builtin', name: 'Dahili efektler', count: SFX_LIST.length }]),
       ...folders.flatMap((f) => {
         const files = ctx.folderFiles[f.path];
         if (!files) return [{ id: `${f.path}::*`, name: f.name, count: undefined, folder: f }];
@@ -399,7 +390,7 @@ function AudioPanel({ ctx }) {
         if (!groups.length) return [{ id: `${f.path}::*`, name: f.name, count: 0, folder: f }];
         return groups.map(([g, list]) => ({ id: `${f.path}::${g}`, name: g ? `${f.name} / ${g}` : f.name, count: list.length, folder: f }));
       }),
-      { id: 'mine', name: 'İçe aktarılan sesler', count: ctx.imported.filter((m) => m.kind === 'audio').length },
+      ...(hideBuiltin ? [] : [{ id: 'mine', name: 'İçe aktarılan sesler', count: ctx.imported.filter((m) => m.kind === 'audio').length }]),
     ];
     return (
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
@@ -447,7 +438,7 @@ function AudioPanel({ ctx }) {
   }
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <PanelHeader title={title} onBack={() => { stopPreview(); setPlaying(null); setCat(null); setQ(''); }} />
+      <PanelHeader title={title} onBack={initialCat ? undefined : () => { stopPreview(); setPlaying(null); setCat(null); setQ(''); }} />
       <label className="mx-2 mb-2 flex items-center gap-2 h-8 px-2 rounded-md bg-white/5">
         <Search className="w-3.5 h-3.5 text-white/40" />
         <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Ses ara" className="bg-transparent outline-none text-[12px] w-full" />
@@ -459,206 +450,12 @@ function AudioPanel({ ctx }) {
 
 // ---------------- Kayıt ----------------
 function RecordPanel({ ctx }) {
-  const [devices, setDevices] = useState([]);
-  const [deviceId, setDeviceId] = useState('default');
-  const [rec, setRec] = useState(null); // { recorder, stream, startAt, t0 }
-  const [elapsed, setElapsed] = useState(0);
-  const [level, setLevel] = useState(0);
-  const [playAlong, setPlayAlong] = useState(true);
-  const [error, setError] = useState('');
-  const levelRaf = useRef(0);
-  const MAX = 300;
-
-  const loadDevices = async () => {
-    try {
-      const list = await navigator.mediaDevices.enumerateDevices();
-      setDevices(list.filter((d) => d.kind === 'audioinput'));
-    } catch (e) { /* yok */ }
-  };
-  useEffect(() => { loadDevices(); }, []);
-  useEffect(() => () => { cancelAnimationFrame(levelRaf.current); }, []);
-
-  const start = async () => {
-    setError('');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId === 'default' ? undefined : { exact: deviceId }, echoCancellation: true, noiseSuppression: true } });
-      loadDevices();
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-      const recorder = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 192000 });
-      const chunks = [];
-      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      const startAt = ctx.time;
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        cancelAnimationFrame(levelRaf.current);
-        setLevel(0);
-        const blob = new Blob(chunks, { type: mime });
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        await ctx.addRecording(bytes, startAt);
-      };
-      // seviye ölçer
-      const ac = new AudioContext();
-      const an = ac.createAnalyser();
-      ac.createMediaStreamSource(stream).connect(an);
-      const buf = new Uint8Array(an.fftSize);
-      const t0 = performance.now();
-      const loop = () => {
-        an.getByteTimeDomainData(buf);
-        let p = 0;
-        for (const v of buf) p = Math.max(p, Math.abs(v - 128));
-        setLevel(p / 128);
-        const el = (performance.now() - t0) / 1000;
-        setElapsed(el);
-        if (el >= MAX) { recorder.state === 'recording' && recorder.stop(); ac.close(); setRec(null); return; }
-        levelRaf.current = requestAnimationFrame(loop);
-      };
-      loop();
-      recorder.start(250);
-      if (playAlong) ctx.player?.play();
-      setRec({ recorder, stream, ac });
-    } catch (e) {
-      setError(`Mikrofon açılamadı: ${e.message || e}`);
-    }
-  };
-  const stop = () => {
-    if (!rec) return;
-    rec.recorder.state === 'recording' && rec.recorder.stop();
-    rec.ac?.close();
-    ctx.player?.pause();
-    setRec(null);
-  };
-
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
-      <Select value={deviceId} onChange={setDeviceId} options={[['default', 'Varsayılan mikrofon'], ...devices.filter((d) => d.deviceId !== 'default').map((d) => [d.deviceId, d.label || 'Mikrofon'])]} />
-      <div className="text-center text-[13px] font-mono text-white/80">{fmtDur(elapsed)} / {fmtDur(MAX)}</div>
-      <div className="h-8 rounded-md bg-black/40 overflow-hidden relative">
-        <div className="absolute inset-y-0 left-0 bg-gradient-to-r from-lime-400 via-yellow-300 to-red-500 transition-[width] duration-75" style={{ width: `${Math.min(100, level * 140)}%` }} />
-      </div>
-      <div className="text-center text-[12px] text-white/50">Sesini kaydet</div>
-      <div className="flex justify-center">
-        <button onClick={rec ? stop : start} className="w-14 h-14 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center">
-          {rec ? <Square className="w-5 h-5 fill-red-500 text-red-500" /> : <span className="w-5 h-5 rounded-full bg-white" />}
-        </button>
-      </div>
-      <div className="text-center text-[12px] text-white/50">{rec ? 'Kaydı durdur' : 'Kaydı başlat'}</div>
-      <label className="flex items-center gap-2 text-[11px] text-white/60 justify-center">
-        <input type="checkbox" checked={playAlong} onChange={(e) => setPlayAlong(e.target.checked)} /> Kayıt sırasında videoyu oynat
-      </label>
-      <div className="text-[10px] text-white/35 text-center">Kayıt, oynatma kafasının olduğu yerden başlar ve yeni bir ses izine eklenir.</div>
-      {error && <div className="text-[11px] text-red-400">{error}</div>}
-    </div>
-  );
+  return <RecordPanelView ctx={ctx} />;
 }
 
 // ---------------- Altyazı ----------------
 function SubtitlesPanel({ ctx }) {
-  const [status, setStatus] = useState(null);
-  const [busy, setBusy] = useState('');
-  const [lang, setLang] = useState('auto');
-  const [progress, setProgress] = useState(null);
-  const fileRef = useRef(null);
-  const subs = ctx.project.items.filter((i) => i.subtitle).sort((a, b) => a.start - b.start);
-  const wordStyle = subs.length > 0 && subs.every((s) => s.text?.textAnim === 'wordHighlight');
-  const setWordStyle = (on) => ctx.styleSubtitles?.({ textAnim: on ? 'wordHighlight' : null, barColor: '#ffd400' });
-
-  const refresh = () => editorApi.whisperStatus().then(setStatus).catch(() => setStatus({ available: false }));
-  useEffect(() => { refresh(); return onProgress((p) => { if (p?.kind === 'whisper') setProgress(p); }); }, []);
-
-  const auto = async () => {
-    setBusy('Konuşmalar yazıya dökülüyor…');
-    try {
-      await ctx.autoSubtitles(lang);
-    } catch (e) {
-      ctx.notify(String(e.message || e));
-    } finally {
-      setBusy('');
-    }
-  };
-  const install = async () => {
-    setBusy('Whisper indiriliyor…');
-    try {
-      await editorApi.whisperInstall('base');
-      await refresh();
-    } catch (e) {
-      ctx.notify(String(e.message || e));
-    } finally {
-      setBusy('');
-      setProgress(null);
-    }
-  };
-  const importSrt = async (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
-    const entries = parseSrt(await f.text());
-    ctx.addSubtitles(entries, ctx.time > 0 && window.confirm('Altyazılar oynatma kafasından itibaren mi eklensin? (Hayır: 0:00 dan)') ? ctx.time : 0);
-  };
-  const exportSrt = () => {
-    const text = toSrt(subs.map((s) => ({ start: s.start, end: s.start + s.duration, text: s.text.content })));
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    a.download = `${ctx.project.name.replace(/[^\w\- ]+/g, '')}.srt`;
-    a.click();
-  };
-
-  return (
-    <div className="flex flex-col flex-1 min-h-0">
-      <div className="p-3 space-y-2">
-        <button onClick={status?.available ? auto : install} disabled={!!busy} className="w-full flex items-center gap-3 p-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] text-left disabled:opacity-50">
-          <Wand2 className="w-4 h-4" style={{ color: ACCENT }} />
-          <div>
-            <div className="text-[12px] font-bold" style={{ color: ACCENT }}>Otomatik altyazı oluştur</div>
-            <div className="text-[10px] text-white/45">{status?.available ? 'Konuşmalar yerel olarak (Whisper) yazıya dökülür' : 'İlk kullanımda Whisper indirilir (~150 MB)'}</div>
-          </div>
-        </button>
-        {status?.available && (
-          <Select value={lang} onChange={setLang} options={[['auto', 'Dil: otomatik'], ['tr', 'Türkçe'], ['en', 'İngilizce'], ['de', 'Almanca'], ['es', 'İspanyolca'], ['fr', 'Fransızca'], ['ru', 'Rusça'], ['pt', 'Portekizce']]} />
-        )}
-        <button onClick={() => ctx.addSubtitles([{ start: 0, end: 2, text: 'Altyazı metni' }], ctx.time)} className="w-full flex items-center gap-3 p-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] text-left">
-          <Pencil className="w-4 h-4" />
-          <div><div className="text-[12px] font-bold">Elle ekle</div><div className="text-[10px] text-white/45">Oynatma kafasına altyazı ekler</div></div>
-        </button>
-        <button onClick={() => fileRef.current?.click()} className="w-full flex items-center gap-3 p-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] text-left">
-          <FileText className="w-4 h-4" />
-          <div><div className="text-[12px] font-bold">SRT içe aktar</div><div className="text-[10px] text-white/45">.srt / .vtt dosyası yükle</div></div>
-        </button>
-        <input ref={fileRef} type="file" accept=".srt,.vtt" className="hidden" onChange={importSrt} />
-        {busy && (
-          <div className="text-[11px] text-white/60 flex items-center gap-2">
-            <RefreshCw className="w-3 h-3 animate-spin" /> {busy} {progress?.value != null && `${Math.round(progress.value * 100)}%`}
-          </div>
-        )}
-      </div>
-      {subs.length > 0 && (
-        <div className="flex items-center justify-between px-3 pb-2">
-          <div className="text-[11px] font-bold text-white/60">{subs.length} altyazı</div>
-          <div className="flex items-center gap-2">
-            <label className="flex items-center gap-1 text-[10px] text-white/60" title="Konuşulan kelime sarıyla vurgulanır (karaoke)">
-              <input type="checkbox" checked={wordStyle} onChange={(e) => setWordStyle(e.target.checked)} className="accent-lime-400" />
-              Kelime vurgulu
-            </label>
-            <button onClick={exportSrt} title="SRT olarak indir" className="text-white/50 hover:text-white"><Download className="w-3.5 h-3.5" /></button>
-            <button onClick={() => ctx.removeSubtitles()} title="Tümünü sil" className="text-white/50 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
-          </div>
-        </div>
-      )}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 space-y-1.5">
-        {subs.map((s) => (
-          <div key={s.id} className={`rounded-md p-2 ${ctx.time >= s.start && ctx.time < s.start + s.duration ? 'bg-white/10' : 'bg-white/[0.03]'}`}>
-            <button onClick={() => { ctx.seek(s.start); ctx.select(s.id); }} className="text-[10px] font-mono text-white/45 hover:text-white">{fmtTime(s.start)} → {fmtTime(s.start + s.duration)}</button>
-            <textarea
-              value={s.text.content}
-              rows={Math.min(3, s.text.content.split('\n').length)}
-              onKeyDown={(e) => e.stopPropagation()}
-              onChange={(e) => ctx.updateSubtitle(s.id, e.target.value)}
-              className="w-full bg-transparent text-[12px] outline-none resize-none"
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <SubtitlesPanelView ctx={ctx} />;
 }
 
 // ---------------- Şablonlar ----------------
@@ -726,7 +523,7 @@ export default function LeftPanel({ tab, ctx, onClose }) {
       {tab === 'templates' && <TemplatesPanel ctx={ctx} />}
       {tab === 'vfx' && <VfxPanel ctx={ctx} />}
       {tab === 'transitions' && <TransitionsPanel ctx={ctx} />}
-      {tab === 'audio' && <AudioPanel ctx={ctx} />}
+      {tab === 'audio' && <AudioPanelView ctx={ctx} Legacy={AudioPanel} SoundRow={SoundRow} />}
       {tab === 'record' && <RecordPanel ctx={ctx} />}
       {tab === 'subtitles' && <SubtitlesPanel ctx={ctx} />}
     </div>

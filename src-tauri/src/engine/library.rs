@@ -2,7 +2,108 @@
 
 use super::*;
 
+/// Tam denetimler arası en uzun süre (klasör değişme zamanını güncellemeyen disklerde de yakalansın).
+const FULL_SYNC_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub(super) struct SyncState {
+    /// Klip klasörleri ve son görülen değişme zamanları; değişmediyse tur atlanır.
+    stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    checked: Option<Instant>,
+    /// Bir önceki turda dosyası bulunamayanlar. Kayıt ancak ikinci turda da yoksa kaldırılır:
+    /// yeniden kodlama gibi işler dosyayı kısa süreliğine yerinden oynatabilir.
+    suspects: Vec<String>,
+}
+
 impl Engine {
+    /// Klasörden elle silinen dosyaların kayıtlarını kütüphaneden kaldırır. Aynı klasörde yeniden
+    /// adlandırılmış dosya parmak iziyle yeniden bağlanır. Klasörün kendisi yoksa (disk takılı değil,
+    /// klasör taşınmış) kayda dokunulmaz; "dosya bulunamadı" olarak kalır ve yeniden bağlanabilir.
+    /// `now`: ikinci turu beklemeden kaldır (açılışta). Kütüphane değiştiyse true döner.
+    pub fn sync_library(&self, now: bool) -> bool {
+        let root = self.output_root();
+        let mut state = self.library_sync.lock().unwrap_or_else(|e| e.into_inner());
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for clip in clips.iter() {
+            if let Some(dir) = Path::new(&clip.path).parent() {
+                if !dirs.iter().any(|d| d == dir) {
+                    dirs.push(dir.to_path_buf());
+                }
+            }
+        }
+        let stamps: Vec<(PathBuf, Option<SystemTime>)> =
+            dirs.into_iter().map(|d| { let at = fs::metadata(&d).and_then(|m| m.modified()).ok(); (d, at) }).collect();
+        let due = state.checked.map_or(true, |t| t.elapsed() >= FULL_SYNC_EVERY);
+        if !now && !due && state.suspects.is_empty() && stamps == state.stamps {
+            return false;
+        }
+        state.stamps = stamps;
+        state.checked = Some(Instant::now());
+
+        let gone: Vec<usize> = clips
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.path.is_empty() && !Path::new(&c.path).exists())
+            .map(|(i, _)| i)
+            .collect();
+        let mut changed = false;
+        let mut remove: Vec<usize> = Vec::new();
+        let mut unreachable: Vec<String> = Vec::new();
+        let mut suspects: Vec<String> = Vec::new();
+        let mut listings: HashMap<PathBuf, Vec<(PathBuf, u64)>> = HashMap::new();
+        for index in gone {
+            let dir = match Path::new(&clips[index].path).parent() {
+                Some(dir) if dir.is_dir() => dir.to_path_buf(),
+                _ => {
+                    unreachable.push(clips[index].id.clone());
+                    continue;
+                }
+            };
+            if !now && !state.suspects.contains(&clips[index].id) {
+                suspects.push(clips[index].id.clone());
+                continue;
+            }
+            // Yeniden adlandırılmış olabilir: aynı klasörde, hiçbir kayda bağlı olmayan dosyalar arasında ara.
+            let listing = listings.entry(dir.clone()).or_insert_with(|| {
+                fs::read_dir(&dir)
+                    .map(|entries| entries.flatten().filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| (e.path(), m.len()))).collect())
+                    .unwrap_or_default()
+            });
+            let free: Vec<(PathBuf, u64)> = listing
+                .iter()
+                .filter(|(p, size)| *size == clips[index].size_bytes && !clips.iter().any(|c| Path::new(&c.path) == p.as_path()))
+                .cloned()
+                .collect();
+            match super::relink::best_match(&clips[index], &free, &|p| super::relink::fingerprint(p)).cloned() {
+                Some(found) => {
+                    clips[index].path = found.to_string_lossy().to_string();
+                    if clips[index].kind == "screenshot" {
+                        clips[index].thumbnail_path = clips[index].path.clone();
+                    }
+                    changed = true;
+                }
+                None => remove.push(index),
+            }
+        }
+        for index in remove.into_iter().rev() {
+            let clip = clips.remove(index);
+            if clip.kind != "screenshot" && !clip.thumbnail_path.is_empty() {
+                let _ = fs::remove_file(&clip.thumbnail_path);
+            }
+            let _ = fs::remove_file(PathBuf::from(&clip.path).with_extension("reel.jpg"));
+            changed = true;
+        }
+        if changed {
+            save_clips(&root, &clips);
+        }
+        state.suspects = suspects;
+        let mut missing = self.missing.lock().unwrap_or_else(|e| e.into_inner());
+        let shown_changed = *missing != unreachable;
+        *missing = unreachable;
+        changed || shown_changed
+    }
+
     /// Klibi paylaşım hedefine yükler ve bağlantıyı klibe yazar.
     pub fn share_clip(&self, id: &str, privacy: &str, expiry_days: u32) -> Result<Clip, String> {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -165,6 +266,9 @@ impl Engine {
             &format!("{end:.3}"),
             "-i",
             &source.path,
+            // Tüm ses izleri (oyun / Discord / mikrofon) korunur
+            "-map",
+            "0",
             "-c",
             "copy",
             &output.to_string_lossy(),
@@ -233,7 +337,15 @@ impl Engine {
                 save_clips(&root, &clips);
                 return Ok(());
             }
-            let recycle = self.settings.lock().unwrap_or_else(|e| e.into_inner()).use_recycle_bin;
+            let (recycle, trash_days) = {
+                let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+                (s.use_recycle_bin, s.trash_days)
+            };
+            // FAZ M4 · Son Silinenler: dosya önce çöp klasörüne gider.
+            if trash_days > 0 && self.move_to_trash(&clip) {
+                save_clips(&self.output_root(), &clips);
+                return Ok(());
+            }
             if recycle {
                 let path = clip.path.clone();
                 thread::spawn(move || send_to_recycle_bin(&path));
@@ -307,9 +419,38 @@ impl Engine {
         stored.compressed = true;
         if result.is_ok() {
             stored.size_bytes = fs::metadata(&stored.path).map(|m| m.len()).unwrap_or(stored.size_bytes);
+            stored.fingerprint = super::relink::fingerprint(Path::new(&stored.path)).unwrap_or_default();
         }
         save_clips(&root, &clips);
         result.ok().map(|saved| (candidate.title, saved))
+    }
+
+    /// Toplu sıkıştırma adayları: (kimlik, başlık, boyut). Sıkıştırılmamış, bu bilgisayardaki videolar.
+    pub fn compress_candidates(&self) -> Vec<(String, String, u64)> {
+        self.clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| !c.compressed && !c.external && matches!(c.kind.as_str(), "clip" | "trim" | "session" | "montage"))
+            .filter_map(|c| fs::metadata(&c.path).ok().map(|m| (c.id.clone(), c.title.clone(), m.len())))
+            .collect()
+    }
+
+    /// Tek klibi kalite korunarak yeniden kodlar; kazanılan bayt. Sonuç ne olursa olsun klip işaretlenir.
+    pub fn compress_clip(&self, id: &str) -> Result<u64, String> {
+        let path = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).map(|c| c.path.clone()).ok_or("Klip bulunamadı.")?;
+        let result = crate::compress::recompress(Path::new(&path));
+        let root = self.output_root();
+        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stored) = clips.iter_mut().find(|c| c.id == id) {
+            stored.compressed = true;
+            if result.is_ok() {
+                stored.size_bytes = fs::metadata(&stored.path).map(|m| m.len()).unwrap_or(stored.size_bytes);
+                stored.fingerprint = super::relink::fingerprint(Path::new(&stored.path)).unwrap_or_default();
+            }
+        }
+        save_clips(&root, &clips);
+        result
     }
 
     /// Klibi ölçüp puanlar; dosya yoksa ya da ffmpeg ölçemezse None.

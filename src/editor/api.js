@@ -4,7 +4,8 @@ import { listen } from '@tauri-apps/api/event';
 
 export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const call = (cmd, args) => (isDesktop() ? invoke(cmd, args) : Promise.reject(new Error('Bu özellik masaüstü uygulamasında çalışır.')));
+// options: ham veri gönderen komutlarda başlıklar (x-token, x-name) — mutlaka iletilmeli
+const call = (cmd, args, options) => (isDesktop() ? invoke(cmd, args, options) : Promise.reject(new Error('Bu özellik masaüstü uygulamasında çalışır.')));
 
 export const fileUrl = (path) => (path && isDesktop() ? convertFileSrc(path) : path || '');
 
@@ -20,10 +21,12 @@ export const editorApi = {
   pickFiles: (filter) => call('editor_pick_files', { filter: filter || 'all' }),
   pickFolder: () => call('pick_folder'),
   importBytes: async (name, bytes) => withUrl(await call('editor_import_bytes', bytes, { headers: { 'x-name': enc(name) } })),
-  waveform: (path) => call('editor_waveform', { path }),
+  waveform: (path, stream = 0) => call('editor_waveform', { path, stream: stream || 0 }),
+  audioStream: (path, stream) => call('editor_audio_stream', { path, stream: stream || 0 }),
   filmstrip: (path) => call('editor_filmstrip', { path }),
   proxy: (path, start, end, maxW, maxH) => call('editor_proxy', { path, start, end, maxW, maxH }),
   previewProxy: (path) => call('editor_preview_proxy', { path }),
+  reverse: (path, start, end) => call('editor_reverse', { path, start, end }),
   renderBegin: (spec) => call('editor_render_begin', { spec }),
   renderChunk: (token, bytes) => call('editor_render_chunk', bytes, { headers: { 'x-token': token } }),
   renderFinish: (args) => call('editor_render_finish', { args }),
@@ -43,12 +46,26 @@ export const editorApi = {
   transcribe: (args) => call('editor_transcribe', { args }),
   paths: () => call('editor_paths'),
   reveal: (path) => call('reveal_file', { path }),
+  // FAZ C1: varlıklar
+  assetSearch: (args) => call('assets_search', { args }),
+  assetFetch: (args) => call('assets_fetch', { args }),
+  assetManifest: (url) => call('assets_manifest', { url }),
+  assetInstalled: () => call('assets_installed'),
+  assetInstall: (pack) => call('assets_install', { pack }),
+  assetRemove: (id) => call('assets_remove', { id }),
 };
 
 export function onProgress(handler) {
   if (!isDesktop()) return () => {};
   let off = () => {};
   listen('editor-progress', (e) => handler(e.payload)).then((fn) => { off = fn; });
+  return () => off();
+}
+
+export function onAssetProgress(handler) {
+  if (!isDesktop()) return () => {};
+  let off = () => {};
+  listen('assets-progress', (e) => handler(e.payload)).then((fn) => { off = fn; });
   return () => off();
 }
 

@@ -74,12 +74,45 @@ export class GL {
     });
     if (!gl) throw new Error('WebGL2 desteklenmiyor');
     this.gl = gl;
+    // Aynı canvas'ta önceki bir oynatıcı bağlamı bıraktıysa (React yeniden kurulumu) geri iste.
+    // Kayıp bağlamda getExtension null döner; eklentiyi canvas üzerinde saklıyoruz.
+    if (!canvas.__loseExt) canvas.__loseExt = gl.getExtension('WEBGL_lose_context');
     this.canvas = canvas;
     this.programs = new Map();
     this.sources = new Map();
     this.pool = [];
     this.width = canvas.width;
     this.height = canvas.height;
+    // Bağlam kuşağı: GPU sıfırlanınca (sürücü, başka uygulama, uyku) bağlam kaybolur; geri gelince
+    // eski dokular geçersizdir. Her doku kendi kuşağını taşır, eskiyse yeniden oluşturulur.
+    this.gen = 0;
+    this.onRestore = null;
+    this.initState();
+    this.lost = gl.isContextLost();
+    if (this.lost) {
+      try { canvas.__loseExt?.restoreContext(); } catch (err) { /* tarayıcı kendisi verecek */ }
+    }
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+      if (this.disposed) return;
+      console.warn('WebGL bağlamı kayboldu; yeniden kurulacak');
+      // Tarayıcı kendiliğinden geri vermezse bir süre sonra iste
+      setTimeout(() => { if (this.lost && !this.disposed) { try { canvas.__loseExt?.restoreContext(); } catch (err) { /* zaten geliyor */ } } }, 1000);
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      if (this.disposed) return;
+      this.gen += 1;
+      this.programs.clear();
+      this.pool = [];
+      this.initState();
+      this.lost = false;
+      this.onRestore?.();
+    });
+  }
+
+  initState() {
+    const gl = this.gl;
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     const buf = gl.createBuffer();
@@ -89,8 +122,10 @@ export class GL {
     gl.bindVertexArray(this.vao);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.lost = false;
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
+  }
+
+  isLost() {
+    return this.lost || this.gl.isContextLost();
   }
 
   resize(w, h) {
@@ -160,8 +195,9 @@ export class GL {
   // Görüntü/video/canvas kaynağından doku (yeniden kullanılabilir nesne).
   upload(holder, source, nearest = false) {
     const gl = this.gl;
-    if (!holder.tex) {
+    if (!holder.tex || holder.gen !== this.gen) {
       holder.tex = this.makeTexture();
+      holder.gen = this.gen;
       holder.__tex = true;
     }
     gl.bindTexture(gl.TEXTURE_2D, holder.tex);
@@ -244,7 +280,8 @@ export class GL {
       gl.bindTexture(gl.TEXTURE_2D, t ? t.tex : null);
       if (locs[names[i]]) gl.uniform1i(locs[names[i]].loc, i);
     });
-    const all = { uRes: [this.width, this.height], ...uniforms };
+    // uScale: 1080p'ye göre ölçek (efektler piksel boyutlarını buna göre büyütür); efekt kendisi verirse o geçerli
+    const all = { uRes: [this.width, this.height], uScale: this.height / 1080, ...uniforms };
     for (const key of Object.keys(all)) {
       const u = locs[key];
       if (!u) continue;
@@ -310,10 +347,13 @@ export class GL {
   }
 
   dispose() {
+    this.disposed = true;
     for (const t of this.pool) this.destroyTarget(t);
     this.pool = [];
-    const ext = this.gl.getExtension('WEBGL_lose_context');
-    ext?.loseContext();
+    // GPU belleğini hemen bırak; aynı canvas yeniden kullanılırsa yeni GL onu geri ister.
+    const ext = this.canvas.__loseExt || this.gl.getExtension('WEBGL_lose_context');
+    this.canvas.__loseExt = ext;
+    if (!this.gl.isContextLost()) ext?.loseContext();
   }
 }
 

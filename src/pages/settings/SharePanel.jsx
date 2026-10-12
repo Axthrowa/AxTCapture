@@ -115,7 +115,7 @@ export default function SharePanel({ opt, setOpt }) {
       </Row>
       <Row
         title="Discord durumu (Rich Presence)"
-        text="Discord profilinde “CS2 oynuyor · bu oturumda 12 klip” gösterir. discord.com/developers/applications adresinde “AxT Capture” adlı bir uygulama oluştur ve Application ID'sini buraya yapıştır. Boş bırakılırsa kapalıdır."
+        text="Discord profilinde Medal gibi “AxT Capture · with Counter-Strike 2 · Bu oturumda 12 klip” gösterir. discord.com/developers/applications adresinde “AxT Capture” adlı bir uygulama oluştur ve Application ID'sini buraya yapıştır. Boş bırakılırsa kapalıdır."
       >
         <Input value={opt.discordPresenceId || ''} onChange={(discordPresenceId) => setOpt({ discordPresenceId: discordPresenceId.trim() })} placeholder="Application ID (ör. 1234567890123456789)" />
       </Row>

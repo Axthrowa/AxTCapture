@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Scissors, Trash2, ChevronFirst, ChevronLast, AudioWaveform, Magnet, Square, Play, Pause, Undo2, Redo2,
-  ZoomIn, ZoomOut, Maximize2, Camera, Pencil, ChevronDown, FilePlus2, FolderOpen, Save, X, Copy, Snowflake, Info, Sparkles,
+  ZoomIn, ZoomOut, Maximize2, Camera, Pencil, ChevronDown, FilePlus2, FolderOpen, Save, X, Copy, Snowflake, Info, Sparkles, ListX, AlignHorizontalJustifyStart, Bookmark,
+  Link2, LogIn, LogOut, ArrowUpFromLine, Rewind, FastForward,
 } from 'lucide-react';
 import HotkeyHelp from './HotkeyHelp';
 import { BUILTIN_TEMPLATES, templateFromItems, instantiateUserTemplate } from './templates';
 import Preview from './Preview';
-import Timeline from './Timeline';
+import Timeline, { timecode } from './Timeline';
+import { TOOLS, closeGap, editPoint, liftRange, extractRange, toggleEnabled } from './timelineTools';
 import LeftPanel, { LEFT_TABS } from './LeftPanels';
 import RightPanel, { RightRail, rightTabsFor } from './RightPanels';
 import RenderDialog from './RenderDialog';
@@ -14,20 +16,25 @@ import MontageWizard from './MontageWizard';
 import { useProjectStore } from './store';
 import {
   newProject, mediaItem, textItem, shapeItem, adjustmentItem, projectDuration, itemEnd, ASPECTS, fmtTime, addTrack,
-  overlaps, uid, isVisual, frameSize,
+  overlaps, uid, isVisual, frameSize, splittableStreams,
 } from './model';
 import {
-  insertItem, removeItems, splitAt, trimStartTo, trimEndTo, duplicateItems, insertFreeze, detachAudio, patchItem,
+  insertItem, removeItems, fitAudioToVideo, rippleDelete, closeGaps, applyReverse, undoReverse, reverseSegment, addMarker, removeMarker, jumpTarget, pasteStyle, splitAt, trimStartTo, trimEndTo, duplicateItems, insertFreeze, detachAudio, patchItem,
   removeEmptyTracks, speedSegment, pasteItems, layoutBlurBackground, layoutFill, layoutSplit,
+  linkedIds, unlinkItems, relinkItems,
 } from './actions';
 import { EFFECT_MAP, defaultParams } from './engine/effects';
-import { renderSfx } from './engine/sfx';
+import { renderSfx, renderMusic, musicBeats, MUSIC } from './engine/sfx';
 import { setThumbSource } from './engine/thumbs';
 import { renderStill, audioEntries } from './engine/exporter';
-import { kindFromName } from './engine/media';
+import { kindFromName, decodeGif } from './engine/media';
+import { detectKeyColor } from './engine/keycolor';
+import { presetEffects } from './engine/vfxPresets';
+import { TRANSITIONS } from './engine/transitions';
 import { editorApi, onFileDrop, isDesktop, fileUrl } from './api';
 import { IconButton } from './ui';
-import { textItem as makeText } from './model';
+import { textItem as makeText, upgradeProject } from './model';
+import logo from '../assets/logo.png';
 
 function basename(p) {
   return String(p || '').split(/[\\/]/).pop();
@@ -43,8 +50,11 @@ function mediaFromClip(clip, info) {
     width: info?.width || 1920,
     height: info?.height || 1080,
     hasAudio: info ? info.hasAudio : true,
+    audioStreams: info?.audioStreams || [],
     thumb: clip.thumbnailUrl || '',
     game: clip.game || '',
+    // Oyun olayları (kill, ölüm…) zaman çizelgesinde işaret olarak görünür; , / . ile atlanır
+    events: (clip.markers || []).filter((m) => Number.isFinite(m.seconds)).map((m) => ({ seconds: m.seconds, kind: m.kind, label: m.label })),
   };
 }
 
@@ -82,6 +92,27 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   const [zoom, setZoom] = useState(70);
   const [showWave, setShowWave] = useState(true);
   const [snapping, setSnapping] = useState(true);
+  const [tool, setTool] = useState('select'); // Premiere araçları (V, A, B, N, R, C, Y, U, H)
+  const [inOut, setInOut] = useState(null); // { a, b } giriş / çıkış noktaları
+  const [linkSel, setLinkSel] = useState(true); // bağlı seçim
+  const [shuttle, setShuttle] = useState(1); // JKL hızı
+  const [tlH, setTlH] = useState(() => { try { return Number(localStorage.getItem('axt-tl-h')) || 300; } catch { return 300; } });
+  const startTlResize = (e) => {
+    e.preventDefault();
+    const y0 = e.clientY;
+    const h0 = tlH;
+    let h = h0;
+    const move = (ev) => { h = Math.max(160, Math.min(window.innerHeight - 260, h0 - (ev.clientY - y0))); setTlH(h); };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      try { localStorage.setItem('axt-tl-h', String(Math.round(h))); } catch {}
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const [saveState, setSaveState] = useState({ dirty: false, at: null });
+  const styleRef = useRef(null);
   const [renderOpen, setRenderOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const [library, setLibrary] = useState({ folders: [] });
@@ -126,7 +157,10 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   // otomatik kayıt
   useEffect(() => {
     if (!isDesktop() || !project.items.length) return undefined;
-    const t = setTimeout(() => { editorApi.saveProject(project).catch(() => {}); }, 1200);
+    setSaveState((s) => ({ ...s, dirty: true }));
+    const t = setTimeout(() => {
+      editorApi.saveProject(project).then(() => setSaveState({ dirty: false, at: new Date() })).catch(() => setSaveState((s) => ({ ...s, error: true })));
+    }, 1200);
     return () => clearTimeout(t);
   }, [project]);
 
@@ -188,11 +222,56 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
     if (opts.category === 'chroma' && media.kind !== 'audio') {
       item.effects = [{ uid: uid('fx'), type: 'chromaKey', params: defaultParams(EFFECT_MAP.chromaKey), enabled: true }];
     }
+    // Ayrı kaydedilmiş sesler (oyun / Discord / mikrofon): her biri kendi ses izine, videoya bağlı.
+    const streams = media.kind === 'video' && projectRef.current.splitAudio !== false ? splittableStreams(media) : [];
+    const audios = [];
+    if (streams.length) {
+      const group = uid('lg');
+      item.linkGroup = group;
+      item.muted = true;
+      item.audioSplit = true;
+      const base = media.name || 'Klip';
+      for (const s of streams) {
+        const label = s.kind === 'game' && media.game ? media.game : s.label;
+        const a = mediaItem({ ...media, kind: 'audio', url: media.url || fileUrl(media.path) }, null, at);
+        Object.assign(a, { name: `${base} - ${label}`, stream: s.index, sourceKind: s.kind, sourceLabel: label, linkGroup: group, muted: !!s.mutedByDefault });
+        audios.push(a);
+      }
+    }
     commit((p) => {
       const res = opts.top ? placeOnTop(p, item) : insertItem(p, item, { preferTrack: opts.trackId });
-      return addToMediaList(res.project, media);
+      let out = res.project;
+      for (const a of audios) {
+        // Kaynağa göre adlandırılmış boş iz varsa onu kullan, yoksa yeni iz aç
+        const named = out.tracks.find((t) => t.kind === 'audio' && t.source === a.sourceKind && !overlaps(out, t.id, a.start, itemEnd(a)));
+        if (named) {
+          out = insertItem(out, a, { preferTrack: named.id }).project;
+          continue;
+        }
+        const free = out.tracks.find((t) => t.kind === 'audio' && !t.source && !overlaps(out, t.id, a.start, itemEnd(a)));
+        let trackId = free?.id;
+        if (!trackId) {
+          const added = addTrack(out, 'audio');
+          out = added.project;
+          trackId = added.trackId;
+        }
+        out = { ...out, tracks: out.tracks.map((t) => (t.id === trackId ? { ...t, name: a.sourceLabel, source: a.sourceKind } : t)) };
+        out = insertItem(out, a, { preferTrack: trackId }).project;
+      }
+      return addToMediaList(out, media);
     });
     if (opts.select !== false) select(item.id);
+    if (audios.length) notify(`Ses izleri ayrıldı: ${audios.map((a) => a.sourceLabel).join(', ')}`);
+    // Yeşil ekran: anahtar rengi ilk kareden otomatik bulunur; siyah zeminde luma anahtara geçilir
+    if (opts.category === 'chroma' && media.kind === 'video') {
+      const fxId = item.effects?.[0]?.uid;
+      detectKeyColor(item.media.url).then((res) => {
+        if (!res) return;
+        commit((p) => patchItem(p, item.id, (it) => (res.mode === 'luma'
+          ? { blend: 'luma', effects: (it.effects || []).filter((e) => e.uid !== fxId) }
+          : { effects: (it.effects || []).map((e) => (e.uid === fxId ? { ...e, params: { ...e.params, color: res.color } } : e)) })), { key: `autokey-${item.id}` });
+      }).catch(() => {});
+    }
     return item.id;
   }, [commit, select, ensurePreviewProxy]);
 
@@ -215,14 +294,19 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
     const kind = kindFromName(path);
     if (!kind) { notify(`Desteklenmeyen dosya: ${basename(path)}`); return; }
     try {
-      const info = await probe(path);
-      addMedia(info, opts);
+      let info = await probe(path);
+      // GIPHY'den gelen animasyonlu WebP: GIF gibi davranır (alfa korunur)
+      if (info.kind === 'image' && /\.webp$/i.test(path) && (opts.category === 'gif' || opts.category === 'sticker')) {
+        const dec = await decodeGif(fileUrl(path)).catch(() => null);
+        if (dec && dec.frames.length > 1) info = { ...info, kind: 'gif', duration: dec.total };
+      }
+      return addMedia(info, opts);
     } catch (e) {
       notify(String(e.message || e));
     }
   };
 
-  const addFile = (file, category) => addPath(file.path, { category, top: category === 'chroma' || category === 'gif' });
+  const addFile = (file, category) => addPath(file.path, { category, top: category === 'chroma' || category === 'gif' || category === 'sticker' });
 
   const addText = (preset, animated, opts = {}) => {
     const item = textItem(null, opts.time ?? timeRef.current, preset, animated);
@@ -233,22 +317,82 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
 
   const addShape = (kind, opts = {}) => {
     const item = shapeItem(null, opts.time ?? timeRef.current, kind);
-    commit((p) => insertItem(p, item, { preferTrack: opts.trackId }).project);
+    // Sticker ve efektler en üst izde, videonun üzerinde başlar
+    const top = opts.top ?? (/^(emoji|badge):|^fx_/.test(kind));
+    commit((p) => (top && !opts.trackId ? placeOnTop(p, item) : insertItem(p, item, { preferTrack: opts.trackId })).project);
     select(item.id);
   };
 
-  const addAdjustment = ({ effect, filter, anim } = {}, opts = {}) => {
-    const item = adjustmentItem(null, opts.time ?? timeRef.current, 3);
+  const addAdjustment = ({ effect, filter, anim, preset } = {}, opts = {}) => {
+    const item = adjustmentItem(null, opts.time ?? timeRef.current, preset?.duration || 3);
+    if (preset) {
+      item.effects = presetEffects(preset);
+      item.name = preset.name;
+      if (preset.filter) item.filter = { name: preset.filter, intensity: preset.filterIntensity ?? 1 };
+      if (preset.fxFadeIn) item.fxFadeIn = preset.fxFadeIn;
+      if (preset.fxFadeOut) item.fxFadeOut = preset.fxFadeOut;
+    }
     if (effect) {
       item.effects = [{ uid: uid('fx'), type: effect, params: defaultParams(EFFECT_MAP[effect]), enabled: true }];
       item.name = EFFECT_MAP[effect]?.name || 'VFX';
     }
     if (filter) { item.filter = { name: filter, intensity: 1 }; item.name = 'Filtre'; }
     if (anim) { item.anim = { ...item.anim, [anim.slot]: { ...item.anim[anim.slot], type: anim.type } }; item.name = 'Animasyon'; }
-    commit((p) => placeOnTop(p, item).project);
+    commit((p) => {
+      let out = placeOnTop(p, item).project;
+      // Hazır kombinasyonun yazı katmanı (ör. "● REC")
+      if (preset?.text) {
+        const tx = textItem(null, item.start, preset.text.preset || 'basic', false, item.duration);
+        tx.text = { ...tx.text, content: preset.text.content, ...(preset.text.style || {}) };
+        tx.name = preset.text.content;
+        if (preset.text.transform) tx.transform = { ...tx.transform, ...preset.text.transform };
+        out = placeOnTop(out, tx).project;
+      }
+      return out;
+    });
     select(item.id);
-    setTimeout(() => setRightTab(effect ? 'effects' : filter ? 'filters' : anim ? 'animation' : 'effects'), 0);
+    setTimeout(() => setRightTab(effect || preset ? 'effects' : filter ? 'filters' : anim ? 'animation' : 'effects'), 0);
   };
+
+  // FAZ D3: VFX'i ayrı katman yerine doğrudan seçili öğeye uygula
+  const applyVfxTo = (itemId, { effect, filter, anim, preset } = {}) => {
+    commit((p) => patchItem(p, itemId, (it) => {
+      if (effect) return { effects: [...(it.effects || []), { uid: uid('fx'), type: effect, params: defaultParams(EFFECT_MAP[effect]), enabled: true }] };
+      if (preset) return { effects: [...(it.effects || []), ...presetEffects(preset)], ...(preset.filter ? { filter: { name: preset.filter, intensity: preset.filterIntensity ?? 1 } } : {}) };
+      if (filter) return { filter: { name: filter, intensity: 1 } };
+      if (anim) return { anim: { ...(it.anim || {}), [anim.slot]: { ...(it.anim?.[anim.slot] || { duration: 0.5, speed: 1 }), type: anim.type } } };
+      return {};
+    }));
+    select(itemId);
+    setTimeout(() => setRightTab(filter ? 'filters' : anim ? 'animation' : 'effects'), 0);
+  };
+
+  // FAZ D2: üzerine gelince geçici önizleme (projeye yazılmaz)
+  const [vfxPreview, setVfxPreview] = useState(null); // { target: itemId|null, effect|filter|anim|preset }
+  const displayProject = useMemo(() => {
+    if (!vfxPreview) return project;
+    const { target, ...what } = vfxPreview;
+    if (target && project.items.some((i) => i.id === target)) {
+      return patchItem(project, target, (it) => {
+        if (what.effect) return { effects: [...(it.effects || []), { uid: 'preview-fx', type: what.effect, params: defaultParams(EFFECT_MAP[what.effect]), enabled: true }] };
+        if (what.preset) return { effects: [...(it.effects || []), ...presetEffects(what.preset)], ...(what.preset.filter ? { filter: { name: what.preset.filter, intensity: 1 } } : {}) };
+        if (what.filter) return { filter: { name: what.filter, intensity: 1 } };
+        return {};
+      });
+    }
+    const t = timeRef.current;
+    const tmp = adjustmentItem(null, Math.max(0, t - 0.5), 1.5);
+    tmp.id = 'preview-adj';
+    if (what.effect) tmp.effects = [{ uid: 'preview-fx', type: what.effect, params: defaultParams(EFFECT_MAP[what.effect]), enabled: true }];
+    if (what.preset) { tmp.effects = presetEffects(what.preset); if (what.preset.filter) tmp.filter = { name: what.preset.filter, intensity: 1 }; }
+    if (what.filter) tmp.filter = { name: what.filter, intensity: 1 };
+    return placeOnTop(project, tmp).project;
+  }, [project, vfxPreview]);
+  // Efektleri karşılaştırma: basılı tutarken seçili öğenin efektleri kapalı gösterilir
+  const [compareOff, setCompareOff] = useState(null);
+  const shownProject = useMemo(() => (compareOff
+    ? patchItem(displayProject, compareOff, (it) => ({ effects: (it.effects || []).map((e) => ({ ...e, enabled: false })), filter: { name: 'normal', intensity: 1 } }))
+    : displayProject), [displayProject, compareOff]);
 
   const transitionTarget = (itemId) => {
     const p = projectRef.current;
@@ -261,11 +405,46 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
     return cands[0] || null;
   };
 
-  const applyTransition = (type, itemId) => {
-    const target = transitionTarget(itemId);
-    if (!target) { notify('Geçiş için önce zaman çizelgesinde bir klip seç.'); return; }
-    commit((p) => patchItem(p, target.id, (it) => ({ transitionIn: { type, duration: it.transitionIn?.duration || 0.6 } })));
-    setSelection({ type: 'transition', itemId: target.id });
+  // edge: 'in' (kesim ya da klip başı) | 'out' (klip sonu)
+  const applyTransition = (type, itemId, edge = 'in') => {
+    const target = edge === 'out'
+      ? (itemId ? projectRef.current.items.find((i) => i.id === itemId) : (selectedItem && isVisual(selectedItem) ? selectedItem : null))
+      : transitionTarget(itemId);
+    if (!target) { notify(edge === 'out' ? 'Klip sonu geçişi için önce bir klip seç.' : 'Geçiş için önce zaman çizelgesinde bir klip seç.'); return; }
+    const key = edge === 'out' ? 'transitionOut' : 'transitionIn';
+    const prev = target[key];
+    commit((p) => patchItem(p, target.id, (it) => ({ [key]: { ...(it[key] || {}), type, duration: it[key]?.duration || p.transitionDuration || 0.6 } })));
+    setSelection({ type: 'transition', itemId: target.id, edge });
+    // FAZ E6: geçiş sesi (yalnızca yeni eklenen geçişte)
+    if (projectRef.current.transitionSound && !prev?.type) {
+      const d = projectRef.current.transitionDuration || 0.6;
+      const at = edge === 'out' ? itemEnd(target) - d : target.start - d / 2;
+      addSfx(projectRef.current.transitionSound === true ? 'whoosh' : projectRef.current.transitionSound, { time: Math.max(0, at), select: false });
+    }
+  };
+
+  // FAZ E5: tüm kesimlere uygula (type 'random' ise her kesime rastgele)
+  const applyTransitionAll = (type) => {
+    const p0 = projectRef.current;
+    const cuts = p0.items.filter((i) => isVisual(i) && i.type !== 'adjustment' && p0.items.some((x) => x.trackId === i.trackId && x.id !== i.id && x.type !== 'adjustment' && Math.abs(itemEnd(x) - i.start) < 0.02));
+    if (!cuts.length) { notify('Birbirine bitişik klip yok (kesim bulunamadı).'); return; }
+    const pool = TRANSITIONS.filter((t) => !['fadeWhite', 'morph'].includes(t.id)).map((t) => t.id);
+    commit((p) => cuts.reduce((acc, it) => patchItem(acc, it.id, (x) => ({
+      transitionIn: { ...(x.transitionIn || {}), type: type === 'random' ? pool[Math.floor(Math.random() * pool.length)] : type, duration: x.transitionIn?.duration || p.transitionDuration || 0.6 },
+    })), p));
+    notify(`${cuts.length} kesime geçiş eklendi`);
+  };
+
+  const addMusic = async (id, opts = {}) => {
+    try {
+      const bytes = await renderMusic(id);
+      const info = await editorApi.importBytes(`axt_music_${id}.wav`, bytes);
+      const itemId = addMedia({ ...info, name: MUSIC[id]?.name || info.name }, { ...opts, category: 'music' });
+      // vuruşlar hazır: mıknatıs ve "vuruşlara göre kes" hemen çalışır
+      if (itemId) commit((p) => patchItem(p, itemId, { beats: musicBeats(id), bpm: MUSIC[id]?.bpm }));
+    } catch (e) {
+      notify(String(e.message || e));
+    }
   };
 
   const addSfx = async (id, opts = {}) => {
@@ -278,22 +457,58 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
     }
   };
 
-  const addRecording = async (bytes, startAt) => {
+  // FAZ G: kayıt paneli — mikrofon (çoklu çekim), kamera (resim içinde resim), ekran
+  const addRecording = async (bytes, startAt, opts = {}) => {
+    const kind = opts.kind || 'audio';
     try {
-      const name = `ses_kaydi_${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
-      const info = await editorApi.importBytes(name, bytes);
-      const item = mediaItem({ ...info, name: 'Ses kaydı' }, null, startAt);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const name = `${kind === 'camera' ? 'kamera' : kind === 'screen' ? 'ekran' : 'ses'}_kaydi_${stamp}.webm`;
+      const info0 = await editorApi.importBytes(name, bytes);
+      // MediaRecorder WebM'de süre bilgisi çoğu zaman yok: ölçülen süreyi kullan
+      const info = { ...info0, duration: info0.duration > 0 ? info0.duration : opts.duration || 1, kind: kind === 'audio' ? 'audio' : (info0.kind || 'video') };
+      const label = opts.name || (kind === 'camera' ? 'Kamera' : kind === 'screen' ? 'Ekran kaydı' : 'Ses kaydı');
+      const item = mediaItem({ ...info, name: label }, null, startAt);
+      item.name = label;
+      if (kind === 'audio') {
+        if (opts.takeGroup) { item.takeGroup = opts.takeGroup; item.take = opts.take || 1; item.name = `${label} · Çekim ${opts.take || 1}`; }
+        if (opts.audioFx) item.audioFx = { ...(item.audioFx || {}), ...opts.audioFx };
+      }
+      if (kind === 'camera') {
+        // varsayılan: sağ alt köşe, yuvarlak maske
+        item.transform = { ...item.transform, scale: opts.scale ?? 0.3, x: opts.x ?? 0.84, y: opts.y ?? 0.76, fit: 'contain' };
+        if (opts.circle !== false) {
+          item.transform.fit = 'cover';
+          item.maskShape = { type: 'ellipse', x: 0.21875, y: 0, w: 0.5625, h: 1, feather: 0.02 };
+        }
+      }
       commit((p) => {
-        const r = addTrack(p, 'audio');
-        const placed = { ...item, trackId: r.trackId };
-        return addToMediaList({ ...r.project, items: [...r.project.items, placed] }, info);
+        let out = p;
+        if (kind === 'audio') {
+          // aynı çekim grubundaki önceki çekimler sessize alınır (en son çekim duyulur)
+          if (opts.takeGroup) out = { ...out, items: out.items.map((i) => (i.takeGroup === opts.takeGroup ? { ...i, muted: true } : i)) };
+          const r = addTrack(out, 'audio');
+          out = { ...r.project, tracks: r.project.tracks.map((t) => (t.id === r.trackId ? { ...t, name: kind === 'audio' ? 'Seslendirme' : t.name, source: 'mic' } : t)) };
+          out = { ...out, items: [...out.items, { ...item, trackId: r.trackId }] };
+        } else {
+          out = placeOnTop(out, item).project;
+        }
+        return addToMediaList(out, info);
       });
       select(item.id);
-      notify('Ses kaydı eklendi');
+      notify(kind === 'camera' ? 'Kamera kaydı eklendi' : kind === 'screen' ? 'Ekran kaydı eklendi' : `Ses kaydı eklendi${opts.take > 1 ? ` (çekim ${opts.take})` : ''}`);
+      return item.id;
     } catch (e) {
       notify(String(e.message || e));
+      return null;
     }
   };
+
+  // Çekimlerden birini seç: grubun diğerleri sessize alınır
+  const pickTake = (itemId) => commit((p) => {
+    const it = p.items.find((i) => i.id === itemId);
+    if (!it?.takeGroup) return p;
+    return { ...p, items: p.items.map((i) => (i.takeGroup === it.takeGroup ? { ...i, muted: i.id !== itemId } : i)) };
+  });
 
   const addSubtitles = (entries, offset = 0) => {
     if (!entries.length) return;
@@ -325,11 +540,56 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   const styleSubtitles = (patch) => commit((p) => ({ ...p, items: p.items.map((i) => (i.subtitle ? { ...i, text: { ...i.text, ...patch } } : i)) }));
   const updateSubtitle = (id, content) => commit((p) => patchItem(p, id, (it) => ({ text: { ...it.text, content }, name: content.split('\n')[0].slice(0, 40) })), { key: `sub-${id}` });
 
-  const autoSubtitles = async (language) => {
+  // source: 'all' ya da bir ses izinin kimliği (ör. yalnızca mikrofon — Discord konuşmaları karışmasın)
+  // FAZ H3: altyazı listesi düzenleme
+  const timeSubtitle = (id, start, end) => commit((p) => patchItem(p, id, () => ({ start: Math.max(0, start), duration: Math.max(0.2, end - start) })), { key: `subt-${id}` });
+  const splitSubtitle = (id) => commit((p) => {
+    const it = p.items.find((i) => i.id === id);
+    if (!it) return p;
+    const words = it.text.content.split(/\s+/).filter(Boolean);
+    if (words.length < 2) return p;
+    const half = Math.ceil(words.length / 2);
+    const a = words.slice(0, half).join(' ');
+    const b = words.slice(half).join(' ');
+    const d1 = Math.max(0.2, it.duration * (a.length / Math.max(1, a.length + b.length)));
+    const right = { ...structuredClone(it), id: uid(), start: it.start + d1, duration: Math.max(0.2, it.duration - d1), text: { ...it.text, content: b }, name: b.slice(0, 40) };
+    const out = patchItem(p, id, { duration: d1, text: { ...it.text, content: a }, name: a.slice(0, 40) });
+    return { ...out, items: [...out.items, right] };
+  });
+  const mergeSubtitle = (id) => commit((p) => {
+    const list = p.items.filter((i) => i.subtitle).sort((a, b) => a.start - b.start);
+    const k = list.findIndex((i) => i.id === id);
+    const it = list[k];
+    const next = list[k + 1];
+    if (!it || !next) return p;
+    const content = `${it.text.content} ${next.text.content}`.replace(/\s+/g, ' ').trim();
+    const out = patchItem(p, id, { duration: itemEnd(next) - it.start, text: { ...it.text, content }, name: content.slice(0, 40) });
+    return { ...out, items: out.items.filter((i) => i.id !== next.id) };
+  });
+  const replaceInSubtitles = (find, repl) => {
+    if (!find) return;
+    const esc = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(esc, 'gi');
+    const n = projectRef.current.items.filter((i) => i.subtitle && i.text.content.toLocaleLowerCase('tr').includes(find.toLocaleLowerCase('tr'))).length;
+    commit((p) => ({ ...p, items: p.items.map((i) => {
+      if (!i.subtitle || !re.test(i.text.content)) return i;
+      re.lastIndex = 0;
+      const content = i.text.content.replace(re, repl);
+      return { ...i, text: { ...i.text, content }, name: content.slice(0, 40) };
+    }) }));
+    notify(`${n} altyazıda değiştirildi`);
+  };
+  // FAZ H4: tüm altyazıların konumu (alt / orta / üst)
+  const positionSubtitles = (y) => commit((p) => ({ ...p, items: p.items.map((i) => (i.subtitle ? { ...i, transform: { ...(i.transform || {}), y } } : i)) }));
+
+  const autoSubtitles = async (language, source = 'all', opts = {}) => {
     const p = projectRef.current;
-    const audio = audioEntries(p);
+    const only = source && source !== 'all'
+      ? { ...p, tracks: p.tracks.map((t) => ({ ...t, solo: false, muted: t.id === source ? false : t.muted })), items: p.items.filter((i) => i.trackId === source) }
+      : p;
+    const audio = audioEntries(only);
     if (!audio.length) throw new Error('Zaman çizelgesinde ses yok.');
-    const segs = await editorApi.transcribe({ audio, duration: projectDuration(p), language });
+    const segs = await editorApi.transcribe({ audio, duration: projectDuration(p), language, model: opts.model || '', translate: !!opts.translate, maxLen: opts.maxLen || 0 });
     if (!segs.length) throw new Error('Konuşma bulunamadı.');
     addSubtitles(segs.map((s) => ({ start: s.start, end: s.end, text: s.text.trim() })), 0);
     notify(`${segs.length} altyazı eklendi`);
@@ -384,16 +644,21 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   const selectedIds = selection.type === 'items' ? selection.ids : [];
   const doSplit = () => commit((p) => splitAt(p, timeRef.current, selectedIds.length ? selectedIds : null));
   const doDelete = () => {
+    if (selection.type === 'gap') {
+      commit((p) => closeGap(p, selection));
+      setSelection({ type: 'none' });
+      return;
+    }
     if (selection.type === 'transition') {
-      commit((p) => patchItem(p, selection.itemId, { transitionIn: null }));
+      commit((p) => patchItem(p, selection.itemId, { [selection.edge === 'out' ? 'transitionOut' : 'transitionIn']: null }));
       setSelection({ type: 'none' });
       return;
     }
     if (!selectedIds.length) return;
-    commit((p) => removeEmptyTracks(removeItems(p, selectedIds)));
+    commit((p) => removeEmptyTracks(removeItems(p, linkedIds(p, selectedIds))));
     setSelection({ type: 'none' });
   };
-  const targetsAtPlayhead = () => (selectedIds.length ? selectedIds : projectRef.current.items.filter((i) => timeRef.current > i.start && timeRef.current < itemEnd(i)).map((i) => i.id));
+  const targetsAtPlayhead = () => (selectedIds.length ? linkedIds(projectRef.current, selectedIds) : projectRef.current.items.filter((i) => timeRef.current > i.start && timeRef.current < itemEnd(i)).map((i) => i.id));
   const doTrimStart = () => commit((p) => targetsAtPlayhead().reduce((acc, id) => trimStartTo(acc, id, timeRef.current), p));
   const doTrimEnd = () => commit((p) => targetsAtPlayhead().reduce((acc, id) => trimEndTo(acc, id, timeRef.current), p));
   const duplicate = (ids) => {
@@ -414,9 +679,14 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       case 'media': addMedia(payload.media, opts); break;
       case 'file': addPath(payload.file.path, { ...opts, category: payload.category }); break;
       case 'sfx': addSfx(payload.id, opts); break;
+      case 'music': addMusic(payload.id, opts); break;
       case 'text': addText(payload.preset, payload.animated, opts); break;
       case 'shape': addShape(payload.shape, opts); break;
       case 'vfx': addAdjustment({}, opts); break;
+      case 'preset':
+        if (at.itemId) applyVfxTo(at.itemId, { preset: payload.preset });
+        else addAdjustment({ preset: payload.preset }, opts);
+        break;
       case 'effect':
         if (at.itemId) {
           commit((p) => patchItem(p, at.itemId, (it) => ({ effects: [...(it.effects || []), { uid: uid('fx'), type: payload.id, params: defaultParams(EFFECT_MAP[payload.id]), enabled: true }] })));
@@ -444,11 +714,12 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   // ---------- pano ----------
   const copySelection = (cut = false) => {
     const p = projectRef.current;
-    const items = p.items.filter((i) => selectedIds.includes(i.id));
+    const ids = linkedIds(p, selectedIds);
+    const items = p.items.filter((i) => ids.includes(i.id));
     if (!items.length) return;
     clipboardRef.current = items.map((i) => structuredClone(i));
     if (cut) {
-      commit((pr) => removeEmptyTracks(removeItems(pr, selectedIds)));
+      commit((pr) => removeEmptyTracks(removeItems(pr, ids)));
       setSelection({ type: 'none' });
     }
     notify(`${items.length} öğe ${cut ? 'kesildi' : 'kopyalandı'}`);
@@ -517,18 +788,38 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       const ctrl = e.ctrlKey || e.metaKey;
       const fps = projectRef.current.fps || 60;
+      const k = e.key.toLowerCase();
+      const plain = !ctrl && !e.altKey && !e.shiftKey;
+      const tl = TOOLS.find((x) => x.key === k);
       if (e.code === 'Space') { e.preventDefault(); playerRef.current?.toggle(); }
+      else if (plain && tl) { setTool(tl.id); }
+      else if (plain && (k === 'j' || k === 'l')) shuttleTo(k === 'l' ? 1 : -1);
+      else if (plain && k === 'k') { playerRef.current?.pause(); }
+      else if (plain && k === 'i') setInOut((r) => ({ a: timeRef.current, b: r?.b != null && r.b > timeRef.current ? r.b : null }));
+      else if (plain && k === 'o') setInOut((r) => ({ a: r?.a != null && r.a < timeRef.current ? r.a : 0, b: timeRef.current }));
+      else if ((ctrl && e.shiftKey && k === 'x') || (e.altKey && k === 'x')) { e.preventDefault(); setInOut(null); }
+      else if (e.shiftKey && !ctrl && k === 'i') { if (inOut?.a != null) seek(inOut.a); }
+      else if (e.shiftKey && !ctrl && k === 'o') { if (inOut?.b != null) seek(inOut.b); }
+      else if (e.key === ';' || e.key === "'") { e.preventDefault(); doLiftExtract(e.key === "'"); }
+      else if (e.shiftKey && !ctrl && k === 'e') { if (selectedIds.length) commit((p) => toggleEnabled(p, selectedIds)); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const t = editPoint(projectRef.current, timeRef.current, e.key === 'ArrowDown' ? 1 : -1); if (t != null) seek(t); }
+      else if (e.key === '\\') fitZoom();
       else if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
       else if (ctrl && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
       else if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); if (selectedIds.length) duplicate(selectedIds); }
       else if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); copySelection(false); }
       else if (ctrl && e.key.toLowerCase() === 'x') { e.preventDefault(); copySelection(true); }
+      else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); doPasteStyle(); }
       else if (ctrl && e.key.toLowerCase() === 'v') { e.preventDefault(); paste(); }
       else if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); doSplit(); }
       else if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelection({ type: 'items', ids: projectRef.current.items.map((i) => i.id) }); }
       else if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) { e.preventDefault(); setHelpOpen((v) => !v); }
+      else if (e.key.toLowerCase() === 'm' && e.shiftKey && !ctrl) doAddMarker();
+      else if (e.key === ',' || e.key === '.') { const t = jumpTarget(projectRef.current, timeRef.current, e.key === '.' ? 1 : -1); if (t != null) seek(t); }
+      else if (e.key.toLowerCase() === 'g' && !ctrl && !e.shiftKey) doCloseGaps();
       else if (e.key.toLowerCase() === 'm' && !ctrl && selectedIds.length) { commit((p) => selectedIds.reduce((acc, id) => patchItem(acc, id, (it) => ({ muted: !it.muted })), p)); }
       else if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); editorApi.saveProject(projectRef.current).then(() => notify('Proje kaydedildi')).catch((x) => notify(String(x))); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey) { e.preventDefault(); doRipple(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); doDelete(); }
       else if (e.key.toLowerCase() === 's' && !ctrl) doSplit();
       else if (e.key.toLowerCase() === 'q' && !ctrl) doTrimStart();
@@ -545,9 +836,73 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  useEffect(() => { if (!playing) setShuttle(1); }, [playing]);
+  // JKL mekiği: aynı yöne tekrar basınca hız ikiye katlanır (1x, 2x, 4x, 8x)
+  const shuttleTo = (dir) => {
+    const pl = playerRef.current;
+    if (!pl) return;
+    const cur = pl.playing ? pl.rate || 1 : 0;
+    const r = Math.sign(cur) === dir ? Math.min(8, Math.abs(cur) * 2) * dir : dir;
+    pl.setRate(r);
+    if (!pl.playing) pl.play();
+    setShuttle(r);
+  };
+  // Kaldır (;) ve Çıkar ('): giriş-çıkış aralığını hedef izlerden siler
+  const doLiftExtract = (extract) => {
+    const p0 = projectRef.current;
+    if (inOut?.a == null) { notify('Önce giriş (I) ve çıkış (O) noktası belirle.'); return; }
+    const a = inOut.a;
+    const b = inOut.b ?? projectDuration(p0);
+    const targets = p0.tracks.filter((t) => t.target !== false).map((t) => t.id);
+    if (!targets.length) { notify('Hedef iz yok: iz başlığındaki V1/A1 düğmesiyle hedef seç.'); return; }
+    commit((p) => (extract ? extractRange(p, a, b, targets) : liftRange(p, a, b, targets)));
+    setSelection({ type: 'none' });
+    if (extract) { setInOut(null); seek(a); }
+    notify(extract ? 'Aralık çıkarıldı (boşluk kapandı)' : 'Aralık kaldırıldı (boşluk bırakıldı)');
+  };
+
+  const doRipple = () => {
+    if (!selectedIds.length) return;
+    commit((p) => rippleDelete(p, selectedIds));
+    setSelection({ type: 'none' });
+  };
+  const doCloseGaps = () => {
+    const tracks = selectedIds.length ? [...new Set(projectRef.current.items.filter((i) => selectedIds.includes(i.id)).map((i) => i.trackId))] : null;
+    commit((p) => closeGaps(p, tracks));
+    notify(tracks ? 'Seçili izlerdeki boşluklar kapatıldı' : 'Tüm izlerdeki boşluklar kapatıldı');
+  };
+  const [reversing, setReversing] = useState(null);
+  const toggleReverse = async (id) => {
+    const it = projectRef.current.items.find((i) => i.id === id);
+    if (!it?.media) return;
+    if (it.reversed) { commit((p) => undoReverse(p, id)); return; }
+    const { start, end } = reverseSegment(it);
+    setReversing(id);
+    try {
+      const path = await editorApi.reverse(it.media.path, start, end);
+      commit((p) => applyReverse(p, id, path, fileUrl(path)));
+      notify('Ters oynatma uygulandı');
+    } catch (e) {
+      notify(String(e.message || e));
+    } finally { setReversing(null); }
+  };
+  const doAddMarker = () => commit((p) => addMarker(p, timeRef.current));
+  const copyStyle = () => {
+    const src = selectedItem && selectedItem.type !== 'audio' ? selectedItem : null;
+    if (!src) return;
+    styleRef.current = structuredClone({ id: src.id, color: src.color, filter: src.filter, effects: src.effects, anim: src.anim });
+    notify('Efektler kopyalandı — Ctrl+Shift+V ile yapıştır');
+  };
+  const doPasteStyle = () => {
+    if (!styleRef.current) { copyStyle(); return; }
+    if (!selectedIds.length) return;
+    commit((p) => pasteStyle(p, styleRef.current, selectedIds));
+    notify('Efektler yapıştırıldı');
+  };
+
   const fitZoom = () => {
     const d = projectDuration(project);
-    const w = (document.body.clientWidth || 1200) - 120;
+    const w = (document.body.clientWidth || 1200) - 260;
     setZoom(Math.max(4, Math.min(600, d > 0 ? w / d : 70)));
   };
 
@@ -565,7 +920,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   };
   const loadProject = async (id) => {
     try {
-      const p = await editorApi.loadProject(id);
+      const p = upgradeProject(await editorApi.loadProject(id));
       const fixed = { ...p, items: p.items.map((i) => (i.media ? { ...i, media: { ...i.media, url: fileUrl(i.media.path) } } : i)) };
       reset(fixed);
       setSelection({ type: 'none' });
@@ -585,13 +940,20 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   const setMasterVolume = (v) => { setMasterVolumeState(v); playerRef.current?.setMasterVolume(v); };
 
   const ctx = {
+    updateLibrary: (patch) => saveLib({ ...library, ...patch }), addPath, addMusic,
+    fitAudioToVideo: (id) => commit((p) => fitAudioToVideo(p, id)),
+    selectedItem, applyVfxTo, setVfxPreview, setCompareOff, saveVfxPreset: (preset) => saveLib({ ...library, vfxPresets: [preset, ...(library.vfxPresets || [])] }),
+    deleteVfxPreset: (id) => saveLib({ ...library, vfxPresets: (library.vfxPresets || []).filter((x) => x.id !== id) }),
     project, clips, imported, library, folderFiles, scanFolder, addFolder, removeFolder, importFiles,
-    addMedia, addClip, addFile, addText, addShape, addAdjustment, applyTransition, addSfx, addRecording,
-    addSubtitles, removeSubtitles, updateSubtitle, styleSubtitles, autoSubtitles, notify, setLeft: setLeftTab,
+    addMedia, addClip, addFile, addText, addShape, addAdjustment, applyTransition, applyTransitionAll, setProjectProp: (patch) => commit((p) => ({ ...p, ...patch })), addSfx, addRecording, pickTake, removeItem: (id) => commit((p) => removeEmptyTracks(removeItems(p, [id]))),
+    addSubtitles, removeSubtitles, updateSubtitle, styleSubtitles, autoSubtitles, timeSubtitle, splitSubtitle, mergeSubtitle, replaceInSubtitles, positionSubtitles, notify, setLeft: setLeftTab,
     player: playerRef.current, time, seek, select, insertFreeze: doFreeze, detachAudio: (id) => commit((p) => detachAudio(p, id)),
+    unlink: (ids) => commit((p) => unlinkItems(p, ids)), relink: (ids) => commit((p) => relinkItems(p, ids)),
+    setSplitAudio: (v) => commit((p) => ({ ...p, splitAudio: v })),
     duplicate, masterVolume, setMasterVolume, thumbKey,
     templates: BUILTIN_TEMPLATES, userTemplates, applyTemplate, saveTemplate, deleteTemplate, selectedCount: selectedIds.length,
     layout, copySelection, paste, canPaste: clipboardRef.current.length > 0,
+    copyStyle, pasteStyle: doPasteStyle, canPasteStyle: !!styleRef.current, rippleDelete: doRipple, closeGaps: doCloseGaps, addMarker: doAddMarker, toggleReverse, reversing,
   };
 
   return (
@@ -600,7 +962,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       <header className="h-12 shrink-0 flex items-center gap-3 px-3 border-b border-white/5 relative">
         <div className="relative">
           <button onClick={openMenu} className="flex items-center gap-1 h-8 px-2 rounded-md hover:bg-white/10">
-            <span className="w-6 h-6 rounded-md bg-gradient-to-br from-lime-300 to-emerald-500 flex items-center justify-center text-[10px] font-black text-black">AxT</span>
+            <img src={logo} alt="AxT" draggable={false} className="w-6 h-6 rounded-md" />
             <ChevronDown className="w-3.5 h-3.5 text-white/60" />
           </button>
           {menuOpen && (
@@ -630,6 +992,11 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
           ) : (
             <button onClick={() => setEditingName(true)} className="text-[13px] font-semibold text-white/90 truncate max-w-[320px]">{project.name}</button>
           )}
+          {project.items.length > 0 && (
+            <span className={`ml-2 text-[11px] whitespace-nowrap ${saveState.error ? 'text-red-300' : 'text-white/40'}`} title="Proje her değişiklikte otomatik kaydedilir">
+              {saveState.error ? 'Kaydedilemedi' : saveState.dirty ? 'Kaydediliyor…' : saveState.at ? `Kaydedildi · ${saveState.at.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : ''}
+            </span>
+          )}
         </div>
         <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2">
           <select value={project.aspect} onChange={(e) => commit((p) => ({ ...p, aspect: e.target.value }))} className="h-8 rounded-md bg-[#18181b] border border-white/10 px-3 text-[12px] font-semibold outline-none">
@@ -657,7 +1024,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         </nav>
         {leftTab && <LeftPanel tab={leftTab} ctx={ctx} onClose={() => setLeftTab(null)} />}
         <Preview
-          project={project}
+          project={shownProject}
           onPlayer={(p) => { playerRef.current = p; }}
           selection={selection}
           setSelection={setSelection}
@@ -675,23 +1042,39 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         <RightRail tabs={tabs} active={activeRight} onSelect={setRightTab} />
       </div>
 
+      {/* Önizleme / zaman çizelgesi ayırıcısı: sürükleyerek zaman çizelgesini büyüt */}
+      <div onPointerDown={startTlResize} title="Zaman çizelgesi yüksekliği — sürükle" className="h-2 shrink-0 cursor-row-resize group flex items-center justify-center">
+        <div className="w-10 h-1 rounded-full bg-white/10 group-hover:bg-[#c6f432]/70" />
+      </div>
       {/* Araç çubuğu */}
-      <div className="h-12 shrink-0 flex items-center gap-1 px-3 mt-2 border-y border-white/5 bg-[#121214]">
+      <div className="h-12 shrink-0 flex items-center gap-1 px-3 border-y border-white/5 bg-[#121214] overflow-x-auto">
         <IconButton icon={Scissors} title="Böl (S)" onClick={doSplit} />
         <IconButton icon={Trash2} title="Sil (Del)" onClick={doDelete} disabled={!selectedIds.length && selection.type !== 'transition'} />
         <IconButton icon={ChevronFirst} title="Başı oynatma kafasına kırp (Q)" onClick={doTrimStart} />
         <IconButton icon={ChevronLast} title="Sonu oynatma kafasına kırp (W)" onClick={doTrimEnd} />
         <IconButton icon={Copy} title="Çoğalt (Ctrl+D)" onClick={() => selectedIds.length && duplicate(selectedIds)} disabled={!selectedIds.length} />
         <IconButton icon={Snowflake} title="1 sn kare dondur" onClick={() => selectedItem?.type === 'video' && doFreeze(selectedItem.id, 1)} disabled={selectedItem?.type !== 'video'} />
+        <IconButton icon={ListX} title="Dalgalı sil: sil ve boşluğu kapat (Shift+Del)" onClick={doRipple} disabled={!selectedIds.length} />
+        <IconButton icon={AlignHorizontalJustifyStart} title="Boşlukları kapat (G)" onClick={doCloseGaps} disabled={!project.items.length} />
+        <IconButton icon={Bookmark} title="İşaretçi ekle (Shift+M)" onClick={doAddMarker} />
         <div className="w-px h-5 bg-white/10 mx-1" />
         <IconButton icon={AudioWaveform} title="Ses dalgalarını göster" active={showWave} onClick={() => setShowWave((v) => !v)} />
-        <IconButton icon={Magnet} title="Mıknatıs (yapıştırma)" active={snapping} onClick={() => setSnapping((v) => !v)} />
+        <IconButton icon={Magnet} title="Mıknatıs (yapıştırma) — Alt ile sürüklerken geçici kapanır" active={snapping} onClick={() => setSnapping((v) => !v)} />
+        <IconButton icon={Link2} title="Bağlı seçim: video ve sesi birlikte taşı (kapalıyken tek tek)" active={linkSel} onClick={() => setLinkSel((v) => !v)} />
+        <div className="w-px h-5 bg-white/10 mx-1" />
+        <IconButton icon={LogIn} title="Giriş noktası (I)" active={inOut?.a != null} onClick={() => setInOut((r) => ({ a: timeRef.current, b: r?.b != null && r.b > timeRef.current ? r.b : null }))} />
+        <IconButton icon={LogOut} title="Çıkış noktası (O)" active={inOut?.b != null} onClick={() => setInOut((r) => ({ a: r?.a != null && r.a < timeRef.current ? r.a : 0, b: timeRef.current }))} />
+        <IconButton icon={ArrowUpFromLine} title="Kaldır (;): giriş-çıkış aralığını hedef izlerden sil, boşluk kalsın — Çıkar ('): boşluğu da kapat" onClick={() => doLiftExtract(false)} disabled={inOut?.a == null} />
+        {inOut && <button onClick={() => setInOut(null)} title="Giriş/çıkışı temizle (Ctrl+Shift+X)" className="h-6 px-1.5 rounded bg-[#c6f432]/15 text-[10px] font-mono text-[#c6f432] hover:bg-[#c6f432]/25">{fmtTime(inOut.a ?? 0)}–{inOut.b != null ? fmtTime(inOut.b) : 'son'} ✕</button>}
         <div className="flex-1 flex items-center justify-center gap-2">
           <IconButton icon={Square} title="Durdur ve başa dön" onClick={() => { playerRef.current?.pause(); seek(0); }} />
+          <IconButton icon={Rewind} title="Geri oynat (J — tekrar bas: 2x, 4x, 8x)" active={playing && shuttle < 0} onClick={() => shuttleTo(-1)} />
           <button onClick={() => playerRef.current?.toggle()} className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition">
             {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>
-          <div className="text-[12px] font-mono text-white/80 w-36 text-center">{fmtTime(time)} / {fmtTime(duration)}</div>
+          <IconButton icon={FastForward} title="İleri sar (L — tekrar bas: 2x, 4x, 8x · K: dur)" active={playing && shuttle > 1} onClick={() => shuttleTo(1)} />
+          <div className="text-[12px] font-mono text-white/80 whitespace-nowrap text-center px-1" title="saat:dakika:saniye:kare">{timecode(time, project.fps || 60)} <span className="text-white/35">/ {timecode(duration, project.fps || 60)}</span></div>
+          {playing && shuttle !== 1 && <span className="text-[11px] font-bold text-[#c6f432] w-8">{shuttle > 0 ? '' : '◀'}{Math.abs(shuttle)}x</span>}
         </div>
         <IconButton icon={Undo2} title="Geri al (Ctrl+Z)" onClick={undo} disabled={!canUndo} />
         <IconButton icon={Redo2} title="Yinele (Ctrl+Y)" onClick={redo} disabled={!canRedo} />
@@ -703,7 +1086,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       </div>
 
       {/* Zaman çizelgesi */}
-      <div className="h-[34%] min-h-[180px] shrink-0 flex flex-col">
+      <div className="min-h-[160px] shrink-0 flex flex-col" style={{ height: tlH }}>
         <Timeline
           project={project}
           time={time}
@@ -717,6 +1100,15 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
           showWave={showWave}
           snapping={snapping}
           playing={playing}
+          tool={tool}
+          setTool={setTool}
+          inOut={inOut}
+          linkSel={linkSel}
+          fps={project.fps || 60}
+          clipActions={{
+            cut: () => copySelection(true), copy: () => copySelection(false), paste, split: doSplit,
+            ripple: doRipple, remove: doDelete, duplicate: (ids) => duplicate(ids),
+          }}
         />
       </div>
 
@@ -744,7 +1136,8 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         <RenderDialog
           project={project}
           defaultGame={project.items.find((i) => i.media?.game)?.media.game || ''}
-          selectionRange={selectedIds.length ? { start: Math.min(...project.items.filter((i) => selectedIds.includes(i.id)).map((i) => i.start)), end: Math.max(...project.items.filter((i) => selectedIds.includes(i.id)).map((i) => itemEnd(i))) } : null}
+          selectionLabel={inOut?.a != null ? 'Giriş → Çıkış' : 'Seçili öğeler'}
+          selectionRange={inOut?.a != null ? { start: inOut.a, end: inOut.b ?? projectDuration(project) } : selectedIds.length ? { start: Math.min(...project.items.filter((i) => selectedIds.includes(i.id)).map((i) => i.start)), end: Math.max(...project.items.filter((i) => selectedIds.includes(i.id)).map((i) => itemEnd(i))) } : null}
           onClose={() => setRenderOpen(false)}
           onDone={(clip) => onExported?.(clip)}
         />

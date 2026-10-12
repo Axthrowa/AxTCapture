@@ -20,7 +20,7 @@ export default function Preview({ project, onPlayer, selection, setSelection, co
   const playerRef = useRef(null);
   const [box, setBox] = useState({ w: 640, h: 360 });
   const [, setTick] = useState(0);
-  const [guides, setGuides] = useState({ x: false, y: false });
+  const [guides, setGuides] = useState({ xs: [], ys: [], safe: false });
   const projectRef = useRef(project);
   projectRef.current = project;
   const playingRef = useRef(playing);
@@ -115,11 +115,25 @@ export default function Preview({ project, onPlayer, selection, setSelection, co
       if (mode === 'move') {
         let x = tr0.x + (p[0] - start[0]) / box.w;
         let y = tr0.y + (p[1] - start[1]) / box.h;
-        const gx = Math.abs(x - 0.5) < 0.012 && !ev.altKey;
-        const gy = Math.abs(y - 0.5) < 0.012 && !ev.altKey;
-        if (gx) x = 0.5;
-        if (gy) y = 0.5;
-        setGuides({ x: gx, y: gy });
+        // Merkez, kenar ve güvenli alan (%5) çizgilerine yapışma; Alt ile kapalı
+        const xs = [];
+        const ys = [];
+        if (!ev.altKey) {
+          const snapAxis = (v, half, targets, out) => {
+            const thr = 0.012;
+            for (const tg of targets) {
+              for (const [off, line] of [[0, tg], [-half, tg], [half, tg]]) {
+                if (Math.abs(v + off - tg) < thr) { out.push(line); return tg - off; }
+              }
+            }
+            return v;
+          };
+          const hw = (Math.max(...geo.corners.map((q) => q[0])) - Math.min(...geo.corners.map((q) => q[0]))) / 2 / (box.w / scale);
+          const hh = (Math.max(...geo.corners.map((q) => q[1])) - Math.min(...geo.corners.map((q) => q[1]))) / 2 / (box.h / scale);
+          x = snapAxis(x, hw, [0.5, 0, 1, 0.05, 0.95], xs);
+          y = snapAxis(y, hh, [0.5, 0, 1, 0.05, 0.95], ys);
+        }
+        setGuides({ xs, ys, safe: true });
         patch = { x, y };
       } else if (mode === 'scale') {
         const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
@@ -134,7 +148,7 @@ export default function Preview({ project, onPlayer, selection, setSelection, co
       if (patch) commit((pr) => patchItem(pr, selItem.id, (it) => applyTransformPatch(it, patch, local0)), { key });
     };
     const up = () => {
-      setGuides({ x: false, y: false });
+      setGuides({ xs: [], ys: [], safe: false });
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
     };
@@ -210,8 +224,9 @@ export default function Preview({ project, onPlayer, selection, setSelection, co
           style={{ width: box.w, height: box.h }}
         />
         <svg className="absolute inset-0 pointer-events-none overflow-visible" width={box.w} height={box.h}>
-          {guides.x && <line x1={box.w / 2} y1={0} x2={box.w / 2} y2={box.h} stroke="#ff3bd4" strokeWidth="1" strokeDasharray="4 3" />}
-          {guides.y && <line x1={0} y1={box.h / 2} x2={box.w} y2={box.h / 2} stroke="#ff3bd4" strokeWidth="1" strokeDasharray="4 3" />}
+          {guides.safe && <rect x={box.w * 0.05} y={box.h * 0.05} width={box.w * 0.9} height={box.h * 0.9} fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" strokeDasharray="2 4" />}
+          {guides.xs.map((gx) => <line key={`gx${gx}`} x1={box.w * gx} y1={0} x2={box.w * gx} y2={box.h} stroke="#ff3bd4" strokeWidth="1" strokeDasharray="4 3" />)}
+          {guides.ys.map((gy) => <line key={`gy${gy}`} x1={0} y1={box.h * gy} x2={box.w} y2={box.h * gy} stroke="#ff3bd4" strokeWidth="1" strokeDasharray="4 3" />)}
           {poly && !playing && (
             <>
               <polygon points={poly.map((p) => p.join(',')).join(' ')} fill="transparent" stroke="#c6f432" strokeWidth="1.5" />

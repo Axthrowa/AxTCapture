@@ -31,9 +31,46 @@ pub struct MediaInfo {
     pub width: u32,
     pub height: u32,
     pub has_audio: bool,
+    /// Ses akışları (kayıtta oyun / Discord / mikrofon ayrı izler). Sıra ffmpeg `0:a:N` sırasıdır.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_streams: Vec<AudioStream>,
     /// Kütüphane taramasında alt klasör adı (kategori). Boşsa kök klasör.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub group: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioStream {
+    /// Ses akışları arasındaki sıra (`0:a:index`).
+    pub index: usize,
+    /// Kayıttaki `title` etiketi ("Karışık", "Oyun:cs2.exe", "Discord", "Mikrofon"…). Yoksa boş.
+    pub title: String,
+    pub channels: u32,
+}
+
+/// Bir akış başlığı karışık (tüm kaynakların toplamı) izi mi? (Ön yüz aynı kuralı model.js içinde uygular.)
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn is_mix_title(title: &str) -> bool {
+    let t = title.trim().to_lowercase();
+    t == "karışık" || t == "karisik" || t == "mix" || t == "mixed" || t == "master"
+}
+
+/// Ses akışı başlığı: önce `title`, yoksa anlamlı bir `handler_name`.
+fn stream_title(s: &serde_json::Value) -> String {
+    let tags = &s["tags"];
+    let pick = |k: &str| tags[k].as_str().or_else(|| tags[k.to_uppercase().as_str()].as_str()).unwrap_or("").trim().to_string();
+    let title = pick("title");
+    if !title.is_empty() {
+        return title;
+    }
+    let handler = pick("handler_name");
+    let generic = ["soundhandler", "sound handler", "core media audio", "isomedia file produced by google"];
+    if handler.is_empty() || generic.iter().any(|g| handler.to_lowercase().starts_with(g)) {
+        String::new()
+    } else {
+        handler
+    }
 }
 
 pub fn kind_from_name(name: &str) -> Option<&'static str> {
@@ -92,7 +129,14 @@ pub fn probe(path: &str) -> Result<MediaInfo, String> {
                         std::mem::swap(&mut info.width, &mut info.height);
                     }
                 }
-                Some("audio") => info.has_audio = true,
+                Some("audio") => {
+                    info.has_audio = true;
+                    info.audio_streams.push(AudioStream {
+                        index: info.audio_streams.len(),
+                        title: stream_title(s),
+                        channels: s["channels"].as_u64().unwrap_or(2) as u32,
+                    });
+                }
                 _ => {}
             }
         }
@@ -110,13 +154,15 @@ pub fn probe(path: &str) -> Result<MediaInfo, String> {
     Ok(info)
 }
 
-pub fn has_audio(path: &str) -> bool {
+
+/// Dosyadaki ses akışı sayısı.
+pub fn audio_stream_count(path: &str) -> usize {
     cmd("ffprobe")
         .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"])
         .arg(path)
         .output()
-        .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
-        .unwrap_or(false)
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0)
 }
 
 fn file_key(path: &str, extra: &str) -> String {
@@ -213,6 +259,48 @@ pub fn proxy(cache: &Path, path: &str, start: f64, end: f64, max_w: u32, max_h: 
     Ok(Proxy { path: out.to_string_lossy().to_string(), offset: start })
 }
 
+/// Ters oynatma: kullanılan bölümü (start..end) görüntü ve tüm ses akışlarıyla birlikte tersine
+/// çevirip önbelleğe yazar. ffmpeg `reverse` tüm kareleri bellekte tuttuğu için bölüm 120 sn ile sınırlı.
+pub fn reverse_segment(cache: &Path, path: &str, start: f64, end: f64) -> Result<String, String> {
+    let _ = fs::create_dir_all(cache);
+    prune_cache(cache);
+    let start = start.max(0.0);
+    let len = (end - start).max(0.1);
+    if len > 120.0 {
+        return Err("Ters oynatma en fazla 120 saniyelik bölümde yapılabilir; önce klibi kısalt.".into());
+    }
+    let key = file_key(path, &format!("rev|{start:.3}|{len:.3}"));
+    let out = cache.join(format!("reverse_{key}.mp4"));
+    if out.exists() && fs::metadata(&out).map(|m| m.len() > 1024).unwrap_or(false) {
+        return Ok(out.to_string_lossy().to_string());
+    }
+    let tmp = cache.join(format!("reverse_{key}.part.mp4"));
+    let mut c = cmd("ffmpeg");
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{start:.3}"), "-i"])
+        .arg(path)
+        .args(reverse_args(len, audio_stream_count(path) > 0))
+        .arg(&tmp);
+    run(c, "Ters çevirme")?;
+    fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+    Ok(out.to_string_lossy().to_string())
+}
+
+fn reverse_args(len: f64, has_audio: bool) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-t".into(), format!("{len:.3}"), "-map".into(), "0:v:0".into()];
+    if has_audio {
+        // Her ses akışı ayrı ayrı ters çevrilir; akış başlıkları (oyun/Discord/mikrofon) korunur
+        a.extend(["-map", "0:a", "-af", "areverse", "-c:a", "aac", "-b:a", "192k"].map(String::from));
+    }
+    a.extend(
+        [
+            "-map_metadata", "0", "-vf", "reverse,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+            "-movflags", "+faststart",
+        ]
+        .map(String::from),
+    );
+    a
+}
+
 /// Önizleme ara kopyası: büyük/uzun kayıtlarda editör önizlemesi için düşük çözünürlüklü, sesli,
 /// normal GOP'lu kopya. Dışa aktarma her zaman özgün dosyayı kullanır.
 pub fn preview_proxy(cache: &Path, path: &str) -> Result<String, String> {
@@ -244,22 +332,23 @@ pub fn preview_proxy(cache: &Path, path: &str) -> Result<String, String> {
 pub const WAVE_RATE: usize = 50;
 
 /// Saniyede 50 tepe değerli (0-255) dalga formu.
-pub fn waveform(cache: &Path, path: &str) -> Result<Vec<u8>, String> {
+pub fn waveform(cache: &Path, path: &str, stream: usize) -> Result<Vec<u8>, String> {
     let _ = fs::create_dir_all(cache);
-    let key = file_key(path, "wave2");
+    let key = if stream == 0 { file_key(path, "wave2") } else { file_key(path, &format!("wave2|a{stream}")) };
     let file = cache.join(format!("wave_{key}.bin"));
     if let Ok(data) = fs::read(&file) {
         return Ok(data);
     }
-    if !has_audio(path) {
+    if audio_stream_count(path) <= stream {
         let _ = fs::write(&file, b"");
         return Ok(Vec::new());
     }
     let rate = 2000usize;
+    let map = format!("0:a:{stream}");
     let mut child = cmd("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
-        .args(["-map", "0:a:0", "-ac", "1", "-ar", &rate.to_string(), "-f", "s16le", "-"])
+        .args(["-map", &map, "-ac", "1", "-ar", &rate.to_string(), "-f", "s16le", "-"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -279,6 +368,34 @@ pub fn waveform(cache: &Path, path: &str) -> Result<Vec<u8>, String> {
     }
     let _ = fs::write(&file, &peaks);
     Ok(peaks)
+}
+
+/// Tek bir ses akışını önizleme için ayrı dosyaya çıkarır (tarayıcı `<video>` yalnızca ilk izi çalar).
+/// Önce yeniden kodlamadan kopyalar, olmazsa AAC'ye çevirir. Dönen: önbellekteki .m4a yolu.
+pub fn audio_stream_file(cache: &Path, path: &str, stream: usize) -> Result<String, String> {
+    let _ = fs::create_dir_all(cache);
+    let key = file_key(path, &format!("astream|a{stream}"));
+    let out = cache.join(format!("astream_{key}.m4a"));
+    if out.exists() && fs::metadata(&out).map(|m| m.len() > 256).unwrap_or(false) {
+        return Ok(out.to_string_lossy().to_string());
+    }
+    if audio_stream_count(path) <= stream {
+        return Err(format!("Ses izi bulunamadı: {stream}"));
+    }
+    let tmp = cache.join(format!("astream_{key}.part.m4a"));
+    let map = format!("0:a:{stream}");
+    let attempt = |codec: &[&str]| -> Result<(), String> {
+        let mut c = cmd("ffmpeg");
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(path).args(["-map", &map, "-vn", "-sn", "-dn"]);
+        c.args(codec);
+        c.args(["-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
+        run(c, "Ses izi")
+    };
+    if attempt(&["-c:a", "copy"]).is_err() {
+        attempt(&["-c:a", "aac", "-b:a", "192k"])?;
+    }
+    fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+    Ok(out.to_string_lossy().to_string())
 }
 
 pub const STRIP_FRAMES: u32 = 16;
@@ -329,6 +446,12 @@ pub struct AudioEntry {
     /// 0..1: diğer sesler (konuşma, oyun) yükselince bu iz ne kadar kısılsın (müzik için).
     #[serde(default)]
     pub duck: f64,
+    /// Kaynaktaki ses akışı (`0:a:N`). Ayrı kaydedilmiş oyun / Discord / mikrofon izleri için.
+    #[serde(default)]
+    pub stream: usize,
+    /// Çok izli dışa aktarmada hangi ses izine yazılacağı (zaman çizelgesindeki iz adı).
+    #[serde(default)]
+    pub group: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -342,6 +465,12 @@ pub struct AudioFx {
     pub treble: f64,
     /// "", "robot", "echo", "radio", "deep", "chipmunk", "hall"
     pub voice: String,
+    /// Perde kaydırma (yarım ton, -12..12); süre değişmez.
+    pub pitch: f64,
+    /// Sol-sağ denge (-1 sol … 1 sağ).
+    pub pan: f64,
+    /// Stereo'yu tek kanala indirip iki kulağa eşit ver.
+    pub mono: bool,
 }
 
 /// Ses efekt zinciri (virgülle başlar; efekt yoksa boş).
@@ -368,6 +497,19 @@ pub fn fx_chain(fx: &AudioFx) -> String {
         "chipmunk" => parts.push("asetrate=64800,aresample=48000,atempo=0.740741".into()),
         _ => {}
     }
+    if fx.pitch.abs() > 0.05 {
+        let f = 2f64.powf(fx.pitch.clamp(-12.0, 12.0) / 12.0);
+        parts.push(format!("asetrate={:.2},aresample=48000,atempo={:.6}", 48000.0 * f, 1.0 / f));
+    }
+    if fx.mono {
+        parts.push("pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1".into());
+    }
+    if fx.pan.abs() > 0.01 {
+        // Eşit güçlü denge: karşı kanal kısılır, ortada iki kanal da tam
+        let p = fx.pan.clamp(-1.0, 1.0);
+        let (l, r) = if p > 0.0 { (1.0 - p, 1.0) } else { (1.0, 1.0 + p) };
+        parts.push(format!("pan=stereo|c0={l:.3}*c0|c1={r:.3}*c1"));
+    }
     if fx.normalize {
         parts.push("dynaudnorm=f=150:g=15".into());
     }
@@ -393,6 +535,11 @@ fn tempo_chain(speed: f64) -> String {
 /// Ses girişlerini ve filter_complex metnini üretir. first_input: ilk ses girişinin indeksi.
 /// Dönen: (giriş argümanları, filtre metni, çıkış etiketi)
 pub fn audio_graph(entries: &[AudioEntry], total: f64, first_input: usize) -> (Vec<String>, String, String) {
+    audio_graph_named(entries, total, first_input, "", "[aout]")
+}
+
+/// `audio_graph` ile aynı; etiketler `prefix` ile başlar (aynı filtre grafiğinde birden çok miks için).
+fn audio_graph_named(entries: &[AudioEntry], total: f64, first_input: usize, pfx: &str, out_label: &str) -> (Vec<String>, String, String) {
     let mut inputs = Vec::new();
     let mut chains = Vec::new();
     let mut labels = Vec::new();
@@ -403,7 +550,8 @@ pub fn audio_graph(entries: &[AudioEntry], total: f64, first_input: usize) -> (V
         inputs.extend(["-ss".to_string(), format!("{seek:.4}"), "-t".to_string(), format!("{:.4}", src_len + 0.3), "-i".to_string(), e.path.clone()]);
         let idx = first_input + i;
         let fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
-        let mut f = format!("[{idx}:a:0]aresample=48000,{fmt},atrim=0:{src_len:.4},asetpts=PTS-STARTPTS");
+        let stream = e.stream;
+        let mut f = format!("[{idx}:a:{stream}]aresample=48000,{fmt},atrim=0:{src_len:.4},asetpts=PTS-STARTPTS");
         if (speed - 1.0).abs() > 0.001 {
             if e.preserve_pitch {
                 f.push(',');
@@ -427,14 +575,14 @@ pub fn audio_graph(entries: &[AudioEntry], total: f64, first_input: usize) -> (V
         f.push_str(&format!(",{fmt}"));
         // Başlangıç gecikmesi: sessizlik + klip (adelay zaman damgası kaydırdığı için concat)
         if e.start > 0.0005 {
-            f.push_str(&format!("[x{i}];anullsrc=r=48000:cl=stereo,atrim=0:{:.4},{fmt}[z{i}];[z{i}][x{i}]concat=n=2:v=0:a=1[a{i}]", e.start));
+            f.push_str(&format!("[{pfx}x{i}];anullsrc=r=48000:cl=stereo,atrim=0:{:.4},{fmt}[{pfx}z{i}];[{pfx}z{i}][{pfx}x{i}]concat=n=2:v=0:a=1[{pfx}a{i}]", e.start));
         } else {
-            f.push_str(&format!("[a{i}]"));
+            f.push_str(&format!("[{pfx}a{i}]"));
         }
         chains.push(f);
-        labels.push(format!("[a{i}]"));
+        labels.push(format!("[{pfx}a{i}]"));
     }
-    let out = "[aout]".to_string();
+    let out = out_label.to_string();
     if labels.is_empty() {
         return (inputs, String::new(), out);
     }
@@ -443,38 +591,59 @@ pub fn audio_graph(entries: &[AudioEntry], total: f64, first_input: usize) -> (V
     let others: Vec<usize> = (0..entries.len()).filter(|i| !ducked.contains(i)).collect();
     let mut labels = labels;
     if !ducked.is_empty() && !others.is_empty() {
-        let keys: String = others.iter().map(|i| format!("[a{i}]")).collect();
-        let mut outs = String::from("[nm]");
+        let keys: String = others.iter().map(|i| format!("[{pfx}a{i}]")).collect();
+        let mut outs = format!("[{pfx}nm]");
         for k in 0..ducked.len() {
-            outs.push_str(&format!("[sc{k}]"));
+            outs.push_str(&format!("[{pfx}sc{k}]"));
         }
         if others.len() == 1 {
             chains.push(format!("{keys}asplit={}{outs}", ducked.len() + 1));
         } else {
             chains.push(format!("{keys}amix=inputs={}:normalize=0:duration=longest,asplit={}{outs}", others.len(), ducked.len() + 1));
         }
-        let mut next = vec!["[nm]".to_string()];
+        let mut next = vec![format!("[{pfx}nm]")];
         for (k, i) in ducked.iter().enumerate() {
             let ratio = 1.0 + entries[*i].duck.clamp(0.0, 1.0) * 19.0;
-            chains.push(format!("[a{i}][sc{k}]sidechaincompress=threshold=0.02:ratio={ratio:.1}:attack=20:release=350[d{k}]"));
-            next.push(format!("[d{k}]"));
+            chains.push(format!("[{pfx}a{i}][{pfx}sc{k}]sidechaincompress=threshold=0.02:ratio={ratio:.1}:attack=20:release=350[{pfx}d{k}]"));
+            next.push(format!("[{pfx}d{k}]"));
         }
         labels = next;
     }
     // Toplam süre boyunca sessiz taban: miks en az proje süresi kadar olur
-    chains.push(format!("anullsrc=r=48000:cl=stereo,atrim=0:{total:.4},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[base]"));
+    chains.push(format!("anullsrc=r=48000:cl=stereo,atrim=0:{total:.4},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[{pfx}base]"));
     chains.push(format!(
-        "{}[base]amix=inputs={}:normalize=0:dropout_transition=0:duration=longest,atrim=0:{total:.4},alimiter=limit=0.98:level=0{out}",
+        "{}[{pfx}base]amix=inputs={}:normalize=0:dropout_transition=0:duration=longest,atrim=0:{total:.4},alimiter=limit=0.98:level=0{out}",
         labels.join(""),
         labels.len() + 1
     ));
     (inputs, chains.join(";"), out)
 }
 
+/// Var olan ve sesi olan girişler; istenen akış dosyada yoksa ilk akışa düşer.
+fn usable_entries(entries: &[AudioEntry]) -> Vec<AudioEntry> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for e in entries {
+        if !Path::new(&e.path).exists() {
+            continue;
+        }
+        let n = *counts.entry(e.path.clone()).or_insert_with(|| audio_stream_count(&e.path));
+        if n == 0 {
+            continue;
+        }
+        let mut e = e.clone();
+        if e.stream >= n {
+            e.stream = 0;
+        }
+        out.push(e);
+    }
+    out
+}
+
 /// Kodlanmış görüntüyü sesle birleştirip son MP4'ü yazar.
 /// video: (ffmpeg giriş argümanları, kopyalanabilir mi)
 pub fn mux(video_args: &[String], copy_video: bool, entries: &[AudioEntry], total: f64, output: &Path) -> Result<(), String> {
-    let valid: Vec<AudioEntry> = entries.iter().filter(|e| Path::new(&e.path).exists() && has_audio(&e.path)).cloned().collect();
+    let valid = usable_entries(entries);
     let mut c = cmd("ffmpeg");
     c.args(["-hide_banner", "-loglevel", "error", "-y"]);
     c.args(video_args);
@@ -496,9 +665,120 @@ pub fn mux(video_args: &[String], copy_video: bool, entries: &[AudioEntry], tota
     run(c, "Dışa aktarma birleştirmesi")
 }
 
+/// Çok izli dışa aktarma: 1. ses izi tüm seslerin karışımı, sonra zaman çizelgesindeki her ses izi
+/// (oyun, Discord, mikrofon, müzik…) ayrı bir AAC izi olarak MKV'ye yazılır.
+/// Whisper komut satırı (FAZ H2: model, çeviri, satır uzunluğu).
+pub fn whisper_args(model: &Path, wav: &Path, lang: &str, threads: usize, base: &Path, translate: bool, max_len: u32) -> Vec<String> {
+    let ml = if max_len == 0 { 48 } else { max_len.clamp(10, 120) };
+    let mut a: Vec<String> = vec![
+        "-m".into(), model.to_string_lossy().to_string(),
+        "-f".into(), wav.to_string_lossy().to_string(),
+        "-l".into(), if lang.is_empty() { "auto".into() } else { lang.to_string() },
+        "-t".into(), threads.to_string(),
+        "-osrt".into(),
+        "-of".into(), base.to_string_lossy().to_string(),
+        "-ml".into(), ml.to_string(),
+        "-sow".into(),
+    ];
+    if translate {
+        a.push("-tr".into());
+    }
+    a
+}
+
+/// FAZ H5: yumuşak altyazı izi argümanları (MKV → srt, MP4 → mov_text); video/ses kopyalanır.
+pub fn soft_sub_args(input: &Path, srt: &Path, out: &Path, lang: &str) -> Vec<String> {
+    let mkv = input.extension().map(|e| e.eq_ignore_ascii_case("mkv")).unwrap_or(false);
+    let lang = if lang.trim().len() == 3 { lang.trim().to_string() } else { match lang.trim() {
+        "en" => "eng", "de" => "ger", "es" => "spa", "fr" => "fre", "ru" => "rus", "pt" => "por", _ => "tur",
+    }.to_string() };
+    vec![
+        "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
+        "-i".into(), input.to_string_lossy().to_string(),
+        "-i".into(), srt.to_string_lossy().to_string(),
+        "-map".into(), "0".into(), "-map".into(), "1:0".into(),
+        "-c".into(), "copy".into(),
+        "-c:s".into(), if mkv { "srt".into() } else { "mov_text".into() },
+        "-metadata:s:s:0".into(), format!("language={lang}"),
+        "-metadata:s:s:0".into(), "title=Altyazı".into(),
+        "-disposition:s:0".into(), "0".into(),
+        out.to_string_lossy().to_string(),
+    ]
+}
+
+pub fn add_soft_subs(path: &Path, srt_text: &str, lang: &str) -> Result<(), String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "out".into());
+    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+    let srt = dir.join(format!("{stem}.subs.srt"));
+    let tmp = dir.join(format!("{stem}.subs.{ext}"));
+    fs::write(&srt, srt_text).map_err(|e| e.to_string())?;
+    let mut c = cmd("ffmpeg");
+    c.args(soft_sub_args(path, &srt, &tmp, lang));
+    let res = run(c, "Altyazı izi ekleme");
+    let _ = fs::remove_file(&srt);
+    res?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+pub fn mux_tracks(video_args: &[String], copy_video: bool, entries: &[AudioEntry], total: f64, output: &Path) -> Result<(), String> {
+    let valid = usable_entries(entries);
+    let mut c = cmd("ffmpeg");
+    c.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    c.args(video_args);
+    if valid.is_empty() {
+        c.args(["-f", "lavfi", "-t", &format!("{total:.4}"), "-i", "anullsrc=r=48000:cl=stereo"]);
+        c.args(["-map", "0:v:0", "-map", "1:a:0"]);
+    } else {
+        let mut groups: Vec<String> = Vec::new();
+        for e in &valid {
+            let g = if e.group.trim().is_empty() { "Ses".to_string() } else { e.group.trim().to_string() };
+            if !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+        let (mut inputs, main, label) = audio_graph(&valid, total, 1);
+        let mut graphs = vec![main];
+        let mut maps = vec![label];
+        let mut next = 1 + valid.len();
+        for (gi, g) in groups.iter().enumerate() {
+            let part: Vec<AudioEntry> = valid
+                .iter()
+                .filter(|e| (if e.group.trim().is_empty() { "Ses" } else { e.group.trim() }) == g.as_str())
+                .map(|e| AudioEntry { duck: 0.0, ..e.clone() })
+                .collect();
+            let (ins, graph, lbl) = audio_graph_named(&part, total, next, &format!("g{gi}_"), &format!("[g{gi}out]"));
+            next += part.len();
+            inputs.extend(ins);
+            graphs.push(graph);
+            maps.push(lbl);
+        }
+        c.args(&inputs);
+        c.args(["-filter_complex", &graphs.join(";"), "-map", "0:v:0"]);
+        for m in &maps {
+            c.args(["-map", m]);
+        }
+        let titles = std::iter::once("Karışık".to_string()).chain(groups.iter().cloned());
+        for (i, t) in titles.enumerate() {
+            c.arg(format!("-metadata:s:a:{i}")).arg(format!("title={t}"));
+        }
+    }
+    if copy_video {
+        c.args(["-c:v", "copy"]);
+    } else {
+        c.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]);
+    }
+    c.args(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", &format!("{total:.4}")]);
+    c.arg(output);
+    run(c, "Çok izli dışa aktarma")
+}
+
 /// Dışa aktarılan MP4'ü istenen biçime çevirir. Dönen: son dosya (girdi korunmaz, mp4 dışında silinir).
 /// target_mb > 0: dosya o boyutun altında kalacak bit hızıyla yeniden kodlanır (Discord 10/25 MB gibi).
 pub fn convert(input: &Path, format: &str, target_mb: f64, duration: f64, gif_width: u32) -> Result<PathBuf, String> {
+    // FAZ N: hedef boyut hesabı dosyanın gerçek süresiyle yapılır (çağıranın verdiği süre eksik olabilir;
+    // canlı test 12 sn'lik dosyada 6 sn verilince 2 MB hedefi 3,8 MB çıkıyordu).
+    let duration = crate::capture::probe_duration(input).filter(|d| *d > 0.0).unwrap_or(duration);
     let video_kbps = |audio_kbps: f64| -> u32 {
         let total = target_mb * 8.0 * 1024.0 * 0.94 / duration.max(0.5);
         (total - audio_kbps).max(150.0) as u32
@@ -555,7 +835,7 @@ pub fn convert(input: &Path, format: &str, target_mb: f64, duration: f64, gif_wi
 
 /// Zaman çizelgesi sesini tek bir dosyaya miksler (altyazı için 16 kHz mono).
 pub fn mix_to_wav(entries: &[AudioEntry], total: f64, output: &Path) -> Result<(), String> {
-    let valid: Vec<AudioEntry> = entries.iter().filter(|e| Path::new(&e.path).exists() && has_audio(&e.path)).cloned().collect();
+    let valid = usable_entries(entries);
     if valid.is_empty() {
         return Err("Zaman çizelgesinde ses yok.".into());
     }
@@ -765,7 +1045,57 @@ mod tests {
             fade_out: 0.0,
             fx: AudioFx::default(),
             duck,
+            stream: 0,
+            group: String::new(),
         }
+    }
+
+    #[test]
+    fn audio_graph_maps_requested_stream() {
+        let mut e = entry("klip.mkv", 0.0, 0.0);
+        e.stream = 2;
+        let (_, graph, _) = audio_graph(&[e], 3.0, 1);
+        assert!(graph.starts_with("[1:a:2]"), "{graph}");
+    }
+
+    #[test]
+    fn named_graphs_do_not_collide() {
+        let a = entry("a.mkv", 0.0, 0.0);
+        let (_, g1, l1) = audio_graph_named(&[a.clone()], 2.0, 1, "g0_", "[g0out]");
+        let (_, g2, _) = audio_graph(&[a], 2.0, 2);
+        assert_eq!(l1, "[g0out]");
+        assert!(g1.contains("[g0_a0]") && g1.contains("[g0_base]"));
+        assert!(g2.contains("[a0]") && !g2.contains("g0_"));
+    }
+
+    #[test]
+    fn reverse_keeps_every_audio_stream() {
+        let a = reverse_args(12.5, true).join(" ");
+        assert!(a.contains("-t 12.500"));
+        assert!(a.contains("-map 0:v:0 -map 0:a -af areverse"));
+        assert!(a.contains("-vf reverse,format=yuv420p"));
+        let silent = reverse_args(3.0, false).join(" ");
+        assert!(!silent.contains("areverse"));
+        assert!(!silent.contains("0:a"));
+    }
+
+    #[test]
+    fn whisper_and_soft_subtitle_args() {
+        let a = whisper_args(Path::new("m.bin"), Path::new("a.wav"), "tr", 4, Path::new("out"), true, 30).join(" ");
+        assert!(a.contains("-l tr") && a.contains("-ml 30") && a.ends_with("-tr"), "{a}");
+        let b = whisper_args(Path::new("m.bin"), Path::new("a.wav"), "", 4, Path::new("out"), false, 0).join(" ");
+        assert!(b.contains("-l auto") && b.contains("-ml 48") && !b.contains("-tr"), "{b}");
+        let m = soft_sub_args(Path::new("x.mkv"), Path::new("s.srt"), Path::new("y.mkv"), "tr").join(" ");
+        assert!(m.contains("-c:s srt") && m.contains("language=tur") && m.contains("-map 0 -map 1:0"), "{m}");
+        let p = soft_sub_args(Path::new("x.mp4"), Path::new("s.srt"), Path::new("y.mp4"), "en").join(" ");
+        assert!(p.contains("-c:s mov_text") && p.contains("language=eng"), "{p}");
+    }
+
+    #[test]
+    fn mix_titles_are_detected() {
+        assert!(is_mix_title("Karışık"));
+        assert!(is_mix_title(" mixed "));
+        assert!(!is_mix_title("Mikrofon"));
     }
 
     #[test]
@@ -816,6 +1146,10 @@ mod tests {
     #[test]
     fn fx_chain_builds_filters() {
         assert_eq!(fx_chain(&AudioFx::default()), "");
+        let shifted = fx_chain(&AudioFx { pitch: 12.0, pan: 0.5, mono: true, ..Default::default() });
+        assert!(shifted.contains("asetrate=96000.00,aresample=48000,atempo=0.500000"), "{shifted}");
+        assert!(shifted.contains("pan=stereo|c0=0.5*c0+0.5*c1"), "{shifted}");
+        assert!(shifted.contains("pan=stereo|c0=0.500*c0|c1=1.000*c1"), "{shifted}");
         let fx = AudioFx { denoise: true, normalize: true, bass: 6.0, voice: "radio".into(), ..Default::default() };
         let chain = fx_chain(&fx);
         assert!(chain.starts_with(",afftdn"));
@@ -829,6 +1163,60 @@ mod tests {
 mod live {
     use super::*;
 
+    /// Gerçek ffmpeg: ayrı ses izli kayıt → akış listesi, akış dosyası, dalga formu, çok izli dışa aktarma.
+    #[test]
+    fn separate_audio_streams_end_to_end() {
+        if cmd("ffmpeg").arg("-version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("axt_streams_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("klip.mkv");
+        let mut c = cmd("ffmpeg");
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=3:s=320x180:r=30"]);
+        for f in [200, 400, 800, 1600] {
+            c.args(["-f", "lavfi", "-i", &format!("sine=f={f}:d=3")]);
+        }
+        c.args(["-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]);
+        for (i, t) in ["Karışık", "Oyun", "Discord", "Mikrofon"].iter().enumerate() {
+            c.arg(format!("-metadata:s:a:{i}")).arg(format!("title={t}"));
+        }
+        c.arg(&clip);
+        run(c, "örnek klip").unwrap();
+        let path = clip.to_string_lossy().to_string();
+
+        let info = probe(&path).unwrap();
+        let titles: Vec<&str> = info.audio_streams.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Karışık", "Oyun", "Discord", "Mikrofon"]);
+        assert_eq!(audio_stream_count(&path), 4);
+
+        let cache = dir.join("cache");
+        let mic = audio_stream_file(&cache, &path, 3).unwrap();
+        assert_eq!(audio_stream_count(&mic), 1);
+        assert!(audio_stream_file(&cache, &path, 9).is_err());
+        assert!(!waveform(&cache, &path, 2).unwrap().is_empty());
+        assert!(waveform(&cache, &path, 9).unwrap().is_empty());
+
+        // Çok izli dışa aktarma: karışık + Oyun + Mikrofon (Discord sessize alınmış gibi gönderilmez)
+        let base = AudioEntry {
+            path: path.clone(), start: 0.0, duration: 3.0, in_point: 0.0, speed: 1.0, preserve_pitch: true,
+            volume: 1.0, fade_in: 0.0, fade_out: 0.0, fx: AudioFx::default(), duck: 0.0, stream: 1, group: "Oyun".into(),
+        };
+        let mic_entry = AudioEntry { stream: 3, group: "Mikrofon".into(), ..base.clone() };
+        let video = vec!["-i".to_string(), path.clone()];
+        let out = dir.join("cikti.mkv");
+        mux_tracks(&video, false, &[base.clone(), mic_entry], 3.0, &out).unwrap();
+        let info = probe(&out.to_string_lossy()).unwrap();
+        let titles: Vec<&str> = info.audio_streams.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Karışık", "Oyun", "Mikrofon"]);
+
+        // Olmayan akış isteği ilk akışa düşer, dışa aktarma bozulmaz
+        let mp4 = dir.join("tek.mp4");
+        mux(&video, false, &[AudioEntry { stream: 7, ..base }], 3.0, &mp4).unwrap();
+        assert_eq!(audio_stream_count(&mp4.to_string_lossy()), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Gerçek ffmpeg: kısma + efektler + biçim dönüştürme (AXT_SAMPLE_CLIP, AXT_EDITOR_TEST=<klasör>).
     #[test]
     fn real_ffmpeg_graph_and_convert() {
@@ -841,7 +1229,7 @@ mod live {
         run(c, "müzik").unwrap();
         let mut game = AudioEntry {
             path: sample.clone(), start: 0.0, duration: 5.0, in_point: 0.0, speed: 1.0, preserve_pitch: true,
-            volume: 1.0, fade_in: 0.0, fade_out: 0.5, fx: AudioFx::default(), duck: 0.0,
+            volume: 1.0, fade_in: 0.0, fade_out: 0.5, fx: AudioFx::default(), duck: 0.0, stream: 0, group: String::new(),
         };
         game.fx = AudioFx { denoise: true, normalize: true, bass: 4.0, voice: "radio".into(), ..Default::default() };
         let tune = AudioEntry { path: music.to_string_lossy().to_string(), start: 0.5, duration: 4.5, in_point: 0.0, duck: 0.8, fx: AudioFx { voice: "echo".into(), ..Default::default() }, ..game.clone() };

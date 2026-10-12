@@ -52,7 +52,12 @@ function formatNum(v, step) {
 }
 
 export function Slider({ label, value, min = 0, max = 1, step = 0.01, onChange, onCommit, suffix, def }) {
-  const pct = ((Number(value) - min) / (max - min)) * 100;
+  const clampPct = (v) => Math.max(0, Math.min(100, ((Number(v) - min) / (max - min)) * 100));
+  const pct = clampPct(value);
+  // Sıfırı aralığın içinde olan (ör. -1…1) kaydırıcılar dolguyu sıfırdan başlatır
+  const origin = min < 0 && max > 0 ? clampPct(0) : 0;
+  const from = Math.min(origin, pct);
+  const to = Math.max(origin, pct);
   return (
     <div className="space-y-1">
       {label && (
@@ -74,7 +79,7 @@ export function Slider({ label, value, min = 0, max = 1, step = 0.01, onChange, 
           onMouseUp={onCommit}
           onKeyDown={(e) => e.stopPropagation()}
           className="axt-range flex-1"
-          style={{ '--pct': `${Math.max(0, Math.min(100, pct))}%` }}
+          style={{ '--from': `${from}%`, '--pct': `${to}%` }}
         />
         <NumberBox value={value} onChange={onChange} step={step} min={min} max={max} />
         {suffix && <span className="text-[10px] text-white/40 w-4">{suffix}</span>}
@@ -90,9 +95,11 @@ export function Toggle({ label, value, onChange }) {
       <button
         type="button"
         onClick={() => onChange(!value)}
-        className={`w-9 h-5 rounded-full relative transition ${value ? 'bg-white' : 'bg-white/15'}`}
+        role="switch"
+        aria-checked={!!value}
+        className={`w-9 h-5 shrink-0 rounded-full relative transition ${value ? 'bg-[#c6f432]' : 'bg-white/15'}`}
       >
-        <span className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${value ? 'left-[18px] bg-black' : 'left-0.5 bg-white/70'}`} />
+        <span className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${value ? 'left-[18px] bg-[#0b0b0d]' : 'left-0.5 bg-white/70'}`} />
       </button>
     </label>
   );

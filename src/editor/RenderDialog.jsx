@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { X, Check, FolderOpen, Film, Loader2 } from 'lucide-react';
 import { Segmented } from './ui';
 import { RESOLUTIONS, frameSize, projectDuration, fmtTime } from './model';
+import { toSrt } from './srt';
 import { exportProject } from './engine/exporter';
 import { editorApi } from './api';
 
@@ -17,11 +18,17 @@ const PRESETS = [
 ];
 const FORMATS = [['mp4', 'MP4'], ['webm', 'WebM'], ['gif', 'GIF'], ['mp3', 'MP3 (ses)'], ['wav', 'WAV (ses)']];
 
-export default function RenderDialog({ project, onClose, onDone, defaultGame, selectionRange }) {
+export default function RenderDialog({ project, onClose, onDone, defaultGame, selectionRange, selectionLabel = 'Seçili öğeler' }) {
   const [preset, setPreset] = useState('custom');
   const [format, setFormat] = useState('mp4');
   const [targetMb, setTargetMb] = useState(0);
   const [gifWidth, setGifWidth] = useState(480);
+  const [separateTracks, setSeparateTracks] = useState(false);
+  // FAZ H5: altyazı dışa aktarma biçimi
+  const subs = project.items.filter((i) => i.subtitle && i.text?.content);
+  const [subMode, setSubMode] = useState('burn'); // burn | soft | both
+  const anySolo = project.tracks.some((t) => t.solo && t.kind === 'audio');
+  const audioTrackCount = project.tracks.filter((t) => t.kind === 'audio' && !t.muted && (!anySolo || t.solo) && project.items.some((i) => i.trackId === t.id && i.type === 'audio' && !i.muted && (i.volume ?? 1) > 0)).length;
   const [res, setRes] = useState(1080);
   const [fps, setFps] = useState(project.fps || 60);
   const [quality, setQuality] = useState('high');
@@ -43,7 +50,18 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
     abort.current = ctrl;
     setState({ phase: 'running', stage: 'proxy', value: 0 });
     try {
-      const clip = await exportProject(project, {
+      const wantSoft = subs.length > 0 && format === 'mp4' && subMode !== 'burn';
+      const r0 = Math.max(0, range.start);
+      const r1 = Math.min(total, range.end);
+      const srt = wantSoft
+        ? toSrt(subs.filter((x) => x.start < r1 && x.start + x.duration > r0).sort((a, b) => a.start - b.start)
+          .map((x) => ({ start: Math.max(0, x.start - r0), end: Math.min(r1, x.start + x.duration) - r0, text: x.text.content })))
+        : '';
+      // Yalnızca ayrı iz istendiyse altyazılar görüntüye basılmaz
+      const renderProject = wantSoft && subMode === 'soft' ? { ...project, items: project.items.filter((i) => !i.subtitle) } : project;
+      const clip = await exportProject(renderProject, {
+        softSubtitles: srt,
+        subtitleLanguage: project.subtitleLanguage || 'tr',
         resolution: res === 'custom' ? 1080 : res,
         size: res === 'custom' ? size : null,
         range,
@@ -55,6 +73,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
         format,
         targetMb: format === 'mp4' || format === 'webm' ? targetMb : 0,
         gifWidth,
+        separateTracks: format === 'mp4' && targetMb === 0 && separateTracks,
         onProgress: (p) => setState({ phase: 'running', ...p }),
       });
       setState({ phase: 'done', clip });
@@ -111,6 +130,19 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
                   MB <span className="text-white/35">(0 = sınırsız)</span>
                 </div>
               )}
+              {format === 'mp4' && targetMb === 0 && audioTrackCount > 0 && (
+                <label className="flex items-center gap-2 pt-1 text-[11px] text-white/60 cursor-pointer" title="Karışık sesin yanında her ses izi (oyun, Discord, mikrofon, müzik) ayrı iz olarak yazılır; başka bir editörde ayrı ayrı düzenleyebilirsin.">
+                  <input type="checkbox" checked={separateTracks} onChange={(e) => setSeparateTracks(e.target.checked)} className="accent-lime-400" />
+                  Ses izlerini ayrı tut (MKV, {audioTrackCount + 1} ses izi)
+                </label>
+              )}
+              {format === 'mp4' && subs.length > 0 && (
+                <div className="pt-1 space-y-1">
+                  <div className="text-[11px] text-white/60">Altyazılar ({subs.length})</div>
+                  <Segmented value={subMode} onChange={setSubMode} options={[['burn', 'Videoya göm'], ['soft', 'Ayrı iz'], ['both', 'İkisi']]} />
+                  {subMode !== 'burn' && <div className="text-[10px] text-white/40">Ayrı iz: oynatıcıda açılıp kapatılabilen altyazı ({separateTracks && targetMb === 0 ? 'MKV' : 'MP4'} içinde).</div>}
+                </div>
+              )}
               {format === 'gif' && (
                 <div className="pt-1"><Segmented value={gifWidth} onChange={setGifWidth} options={[[320, '320 px'], [480, '480 px'], [720, '720 px']]} /></div>
               )}
@@ -133,7 +165,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
             </div>
             <div className="space-y-1">
               <div className="text-[11px] text-white/60">Aralık</div>
-              <Segmented value={rangeMode} onChange={setRangeMode} options={[['all', 'Tüm proje'], ...(selectionRange ? [['selection', 'Seçili öğeler']] : []), ['custom', 'Özel']]} />
+              <Segmented value={rangeMode} onChange={setRangeMode} options={[['all', 'Tüm proje'], ...(selectionRange ? [['selection', selectionLabel]] : []), ['custom', 'Özel']]} />
               {rangeMode === 'custom' && (
                 <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
                   <input value={customRange.start} onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })} onBlur={() => setCustomRange({ ...customRange, start: num(customRange.start, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
@@ -148,7 +180,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               <Segmented value={quality} onChange={setQuality} options={[['medium', 'Orta'], ['high', 'Yüksek'], ['max', 'En yüksek']]} />
             </div>
             <div className="text-[11px] text-white/45">
-              {size.w}×{size.h} · {fmtTime(dur)} · {format === 'mp4' ? 'H.264 + AAC (MP4)' : format === 'webm' ? 'VP9 + Opus (WebM)' : format === 'gif' ? `GIF ${gifWidth}px · 15 FPS` : format.toUpperCase()}
+              {size.w}×{size.h} · {fmtTime(dur)} · {format === 'mp4' && separateTracks && targetMb === 0 && audioTrackCount > 0 ? 'H.264 + çok izli AAC (MKV)' : format === 'mp4' ? 'H.264 + AAC (MP4)' : format === 'webm' ? 'VP9 + Opus (WebM)' : format === 'gif' ? `GIF ${gifWidth}px · 15 FPS` : format.toUpperCase()}
               {targetMb > 0 && (format === 'mp4' || format === 'webm') ? ` · en fazla ${targetMb} MB` : ''}
             </div>
             <button disabled={dur <= 0} onClick={start} className="w-full h-10 rounded-lg bg-[#c6f432] hover:bg-[#d4ff4a] text-black font-bold text-[13px] disabled:opacity-40">Dışa aktar</button>

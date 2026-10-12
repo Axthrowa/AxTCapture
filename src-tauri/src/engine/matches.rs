@@ -54,8 +54,10 @@ impl Engine {
         }
         if open.is_none() && event.in_match && event.source != "pencere" {
             self.match_events.lock().unwrap_or_else(|e| e.into_inner()).clear();
-            if api_source(&event.source) && self.settings.lock().unwrap_or_else(|e| e.into_inner()).match_highlights {
+            let capture = self.settings.lock().unwrap_or_else(|e| e.into_inner()).match_capture(&event.game);
+            if api_source(&event.source) && capture != "normal" {
                 MATCH_HOLD.store(true, Ordering::SeqCst);
+                MATCH_FULL.store(capture == "full", Ordering::SeqCst);
             }
             *open = Some(MatchRecord {
                 id: new_id(),
@@ -122,11 +124,15 @@ impl Engine {
         let played = record.kills + record.deaths + record.assists + record.stats.rounds + record.highlights > 0;
         if !played || record.game == "Masaüstü" {
             MATCH_HOLD.store(false, Ordering::SeqCst);
+            MATCH_FULL.store(false, Ordering::SeqCst);
             return;
         }
         record.ended_at = Local::now().to_rfc3339();
-        let summary = self.settings.lock().unwrap_or_else(|e| e.into_inner()).match_summary;
-        if !events.is_empty() || (summary && api_source(&record.source)) {
+        let (summary, full) = {
+            let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            (s.match_summary, s.match_capture(&record.game) == "full" && api_source(&record.source))
+        };
+        if full || !events.is_empty() || (summary && api_source(&record.source)) {
             let started = chrono::DateTime::parse_from_rfc3339(&record.started_at)
                 .map(SystemTime::from)
                 .unwrap_or_else(|_| SystemTime::now());
@@ -135,9 +141,13 @@ impl Engine {
                 map: record.map.clone(),
                 started,
                 events,
+                full,
+                ended: SystemTime::now(),
+                summary: format!("{}/{}/{}", record.kills, record.deaths, record.assists),
             });
         } else {
             MATCH_HOLD.store(false, Ordering::SeqCst);
+            MATCH_FULL.store(false, Ordering::SeqCst);
         }
         self.store_match(record);
     }
@@ -157,6 +167,18 @@ impl Engine {
             let timing = settings.for_game(&job.game);
             let before = Duration::from_secs(timing.pre_roll_seconds.max(3) as u64);
             let after = Duration::from_secs(timing.post_roll_seconds.clamp(2, 30) as u64);
+            if job.full {
+                // Full Match: maç başından sonuna tek video; olaylar zaman çizgisinde işaret.
+                let place = crate::people::pretty_map(&job.map);
+                let title = if place.is_empty() { format!("Maç · {}", job.game) } else { format!("Maç · {place}") };
+                let from = job.started - Duration::from_secs(3);
+                let to = job.ended + Duration::from_secs(2);
+                match self.save_range(from, to, title, "match".into(), format!("Tüm maç · {}", job.summary), Some(&job.game), &job.events) {
+                    Ok(clip) => made.push((clip, false)),
+                    Err(error) => eprintln!("[maç] tüm maç kesilemedi: {error}"),
+                }
+                continue;
+            }
             let mut clips = Vec::new();
             for group in group_events(&job.events, before + after) {
                 let first = group.first().map(|e| e.0).unwrap_or_else(SystemTime::now);
@@ -199,8 +221,132 @@ impl Engine {
         }
         if self.open_match.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             MATCH_HOLD.store(false, Ordering::SeqCst);
+            MATCH_FULL.store(false, Ordering::SeqCst);
         }
         made
+    }
+
+    /// FAZ M3 · Supercut: maçın seçili olay türlerinden tek video. `kinds` boşsa tüm olaylar.
+    pub fn supercut(&self, match_id: &str, kinds: &[String], pre: f64, post: f64) -> Result<Clip, String> {
+        let record = self
+            .matches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|m| m.id == match_id)
+            .cloned()
+            .ok_or("Maç bulunamadı.")?;
+        let parse = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(SystemTime::from);
+        let start = parse(&record.started_at).ok_or("Maçın başlangıç zamanı yok.")?;
+        let end = parse(&record.ended_at).unwrap_or_else(|| start + Duration::from_secs(3 * 3600));
+        let window_end = end + Duration::from_secs(600);
+        let clips: Vec<Clip> = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| c.game == record.game && c.kind == "clip" && Path::new(&c.path).exists())
+            .filter(|c| parse(&c.created_at).is_some_and(|t| t >= start && t <= window_end))
+            .cloned()
+            .collect();
+        let pre = pre.clamp(0.0, 30.0);
+        let post = post.clamp(0.0, 30.0);
+        let mut pieces: Vec<(PathBuf, f64, f64)> = Vec::new();
+        if let Some(full) = clips.iter().find(|c| c.event_type == "match") {
+            let events: Vec<(f64, String)> = full.markers.iter().map(|m| (m.seconds, m.kind.clone())).collect();
+            for (a, b) in crate::supercut::plan_ranges(&events, kinds, pre, post, full.duration_secs) {
+                pieces.push((PathBuf::from(&full.path), a, b));
+            }
+        } else {
+            let mut ordered = clips.clone();
+            ordered.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+            for c in ordered.iter().filter(|c| !matches!(c.event_type.as_str(), "manual" | "replay" | "match" | "supercut" | "summary" | "montage" | "trim" | "edit" | "autoedit" | "")) {
+                // İşaret yoksa olay klibin sonuna yakındır (olay sonrası süre kadar önce).
+                let tail = self.settings.lock().unwrap_or_else(|e| e.into_inner()).for_game(&c.game).post_roll_seconds as f64;
+                let events: Vec<(f64, String)> = if c.markers.is_empty() {
+                    vec![((c.duration_secs - tail.max(2.0)).max(0.0), c.event_type.clone())]
+                } else {
+                    c.markers.iter().map(|m| (m.seconds, if m.kind.is_empty() { c.event_type.clone() } else { m.kind.clone() })).collect()
+                };
+                for (a, b) in crate::supercut::plan_ranges(&events, kinds, pre, post, c.duration_secs) {
+                    pieces.push((PathBuf::from(&c.path), a, b));
+                }
+            }
+        }
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let output = clips_dir(&settings, &self.output_root()).join(format!("supercut-{}.mp4", new_id()));
+        crate::supercut::build(&pieces, &output)?;
+        let place = crate::people::pretty_map(&record.map);
+        let label = if kinds.is_empty() { "Tüm olaylar".to_string() } else { kinds.join(", ") };
+        let title = if place.is_empty() { format!("Supercut · {}", record.game) } else { format!("Supercut · {place}") };
+        let mut clip = self.adopt_file(output.to_string_lossy().to_string(), title, record.game.clone());
+        clip.event_type = "supercut".into();
+        clip.detail = format!("{label} · {} an", pieces.len());
+        clip.map = record.map.clone();
+        {
+            let mut list = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stored) = list.iter_mut().find(|c| c.id == clip.id) {
+                stored.event_type = clip.event_type.clone();
+                stored.detail = clip.detail.clone();
+                stored.map = clip.map.clone();
+            }
+            save_clips(&self.output_root(), &list);
+        }
+        Ok(clip)
+    }
+
+    /// FAZ M2 · Uzun kaydı maçlara böler: oturumla çakışan her maç ayrı bir klip olur (oturum dosyası kalır).
+    pub fn split_session(&self, id: &str) -> Result<Vec<Clip>, String> {
+        let session = self
+            .clips
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|c| c.id == id && c.kind == "session")
+            .cloned()
+            .ok_or("Uzun kayıt bulunamadı.")?;
+        let parse = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(SystemTime::from);
+        let end = parse(&session.created_at).ok_or("Kaydın zamanı okunamadı.")?;
+        let start = end - Duration::from_secs_f64(session.duration_secs.max(0.0));
+        let matches: Vec<MatchRecord> = self.matches.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut spans = Vec::new();
+        for m in &matches {
+            let (Some(a), Some(b)) = (parse(&m.started_at), parse(&m.ended_at)) else { continue };
+            if !session.game.is_empty() && session.game != "Masaüstü" && !m.game.eq_ignore_ascii_case(&session.game) {
+                continue;
+            }
+            if let Some(span) = crate::supercut::overlap(start, end, a, b) {
+                spans.push((m.clone(), span));
+            }
+        }
+        if spans.is_empty() {
+            return Err("Bu kaydın süresi içinde biten bir maç bulunamadı.".into());
+        }
+        spans.sort_by(|x, y| x.1 .0.partial_cmp(&y.1 .0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut made = Vec::new();
+        for (m, (a, b)) in spans {
+            let mut clip = self.trim(session.id.clone(), a, b)?;
+            let place = crate::people::pretty_map(&m.map);
+            clip.title = if place.is_empty() { format!("Maç · {}", m.game) } else { format!("Maç · {place}") };
+            clip.kind = "clip".into();
+            clip.event_type = "match".into();
+            clip.detail = format!("Uzun kayıttan · {}/{}/{}", m.kills, m.deaths, m.assists);
+            clip.game = m.game.clone();
+            clip.map = m.map.clone();
+            clip.markers = session
+                .bookmarks
+                .iter()
+                .filter(|bm| bm.seconds >= a && bm.seconds <= b)
+                .map(|bm| Marker { seconds: bm.seconds - a, kind: "bookmark".into(), label: bm.label.clone() })
+                .collect();
+            let mut list = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stored) = list.iter_mut().find(|c| c.id == clip.id) {
+                *stored = clip.clone();
+            }
+            save_clips(&self.output_root(), &list);
+            made.push(clip);
+        }
+        Ok(made)
     }
 
     pub(super) fn store_match(&self, record: MatchRecord) {

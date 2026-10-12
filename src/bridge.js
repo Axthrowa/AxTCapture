@@ -21,7 +21,7 @@ function mapClip(clip) {
     eventType: clip.eventType || "replay",
     duration: clip.durationSecs || clip.duration || 0,
     fileSize: clip.fileSize || 0,
-    encoder: clip.encoder || "hevc_nvenc",
+    encoder: clip.encoder || "",
     resolution: clip.resolution || "1920x1080",
     fps: clip.fps || 60,
     videoUrl: media(clip.path),
@@ -41,6 +41,8 @@ const PASSTHROUGH = [
   "shareTarget", "s3Endpoint", "s3Region", "s3Bucket", "s3AccessKey", "s3PublicBase", "shareHttpUrl",
   "sharePrivacy", "shareExpiryDays", "autoUpload", "hudDetect", "pubgReplay",
   "matchHighlights", "matchSummary", "overlayHotkey", "linkHotkey", "discordPresenceId", "updateUrl", "compressAfterDays", "autoEdit", "voiceCommand", "voicePhrase",
+  "autoCaptureEvents", "autoClipOffGames", "warThunderName", "minecraftName",
+  "autoBuffer", "autoSession", "micDevice", "extraGames", "matchFull", "trashDays", "notifyEvents",
 ];
 
 function electronConfig(settings = {}) {
@@ -91,7 +93,9 @@ function electronConfig(settings = {}) {
       clipHotkey: settings.clipHotkey || "F8",
       sessionHotkey: settings.sessionHotkey || "F9",
       markHotkey: settings.markHotkey || "F10",
-      notifyClips: settings.notifyOnClip !== false && !settings.streamerMode,
+      // Yayıncı modu bildirimleri ayrıca susturur; burada kullanıcının kendi tercihi gösterilir.
+      // (Önceden yayıncı modu açıkken "kapalı" gösterilip öyle kaydediliyordu: bildirimler kalıcı kapanıyordu.)
+      notifyClips: settings.notifyOnClip !== false,
       mutedGames: settings.mutedGames || [],
       discordWebhook: settings.discordWebhook || "",
       autoTagFriends: settings.autoTagFriends !== false,
@@ -230,13 +234,18 @@ function matchView(match) {
   };
 }
 
+// Yalnızca ayar + canlı durum isteyen yollar: tüm kütüphaneyi taşımayan hafif komutla yanıtlanır
+// (arayüz bunları 1,5 saniyede bir yoklar).
+const LIGHT = new Set(["/api/status", "/api/config", "/api/session/status"]);
+
 async function handle(url, init) {
   const path = url.split("?")[0];
   const method = (init?.method || "GET").toUpperCase();
   const body = init?.body ? JSON.parse(init.body) : {};
-  const state = await snap();
+  const state = await (LIGHT.has(path) || (path === "/api/settings" && method === "GET") ? invoke("status") : snap());
   const settings = state.settings || {};
-  const clips = (state.clips || []).map(mapClip);
+  const missing = new Set(state.missing || []);
+  const clips = (state.clips || []).map((c) => ({ ...mapClip(c), missing: missing.has(c.id) }));
   const shots = clips.filter((clip) => clip.kind === "screenshot");
   const sessions = clips.filter((clip) => clip.kind === "session");
   const live = state.live || {};

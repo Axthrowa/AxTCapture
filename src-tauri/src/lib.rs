@@ -1,12 +1,15 @@
 mod audio_mix;
 mod affinity;
+mod assets;
 mod autoedit;
+mod auto_events;
 mod av1;
 mod capture;
 mod cleanup;
 mod cloud;
 mod compress;
 mod devices;
+mod supercut;
 mod discord_rpc;
 mod editor;
 mod editor_core;
@@ -32,6 +35,8 @@ mod stats;
 mod telemetry;
 mod toast;
 mod voice;
+mod warthunder;
+mod minecraft;
 mod youtube;
 
 use std::sync::OnceLock;
@@ -46,6 +51,26 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 #[tauri::command]
 fn snapshot(state: State<Engine>) -> AppSnapshot {
     state.snapshot()
+}
+
+/// Durum yoklaması: klip/maç listesi olmadan ayarlar + canlı durum.
+#[tauri::command]
+fn status(state: State<Engine>) -> AppSnapshot {
+    state.status()
+}
+
+/// Klasörden silinen dosyaları kütüphaneden düşer (pencere öne gelince arayüz çağırır).
+#[tauri::command]
+async fn sync_library(app: tauri::AppHandle) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        let changed = app.state::<Engine>().sync_library(false);
+        if changed {
+            let _ = app.emit("library-changed", 0);
+        }
+        changed
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -196,7 +221,9 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     if clip.detail != "Otomatik düzenleme" {
         auto_edit(clip);
     }
-    if matches!(clip.kind.as_str(), "clip" | "trim") {
+    // Puanlama klibin tamamını çözer; oyun açıkken yapılmaz (kare hızını düşürür). Oyun kapanınca
+    // arka plan döngüsü puansız klipleri kendiliğinden ölçer.
+    if matches!(clip.kind.as_str(), "clip" | "trim") && games::detect_game().is_none() {
         let id = clip.id.clone();
         std::thread::spawn(move || {
             affinity::pin_background();
@@ -207,7 +234,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
             }
         });
     }
-    let settings = engine.snapshot().settings;
+    let settings = engine.settings();
     if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
         av1::transcode_later(clip.path.clone());
     }
@@ -262,7 +289,9 @@ pub(crate) fn host() -> Option<&'static tauri::AppHandle> {
 pub(crate) fn voice_clip(heard: &str) {
     if let Some(app) = HOST.get() {
         let _ = app.emit("notice", format!("Sesli komut: “{}”", heard.trim()));
-        run_action(app, Action::Clip(None));
+        // Süre açıkça verilir: oyuna özel klip kısayolu olsa da sesli komut çalışır.
+        let snap = app.state::<Engine>().snapshot();
+        run_action(app, Action::Clip(Some(snap.settings.for_game(&snap.live.game).clip_seconds)));
     }
 }
 
@@ -388,6 +417,49 @@ fn update_clip(
 #[tauri::command]
 async fn refresh_people(app: tauri::AppHandle, id: String) -> Result<Clip, String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().refresh_people(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- FAZ J: albümler ----
+#[tauri::command]
+fn albums_list(state: State<Engine>) -> Vec<engine::AlbumView> {
+    state.albums_list()
+}
+
+#[tauri::command]
+fn album_create(state: State<Engine>, name: String) -> Result<Vec<engine::AlbumView>, String> {
+    state.album_create(&name)
+}
+
+#[tauri::command]
+fn album_add(state: State<Engine>, name: String, ids: Vec<String>) -> Result<Vec<engine::AlbumView>, String> {
+    state.album_members_set(&name, &ids, true)
+}
+
+#[tauri::command]
+fn album_remove(state: State<Engine>, name: String, ids: Vec<String>) -> Result<Vec<engine::AlbumView>, String> {
+    state.album_members_set(&name, &ids, false)
+}
+
+#[tauri::command]
+fn album_rename(state: State<Engine>, name: String, new_name: String) -> Result<Vec<engine::AlbumView>, String> {
+    state.album_rename(&name, &new_name)
+}
+
+#[tauri::command]
+fn album_delete(state: State<Engine>, name: String) -> Result<Vec<engine::AlbumView>, String> {
+    state.album_delete(&name)
+}
+
+#[tauri::command]
+fn album_set(state: State<Engine>, name: String, order: Option<Vec<String>>, cover: Option<String>) -> Result<Vec<engine::AlbumView>, String> {
+    state.album_set(&name, order, cover)
+}
+
+#[tauri::command]
+async fn album_export(app: tauri::AppHandle, name: String, folder: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().album_export(&name, &folder))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -583,6 +655,183 @@ fn storage_info(state: State<Engine>) -> serde_json::Value {
     state.storage_info()
 }
 
+// ---- FAZ M: Son Silinenler, yedekleme, yeniden bağlama ----
+#[tauri::command]
+fn trash_list(state: State<Engine>) -> Vec<engine::TrashEntry> {
+    state.trash_list()
+}
+
+#[tauri::command]
+async fn trash_restore(app: tauri::AppHandle, ids: Vec<String>) -> Result<Vec<models::Clip>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().trash_restore(&ids)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn trash_purge(app: tauri::AppHandle, ids: Vec<String>) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().trash_purge(&ids)).await.map_err(|e| e.to_string())
+}
+
+/// Windows dosya iletişim kutusu (PowerShell, STA). `save`: kaydet, değilse aç. İptalde None.
+fn file_dialog(save: bool, title: &str, filter: &str, default_name: &str) -> Option<String> {
+    let kind = if save { "SaveFileDialog" } else { "OpenFileDialog" };
+    let script = format!(
+        r#"
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+        Add-Type -AssemblyName System.Windows.Forms
+        $d = New-Object System.Windows.Forms.{kind}
+        $d.Filter = '{filter}'
+        $d.Title = '{title}'
+        {name}
+        if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($d.FileName) }}
+        "#,
+        name = if default_name.is_empty() { String::new() } else { format!("$d.FileName = '{}'", default_name.replace('\'', "''")) },
+    );
+    let mut command = std::process::Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let out = command.output().ok()?;
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!path.is_empty()).then_some(path)
+}
+
+#[tauri::command]
+async fn backup_create(app: tauri::AppHandle, projects: bool) -> Result<Option<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = format!("AxT-yedek-{}.axtbackup", chrono::Local::now().format("%Y%m%d-%H%M"));
+        let Some(path) = file_dialog(true, "AxT Capture - Yedeği kaydet", "AxT yedeği|*.axtbackup", &name) else { return Ok(None) };
+        app.state::<Engine>().backup_write(std::path::Path::new(&path), projects).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn backup_restore(app: tauri::AppHandle, with_settings: bool) -> Result<Option<serde_json::Value>, String> {
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = file_dialog(false, "AxT Capture - Yedeği geri yükle", "AxT yedeği|*.axtbackup|Tüm dosyalar|*.*", "") else { return Ok(None) };
+        handle.state::<Engine>().backup_restore(std::path::Path::new(&path), with_settings).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if matches!(result, Ok(Some(_))) && with_settings {
+        bind_shortcuts(&app);
+    }
+    let _ = app.emit("state", app.state::<Engine>().snapshot());
+    result
+}
+
+#[tauri::command]
+async fn relink_missing(app: tauri::AppHandle, folder: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Engine>().relink_missing(&folder).map(|(found, missing)| serde_json::json!({ "found": found, "missing": missing }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn supercut(app: tauri::AppHandle, match_id: String, kinds: Vec<String>, pre: f64, post: f64) -> Result<models::Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().supercut(&match_id, &kinds, pre, post))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn split_session(app: tauri::AppHandle, id: String) -> Result<Vec<models::Clip>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().split_session(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- Toplu sıkıştırma (kalite korunarak) ----
+static COMPRESS_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn compress_library_info(state: State<Engine>) -> serde_json::Value {
+    let list = state.compress_candidates();
+    serde_json::json!({ "count": list.len(), "bytes": list.iter().map(|c| c.2).sum::<u64>(), "running": COMPRESS_RUN.load(std::sync::atomic::Ordering::SeqCst) })
+}
+
+#[tauri::command]
+fn compress_library_stop() {
+    COMPRESS_RUN.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Kütüphanedeki videoları sırayla sabit kalitede yeniden kodlar. Oyun açıkken bekler.
+/// İlerleme: `compress-progress` olayı { running, paused, done, total, saved, current }.
+#[tauri::command]
+fn compress_library_start(app: tauri::AppHandle) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    if COMPRESS_RUN.swap(true, Ordering::SeqCst) {
+        return Err("Sıkıştırma zaten sürüyor.".into());
+    }
+    std::thread::spawn(move || {
+        affinity::pin_background();
+        let engine = app.state::<Engine>();
+        let list = engine.compress_candidates();
+        let total = list.len();
+        let mut saved: u64 = 0;
+        let emit = |done: usize, saved: u64, current: &str, paused: bool, running: bool| {
+            let _ = app.emit("compress-progress", serde_json::json!({ "running": running, "paused": paused, "done": done, "total": total, "saved": saved, "current": current }));
+        };
+        for (i, (id, title, _)) in list.iter().enumerate() {
+            while COMPRESS_RUN.load(Ordering::SeqCst) && share::games_open() {
+                emit(i, saved, title, true, true);
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+            if !COMPRESS_RUN.load(Ordering::SeqCst) {
+                break;
+            }
+            emit(i, saved, title, false, true);
+            if let Ok(gain) = engine.compress_clip(id) {
+                saved += gain;
+            }
+        }
+        COMPRESS_RUN.store(false, Ordering::SeqCst);
+        emit(total, saved, "", false, false);
+        let _ = app.emit("library-changed", 0);
+        let _ = app.emit("notice", format!("Sıkıştırma bitti · {} MB kazanıldı", saved / 1_000_000));
+    });
+    Ok(())
+}
+
+// ---- FAZ K: ayarlar ----
+#[tauri::command]
+async fn list_mics() -> Vec<devices::MicDevice> {
+    tauri::async_runtime::spawn_blocking(devices::list_mics).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn perf_stats() -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(devices::perf_stats).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn storage_analysis(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().storage_analysis())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn purge_editor_files(app: tauri::AppHandle, drafts: bool) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().purge_editor_files(drafts))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Ön yüz hatalarını (geliştirme sürümünde) uygulama çıktısına yazar.
+#[tauri::command]
+fn frontend_log(level: String, message: String) {
+    let text: String = message.chars().take(4000).collect();
+    eprintln!("[ui:{level}] {text}");
+}
+
 #[tauri::command]
 fn reveal_file(path: String) {
     let mut command = std::process::Command::new("explorer");
@@ -663,6 +912,43 @@ fn install_game_hooks(state: State<Engine>) -> Result<Vec<String>, String> {
     telemetry::install_gsi(port)
 }
 
+/// Auto Clipping: oyun ve olay kataloğu (ayarlar ekranı).
+#[tauri::command]
+fn auto_clip_catalog() -> serde_json::Value {
+    auto_events::catalog_json()
+}
+
+/// Son gelen otomatik olaylar (canlı gösterge).
+#[tauri::command]
+fn auto_clip_events(state: State<Engine>) -> serde_json::Value {
+    state.event_log()
+}
+
+/// "Test olayı gönder": seçili oyun ve olay için otomatik klip hattını uçtan uca dener.
+#[tauri::command]
+fn auto_clip_test(game: String, event: String) -> Result<(), String> {
+    let def = auto_events::event(&game, &event).copied().or_else(|| auto_events::GENERIC.iter().find(|e| e.id == event).copied());
+    let def = def.ok_or("Bilinmeyen olay.")?;
+    telemetry::report(telemetry::GameEvent {
+        subkind: event.clone(),
+        game: game.clone(),
+        map: String::new(),
+        kind: def.kind.into(),
+        title: format!("{} - {} (test)", def.label, game),
+        detail: "test olayı".into(),
+        seconds: 0,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        headshots: 0,
+        in_match: true,
+        source: "test".into(),
+        hwnd: 0,
+        stats: None,
+    });
+    Ok(())
+}
+
 fn bind_shortcuts(app: &tauri::AppHandle) {
     let settings = app.state::<Engine>().snapshot().settings;
     let _ = app.global_shortcut().unregister_all();
@@ -680,6 +966,17 @@ fn bind_shortcuts(app: &tauri::AppHandle) {
         let shortcut = parse_hotkey(&extra.hotkey, Code::F8);
         if map.iter().all(|(s, _)| s.id() != shortcut.id()) {
             map.push((shortcut, Action::Clip(Some(extra.seconds.clamp(5, 1200)))));
+        }
+    }
+    // FAZ K6 · Oyuna özel klip kısayolları: yalnızca o oyun kaydedilirken çalışır.
+    for profile in &settings.game_profiles {
+        let key = profile.clip_hotkey.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let shortcut = parse_hotkey(key, Code::F8);
+        if map.iter().all(|(s, _)| s.id() != shortcut.id()) {
+            map.push((shortcut, Action::GameClip(shortcut.id())));
         }
     }
     for (key, fallback, action) in [
@@ -755,6 +1052,8 @@ enum Action {
     Shot,
     /// None: ana kısayol (oyun ayarındaki klip süresi), Some: özel süreli kısayol.
     Clip(Option<u32>),
+    /// Oyuna özel klip kısayolu (kısayol kimliği); başka oyunda basılırsa yok sayılır.
+    GameClip(u32),
     Session,
     Mark,
     GameSwitch,
@@ -781,6 +1080,32 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
                     Err(error) => (error, false),
                 }
             }
+        }
+        Action::GameClip(id) => {
+            let snap = engine.snapshot();
+            let matches = snap.settings.game_clip_hotkey(&snap.live.game).is_some_and(|k| parse_hotkey(k, Code::F8).id() == id);
+            if !matches {
+                return;
+            }
+            if !quiet {
+                toast::show("Klip kaydediliyor…", true);
+            }
+            match engine.save_clip(snap.settings.for_game(&snap.live.game).clip_seconds) {
+                Ok(clip) => {
+                    finish_clip(&engine, &clip);
+                    let _ = app.emit("clip-saved", &clip);
+                    (format!("Klip kaydedildi · {:.0} sn", clip.duration_secs), true)
+                }
+                Err(error) => (error, false),
+            }
+        }
+        Action::Clip(None) if {
+            // Bu oyunun kendi klip kısayolu varsa ana kısayol bu oyunda çalışmaz (geçersiz kılma).
+            let snap = engine.snapshot();
+            snap.settings.game_clip_hotkey(&snap.live.game).is_some_and(|k| parse_hotkey(k, Code::F8).id() != parse_hotkey(&snap.settings.clip_hotkey, Code::F8).id())
+        } => {
+            let snap = engine.snapshot();
+            (format!("{} için klip kısayolu: {}", snap.live.game, snap.settings.game_clip_hotkey(&snap.live.game).unwrap_or_default()), false)
         }
         Action::Clip(seconds) => {
             if !quiet {
@@ -997,12 +1322,17 @@ pub fn run() {
             let reminded = std::sync::Mutex::new(String::new());
             telemetry::spawn(port, move |event| {
                 let engine = handle.state::<Engine>();
-                let remind = event.kind == "heartbeat" && engine.snapshot().settings.remind_clip && !engine.snapshot().settings.streamer_mode;
+                let remind = event.kind == "heartbeat" && { let s = engine.settings(); s.remind_clip && !s.streamer_mode };
                 let game_name = event.game.clone();
                 if let Some(clip) = engine.ingest(event) {
                     finish_clip(&engine, &clip);
                     let _ = handle.emit("clip-saved", &clip);
-                    let _ = handle.emit("notice", format!("Otomatik klip: {}", clip.title));
+                    // FAZ M7 · Yakalanan olay bildirimi (oyun içi; kayda girmez). Ayrı anahtar.
+                    let s = engine.settings();
+                    if s.notify_events && s.notify_on_clip && !s.streamer_mode {
+                        toast::show(&format!("Yakalandı: {}", clip.title), true);
+                        let _ = handle.emit("notice", format!("Otomatik klip: {}", clip.title));
+                    }
                 } else if remind && !game_name.is_empty() {
                     let mut last = reminded.lock().unwrap_or_else(|e| e.into_inner());
                     if *last != game_name {
@@ -1020,7 +1350,7 @@ pub fn run() {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     let engine = pubg.state::<Engine>();
-                    let settings = engine.snapshot().settings;
+                    let settings = engine.settings();
                     if !settings.pubg_replay {
                         seen = std::time::SystemTime::now();
                         continue;
@@ -1050,7 +1380,7 @@ pub fn run() {
                     let _ = update_app.emit("notice", format!("AxT Capture {version} hazır. Ayarlar → Güncellemeler'den kurabilirsin."));
                 }
             });
-            // Discord Rich Presence: oyun açıkken "CS2 oynuyor · bu oturumda N klip".
+            // Discord Rich Presence: oyun açıkken "AxT Capture · with CS2 · bu oturumda N klip".
             let presence_app = app.handle().clone();
             std::thread::spawn(move || {
                 affinity::pin_background();
@@ -1084,7 +1414,8 @@ pub fn run() {
                             .filter(|c| c.game == game && matches!(c.kind.as_str(), "clip" | "trim"))
                             .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).is_ok_and(|t| t >= opened))
                             .count();
-                        rpc.set(&format!("{game} oynuyor"), &discord_rpc::clip_line(count), shown.1)
+                        // Medal gibi: başlık uygulama adı ("AxT Capture"), altında "with Counter-Strike 2".
+                        rpc.set(&format!("with {game}"), &discord_rpc::clip_line(count), shown.1)
                     };
                     if result.is_err() {
                         // Discord kapandı ya da bağlantı koptu; sonraki turda yeniden bağlan.
@@ -1104,7 +1435,10 @@ pub fn run() {
                     }
                     // Son olayın olay sonrası süresi tampona yazılsın.
                     std::thread::sleep(std::time::Duration::from_secs(12));
-                    let quiet = engine.snapshot().settings.streamer_mode;
+                    let quiet = {
+                        let s = engine.settings();
+                        s.streamer_mode || !s.notify_on_clip
+                    };
                     for (clip, summary) in engine.process_match_jobs() {
                         finish_clip(&engine, &clip);
                         let _ = matches_app.emit("clip-saved", &clip);
@@ -1128,9 +1462,11 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(60));
                     let open = share::games_open();
                     let engine = watcher.state::<Engine>();
-                    let settings = engine.snapshot().settings;
+                    let settings = engine.settings();
                     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
                     engine.expire_shares();
+                    engine.trash_expire();
+                    engine.fingerprint_backlog(5);
                     // Depolama sıkıştırma: gece ve oyun kapalıyken, dakikada en fazla bir klip.
                     if !open && settings.compress_after_days > 0 && compress::night(chrono::Timelike::hour(&chrono::Local::now())) {
                         if let Some((title, saved)) = engine.compress_one(settings.compress_after_days) {
@@ -1179,6 +1515,20 @@ pub fn run() {
                     was_open = open;
                 }
             });
+            // Klip klasöründen elle silinen dosyalar kütüphaneden de düşer. Klasör değişmediyse tur
+            // yalnızca klasörün değişme zamanına bakar.
+            let sync_app = app.handle().clone();
+            std::thread::spawn(move || {
+                affinity::pin_background();
+                let mut first = true;
+                loop {
+                    if sync_app.state::<Engine>().sync_library(first) {
+                        let _ = sync_app.emit("library-changed", 0);
+                    }
+                    first = false;
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+            });
             let linked_app = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(8));
@@ -1192,7 +1542,7 @@ pub fn run() {
             let kick_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    let settings = kick_app.state::<Engine>().snapshot().settings;
+                    let settings = kick_app.state::<Engine>().settings();
                     if settings.kick_enabled {
                         let seconds = settings.clip_seconds;
                         let app = kick_app.clone();
@@ -1309,10 +1659,35 @@ pub fn run() {
             mark_moment,
             toggle_favorite,
             update_clip,
+            albums_list,
+            album_create,
+            album_add,
+            album_remove,
+            album_rename,
+            album_delete,
+            album_set,
+            album_export,
             refresh_people,
             tag_catalog,
             film_reel,
             storage_info,
+            list_mics,
+            compress_library_info,
+            compress_library_start,
+            compress_library_stop,
+            trash_list,
+            trash_restore,
+            trash_purge,
+            backup_create,
+            backup_restore,
+            relink_missing,
+            status,
+            sync_library,
+            supercut,
+            split_session,
+            perf_stats,
+            storage_analysis,
+            purge_editor_files,
             export_clips,
             list_gpus,
             cycle_game,
@@ -1330,8 +1705,12 @@ pub fn run() {
             share_secret_status,
             send_to_discord,
             reveal_file,
+            frontend_log,
             export_edit,
             install_game_hooks,
+            auto_clip_catalog,
+            auto_clip_events,
+            auto_clip_test,
             list_monitors,
             studio_stats,
             make_montage,
@@ -1346,9 +1725,19 @@ pub fn run() {
             editor::editor_pick_files,
             editor::editor_import_bytes,
             editor::editor_waveform,
+            editor::editor_audio_stream,
             editor::editor_filmstrip,
             editor::editor_proxy,
             editor::editor_preview_proxy,
+            editor::editor_reverse,
+            assets::assets_search,
+            assets::assets_fetch,
+            assets::assets_manifest,
+            assets::assets_installed,
+            assets::assets_licenses,
+            assets::app_info,
+            assets::assets_install,
+            assets::assets_remove,
             editor::editor_scan_folder,
             editor::editor_render_begin,
             editor::editor_render_chunk,

@@ -145,3 +145,42 @@ export function transitionShaders() {
   }
   return out;
 }
+
+// FAZ E1: kategoriler
+export const TRANSITION_CATEGORIES = [
+  ['all', 'Tümü'], ['basic', 'Temel'], ['wipe', 'Kaydırma / Silme'], ['zoom', 'Zoom'], ['distort', 'Bozulma'], ['shape', 'Şekil'], ['style', 'Stil'],
+];
+const TR_CAT = {
+  fade: 'basic', fadeBlack: 'basic', fadeWhite: 'basic', flash: 'basic', dissolve: 'basic',
+  wipeLeft: 'wipe', wipeRight: 'wipe', wipeUp: 'wipe', wipeDown: 'wipe', slideLeft: 'wipe', slideRight: 'wipe', slideUp: 'wipe', slideDown: 'wipe',
+  whipPan: 'wipe', directional: 'wipe', windowSlice: 'wipe', radial: 'wipe', pageCurl: 'wipe', doorway: 'wipe', squeeze: 'wipe', wrap: 'wipe',
+  simpleZoom: 'zoom', crossZoom: 'zoom', spin: 'zoom', stereo: 'zoom', linearBlur: 'zoom',
+  glitchMemories: 'distort', rgbFlash: 'distort', pixelize: 'distort', mosaic: 'distort', morph: 'distort', wave: 'distort', ripple: 'distort', swirl: 'distort', waterDrop: 'distort',
+  circleOpen: 'shape', circleCrop: 'shape', diamond: 'shape', heart: 'shape', bowtieH: 'shape', bowtieV: 'shape', polkaDots: 'shape',
+  burn: 'style', dreamy: 'style',
+};
+for (const t of TRANSITIONS) t.cat = TR_CAT[t.id] || 'style';
+
+// FAZ E7: yön ailesi — tek geçiş + yön seçimi
+export const TRANSITION_FAMILIES = {
+  wipe: { label: 'Silme', dirs: [['wipeLeft', '←'], ['wipeRight', '→'], ['wipeUp', '↑'], ['wipeDown', '↓']] },
+  slide: { label: 'Kaydırma', dirs: [['slideLeft', '←'], ['slideRight', '→'], ['slideUp', '↑'], ['slideDown', '↓']] },
+  bowtie: { label: 'Papyon', dirs: [['bowtieH', '↔'], ['bowtieV', '↕']] },
+};
+export function familyOf(id) {
+  for (const [key, f] of Object.entries(TRANSITION_FAMILIES)) if (f.dirs.some(([d]) => d === id)) return { key, ...f };
+  return null;
+}
+
+// FAZ E7: yumuşatma eğrisi (ilerlemeye uygulanır)
+export const TRANSITION_EASES = [['linear', 'Doğrusal'], ['smooth', 'Yumuşak'], ['in', 'Yavaş başla'], ['out', 'Yavaş bitir'], ['snap', 'Keskin']];
+export function easeProgress(p, ease) {
+  const x = Math.max(0, Math.min(1, p));
+  switch (ease) {
+    case 'smooth': return x * x * (3 - 2 * x);
+    case 'in': return x * x * x;
+    case 'out': return 1 - Math.pow(1 - x, 3);
+    case 'snap': return x < 0.5 ? 16 * x ** 5 : 1 - Math.pow(-2 * x + 2, 5) / 2;
+    default: return x;
+  }
+}

@@ -23,6 +23,9 @@ pub fn run(on_event: Sink) {
     let addr: SocketAddr = ([127, 0, 0, 1], PORT).into();
     loop {
         std::thread::sleep(Duration::from_secs(3));
+        if !crate::games::is_open(GAME) {
+            continue;
+        }
         if TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_err() {
             continue;
         }
@@ -138,7 +141,7 @@ fn text(v: &Value, key: &str) -> String {
 
 impl Track {
     fn event(&self, kind: &str, title: &str, in_match: bool) -> GameEvent {
-        GameEvent {
+        GameEvent { subkind: String::new(),
             game: GAME.into(),
             map: self.arena.clone(),
             kind: kind.into(),
@@ -188,23 +191,31 @@ impl Track {
                 }
                 let stat = text(&data, "EventName");
                 let place = if self.arena.is_empty() { "Rocket League".to_string() } else { self.arena.clone() };
-                let picked = if stat.contains("Goal") && !stat.contains("Own") {
-                    self.goals += 1;
-                    Some(("goal", format!("Gol - {place}")))
-                } else if stat == "Assist" {
-                    self.assists += 1;
-                    Some(("assist", format!("Asist - {place}")))
-                } else if stat.contains("Save") {
-                    self.saves += 1;
-                    let label = if stat.contains("Epic") { "Muhteşem kurtarış" } else { "Kurtarış" };
-                    Some(("save", format!("{label} - {place}")))
-                } else if stat.contains("Demo") {
-                    Some(("demolish", format!("Demo - {place}")))
-                } else {
-                    None
+                let sub = statfeed_id(&stat);
+                let picked = match sub.as_str() {
+                    "own_goal" => Some(("goal", format!("Kendi kalesine - {place}"))),
+                    id if id.ends_with("_goal") || id == "goal" || id == "pool_shot" => {
+                        self.goals += 1;
+                        let label = crate::auto_events::event(GAME, id).map(|e| e.label).unwrap_or("Gol");
+                        Some(("goal", format!("{label} - {place}")))
+                    }
+                    "assist" => {
+                        self.assists += 1;
+                        Some(("assist", format!("Asist - {place}")))
+                    }
+                    "save" | "epic_save" => {
+                        self.saves += 1;
+                        let label = if sub == "epic_save" { "Muhteşem kurtarış" } else { "Kurtarış" };
+                        Some(("save", format!("{label} - {place}")))
+                    }
+                    "demolish" => Some(("demolish", format!("Demo - {place}"))),
+                    "high_five" | "low_five" => Some(("assist", format!("{} - {place}", if sub == "high_five" { "High five" } else { "Low five" }))),
+                    _ => None,
                 };
                 if let Some((kind, title)) = picked {
-                    on_event(self.event(kind, &title, true));
+                    let mut event = self.event(kind, &title, true);
+                    event.subkind = sub;
+                    on_event(event);
                 }
             }
             "GoalScored" => {
@@ -249,6 +260,23 @@ impl Track {
             self.last_heartbeat = Some(Instant::now());
             on_event(self.event("heartbeat", "", true));
         }
+    }
+}
+
+/// Statfeed olay adını katalog kimliğine çevirir: "AerialGoal" → "aerial_goal", "Demolition" → "demolish".
+fn statfeed_id(name: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    match out.as_str() {
+        "demolition" | "demo" => "demolish".into(),
+        "highfive" => "high_five".into(),
+        "lowfive" => "low_five".into(),
+        _ => out,
     }
 }
 
@@ -316,5 +344,19 @@ mod tests {
             ("goal".to_string(), "Gol - DFH Stadium".to_string()),
             ("save".to_string(), "Muhteşem kurtarış - DFH Stadium".to_string()),
         ]);
+        let subs: Vec<_> = events.iter().filter(|e| e.kind != "heartbeat").map(|e| e.subkind.clone()).collect();
+        assert_eq!(subs, vec!["goal".to_string(), "epic_save".to_string()]);
+    }
+
+    #[test]
+    fn statfeed_names_map_to_catalog_ids() {
+        assert_eq!(statfeed_id("AerialGoal"), "aerial_goal");
+        assert_eq!(statfeed_id("HoopsSwishGoal"), "hoops_swish_goal");
+        assert_eq!(statfeed_id("EpicSave"), "epic_save");
+        assert_eq!(statfeed_id("Demolition"), "demolish");
+        assert_eq!(statfeed_id("PoolShot"), "pool_shot");
+        for id in ["aerial_goal", "hoops_swish_goal", "epic_save", "demolish", "pool_shot", "overtime_goal"] {
+            assert!(crate::auto_events::known(GAME, id), "{id}");
+        }
     }
 }

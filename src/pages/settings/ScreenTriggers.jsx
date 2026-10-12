@@ -50,6 +50,17 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   const [message, setMessage] = useState('');
   const [testing, setTesting] = useState({}); // id -> sonuç metni
   const box = useRef(null);
+  const [catalog, setCatalog] = useState([]);
+
+  // Auto Clipping kataloğu: seçili oyunun olayları (ör. VALORANT → Ace, bıçak öldürme)
+  useEffect(() => {
+    call('auto_clip_catalog').then((c) => setCatalog(c?.games || [])).catch(() => {});
+  }, []);
+  const choicesFor = (game) => {
+    const g = catalog.find((x) => x.game.toLowerCase() === String(game || '').toLowerCase());
+    return g ? g.events.map((e) => [e.id, e.label]) : EVENT_CHOICES.map((k) => [k, EVENT_LABELS[k] || k]);
+  };
+  const labelFor = (game, id) => choicesFor(game).find(([k]) => k === id)?.[1] || EVENT_LABELS[id] || id;
 
   useEffect(() => {
     fetch('/api/screenshots').then((r) => r.json()).then((list) => setShots(Array.isArray(list) ? list : [])).catch(() => {});
@@ -83,7 +94,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
         id: `scr${Date.now()}`,
         game: draft.game,
         event: draft.event,
-        label: draft.label || `${EVENT_LABELS[draft.event] || draft.event} (ekran)`,
+        label: draft.label || `${labelFor(draft.game, draft.event)} (ekran)`,
         region: draft.region,
         template,
         threshold: draft.threshold,
@@ -153,7 +164,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
                   {games.map((g) => <option key={g} value={g}>{g}</option>)}
                 </select>
                 <select value={draft.event} onChange={(e) => setDraft({ ...draft, event: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white">
-                  {EVENT_CHOICES.map((k) => <option key={k} value={k}>{EVENT_LABELS[k] || k}</option>)}
+                  {choicesFor(draft.game).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
                 <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Klip başlığı (ör. Eleme)" className="w-40 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white" />
                 <label className="flex items-center gap-2">
@@ -177,7 +188,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
           <Crosshair className="w-4 h-4 text-lime-400" />
           <img src={fileUrl(t.template)} alt="" className="h-6 max-w-[120px] rounded object-contain bg-black" />
           <span className="font-semibold text-white">{t.label}</span>
-          <span className="text-slate-500">{t.game} · {EVENT_LABELS[t.event] || t.event}</span>
+          <span className="text-slate-500">{t.game} · {labelFor(t.game, t.event)}</span>
           <div className="flex-1" />
           <label className="flex items-center gap-1.5">
             Eşik

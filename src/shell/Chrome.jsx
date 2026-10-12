@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Search, Zap, Film, Camera, Disc, Scissors, Sparkles, Trophy,
-  Gamepad2, Crosshair, Settings, Radio, CircleDot,
+  Gamepad2, Crosshair, Settings, Radio, CircleDot, FolderHeart,
 } from 'lucide-react';
 import { desktop, formatBytes } from '../lib/desktop';
+import logo from '../assets/logo.png';
 
 function Key({ children }) {
   return (
@@ -28,9 +29,7 @@ export function TopBar({ status, hotkeys, clipSeconds, canBack, canForward, onBa
   const recording = status?.isActive;
   return (
     <header className="h-12 shrink-0 flex items-center gap-3 pl-3 pr-4 bg-[#0c0c0d] border-b border-white/5 select-none">
-      <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-lime-400 to-emerald-500 flex items-center justify-center">
-        <Zap className="w-4 h-4 text-black fill-black" />
-      </div>
+      <img src={logo} alt="AxT Capture" title="AxT Capture" draggable={false} className="w-8 h-8 rounded-lg shadow-[0_0_12px_rgba(16,185,129,0.35)]" />
       <button disabled={!canBack} onClick={onBack} className="p-1 rounded text-white/60 hover:text-white disabled:opacity-25">
         <ArrowLeft className="w-4 h-4" />
       </button>
@@ -84,6 +83,7 @@ export function TopBar({ status, hotkeys, clipSeconds, canBack, canForward, onBa
 
 const NAV = [
   { id: 'library', label: 'Klipler', icon: Film },
+  { id: 'albums', label: 'Albümler', icon: FolderHeart },
   { id: 'screenshots', label: 'Ekran görüntüleri', icon: Camera },
   { id: 'session', label: 'Uzun kayıtlar', icon: Disc },
   { id: 'editor', label: 'Düzenleyici', icon: Scissors },
@@ -93,7 +93,7 @@ const NAV = [
   { id: 'games', label: 'Oyunlar', icon: Gamepad2 },
 ];
 
-function StorageRing() {
+function StorageRing({ onClick }) {
   const [info, setInfo] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -111,21 +111,21 @@ function StorageRing() {
   const r = 9;
   const c = 2 * Math.PI * r;
   return (
-    <div className="flex flex-col items-center gap-1" title={limit ? `${formatBytes(used)} / ${formatBytes(limit)}` : formatBytes(used)}>
+    <button onClick={onClick} className="flex flex-col items-center gap-1 rounded-lg px-1 py-1 hover:bg-white/5" title={`${limit ? `${formatBytes(used)} / ${formatBytes(limit)}` : formatBytes(used)} · Yer aç`}>
       <svg width="24" height="24" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r={r} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.5" />
-        <circle cx="12" cy="12" r={r} fill="none" stroke="#a3e635" strokeWidth="2.5" strokeDasharray={`${c * ratio} ${c}`} strokeLinecap="round" transform="rotate(-90 12 12)" />
+        <circle cx="12" cy="12" r={r} fill="none" stroke={ratio > 0.9 && limit ? '#f87171' : '#a3e635'} strokeWidth="2.5" strokeDasharray={`${c * ratio} ${c}`} strokeLinecap="round" transform="rotate(-90 12 12)" />
       </svg>
       <span className="text-[9px] leading-tight text-white/50 text-center">
         {formatBytes(used)}
         <br />
         {limit ? `/ ${formatBytes(limit)}` : 'Sınırsız'}
       </span>
-    </div>
+    </button>
   );
 }
 
-export function Rail({ activeTab, onSelectTab }) {
+export function Rail({ activeTab, onSelectTab, onStorage }) {
   const item = (entry) => {
     const Icon = entry.icon;
     const active = activeTab === entry.id;
@@ -146,7 +146,7 @@ export function Rail({ activeTab, onSelectTab }) {
     <nav className="w-14 shrink-0 flex flex-col items-center justify-between py-3 bg-[#0c0c0d] border-r border-white/5 select-none">
       <div className="flex flex-col items-center gap-1.5">{NAV.map(item)}</div>
       <div className="flex flex-col items-center gap-3">
-        <StorageRing />
+        <StorageRing onClick={onStorage} />
         {item({ id: 'settings', label: 'Ayarlar', icon: Settings })}
       </div>
     </nav>

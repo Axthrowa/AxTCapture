@@ -92,8 +92,8 @@ export default function TimelineScrubber({ currentTime, duration, onSeek, events
       </div>
 
       {/* Timestamps */}
-      <div className="flex justify-between items-center text-xs font-mono text-slate-400 px-1">
-        <span>{formatTime(currentTime)}</span>
+      <div className="flex items-center gap-1.5 text-xs font-mono text-slate-400 px-1">
+        <span className="text-white">{formatTime(currentTime)}</span>
         <span className="text-slate-500">/</span>
         <span>{formatTime(duration)}</span>
       </div>

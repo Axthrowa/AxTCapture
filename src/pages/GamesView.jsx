@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { call } from '../lib/desktop';
 import { 
   Gamepad2, 
   Plus, 
@@ -19,8 +20,12 @@ import {
   ArrowRight
 } from 'lucide-react';
 
-export default function GamesView({ activeGame }) {
+export default function GamesView({ activeGame, hotkeys }) {
   const [games, setGames] = useState([]);
+  const [catalog, setCatalog] = useState([]);
+  useEffect(() => {
+    call('auto_clip_catalog').then((c) => setCatalog(c?.games || [])).catch(() => {});
+  }, []);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [newProcess, setNewProcess] = useState('');
@@ -123,8 +128,19 @@ export default function GamesView({ activeGame }) {
 
   const categories = ['all', 'FPS', 'Hero Shooter', 'MOBA', 'Battle Royale', 'Action', 'Sports', 'RPG', 'Sandbox', 'Custom'];
 
-  const filteredGames = games.filter(g => {
-    const matchesSearch = g.name.toLowerCase().includes(search.toLowerCase()) || g.process.toLowerCase().includes(search.toLowerCase());
+  // Aynı oyunun birden fazla .exe kaydı (PUBG gibi) tek kartta toplanır
+  const grouped = Object.values(games.reduce((acc, g) => {
+    const key = g.name.toLowerCase();
+    if (!acc[key]) acc[key] = { ...g, processes: [g.process] };
+    else if (!acc[key].processes.includes(g.process)) acc[key].processes.push(g.process);
+    return acc;
+  }, {}));
+  const autoInfo = (name) => catalog.find((c) => c.game.toLowerCase() === String(name).toLowerCase());
+  const SOURCE_LABEL = { api: 'Resmi API', plugin: 'Eklenti ile', log: 'Oyun günlüğü', replay: 'Replay + ekran', screen: 'Ekran algılama', generic: 'Genel algılama' };
+  const autoCount = grouped.filter((g) => autoInfo(g.name)).length;
+
+  const filteredGames = grouped.filter(g => {
+    const matchesSearch = g.name.toLowerCase().includes(search.toLowerCase()) || g.processes.some((p) => p.toLowerCase().includes(search.toLowerCase()));
     const matchesCategory = selectedCategory === 'all' || g.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
@@ -138,7 +154,7 @@ export default function GamesView({ activeGame }) {
             <Gamepad2 className="w-6 h-6 text-indigo-400" />
             <span>Evrensel Oyun Kütüphanesi</span>
             <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              {games.length} Güncel Oyun Hazır
+              {grouped.length} oyun
             </span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
@@ -150,7 +166,7 @@ export default function GamesView({ activeGame }) {
           <button
             onClick={scanRunningProcesses}
             disabled={scanning}
-            className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-cyan-600/25 transition active:scale-95 disabled:opacity-50"
+            className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-bold text-xs flex items-center space-x-2 transition active:scale-95 disabled:opacity-50"
             title="Şu anda bilgisayarınızda açık olan oyun pencerelerini tarayın ve tek tıkla ekleyin"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
@@ -176,19 +192,19 @@ export default function GamesView({ activeGame }) {
           <div>
             <div className="flex items-center space-x-2">
               <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider font-mono">
-                03.10.2026+ Dinamik Motor Algılama: Aktif
+                Listede olmayan oyunlar da algılanır
               </span>
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Unreal Engine 5 (<code className="text-cyan-300 font-mono text-[11px]">*Win64-Shipping.exe</code>), Unity 6, Frostbite, Source 2 ve DX12/Vulkan ile çalışan geleceğin tüm oyunları kütüphanede olmasa dahi otomatik algılanır ve sıfır FPS kaybıyla kliplenir.
+              Tam ekran ya da öndeki oyun penceresi kaydedilir (ör. <code className="text-cyan-300 font-mono text-[11px]">*Win64-Shipping.exe</code>). Algılanmayan bir oyunu aşağıdan .exe adıyla ekleyebilirsin. Otomatik klip yalnızca rozetli oyunlarda çalışır; diğerlerinde kısayol ve öğretilen ekran tetikleyicileri kullanılır.
             </p>
           </div>
         </div>
 
         <div className="flex items-center space-x-2 text-xs font-mono bg-slate-950/80 px-3.5 py-2 rounded-xl border border-slate-800 whitespace-nowrap">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span className="text-slate-300">100% Otomatik Klip Motoru</span>
+          <span className="text-slate-300">{grouped.length} oyun · {autoCount} oyunda otomatik klip</span>
         </div>
       </div>
 
@@ -204,7 +220,7 @@ export default function GamesView({ activeGame }) {
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Oyundayken <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-cyan-300">F8</kbd> tuşuna basarak son 30 saniyenin anında klibini alabilir, <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-indigo-300">F9</kbd> ile tam maçı kaydedebilirsiniz.
+              Oyundayken <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-lime-300">{hotkeys?.clipHotkey || 'F8'}</kbd> tuşuna basarak son 30 saniyenin anında klibini alabilir, <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-lime-300">{hotkeys?.hotkeySession || 'F9'}</kbd> ile tam maçı kaydedebilirsiniz.
             </p>
           </div>
         </div>
@@ -396,26 +412,29 @@ export default function GamesView({ activeGame }) {
               key={idx}
               className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800/80 hover:border-indigo-500/40 transition-all flex flex-col justify-between space-y-2 group"
             >
-              <div className="flex items-start justify-between">
-                <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
                   <h3 className="text-xs font-bold text-white group-hover:text-indigo-400 transition-colors line-clamp-1">
                     {game.name}
                   </h3>
-                  <code className="text-[11px] text-slate-500 font-mono block mt-0.5">
-                    {game.process}
+                  <code className="text-[11px] text-slate-500 font-mono block mt-0.5 line-clamp-1" title={game.processes.join(', ')}>
+                    {game.processes[0]}{game.processes.length > 1 ? ` +${game.processes.length - 1}` : ''}
                   </code>
                 </div>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60 uppercase">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60 uppercase whitespace-nowrap shrink-0">
                   {game.category}
                 </span>
               </div>
 
               <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-[10px] text-slate-500">
-                <span className="flex items-center space-x-1 text-emerald-400 font-medium">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Otomatik Klip Hazır</span>
-                </span>
-                <span className="font-mono">F8 / Alt+F8</span>
+                {autoInfo(game.name) ? (
+                  <span className="flex items-center space-x-1 text-lime-300 font-medium">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Otomatik klip · {SOURCE_LABEL[autoInfo(game.name).source] || 'destekleniyor'}</span>
+                  </span>
+                ) : (
+                  <span className="text-slate-500">Kayıt + klip kısayolu</span>
+                )}
               </div>
             </div>
           ))}

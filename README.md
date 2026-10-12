@@ -33,6 +33,7 @@ Tauri + Rust + React/Vite oyun klip aracı — Medal benzeri, her zaman açık a
 - **Klip puanı**: olaylar, ses tepeleri ve hareket yoğunluğuna göre; kütüphanede "Günün en iyi 5 klibi".
 - **Ek oyunlar**: VALORANT, Apex, Fortnite, Overwatch 2, R6 ve BF6 için bir kez öğretilen öldürme algılayıcıları; tetikleyici paketlerini dışa/içe aktarma.
 - **Discord durumu** (Rich Presence), **eski klipleri gece sıkıştırma** (AV1/HEVC), **çökme kurtarma** (yarıda kalan oturum bir sonraki açılışta geri gelir), **otomatik güncelleme**.
+- **2.6.0 (Medal / Outplayed eşitliği)**: ayrı oyun/Discord/mikrofon izleri, albümler, Son Silinenler, “Yer aç” penceresi, yedekle & geri yükle, taşınan dosyaları yeniden bulma, Full Match + Supercut + uzun kaydı maçlara bölme, maç zaman çizelgesi, oyun içi pano, editörde öğeler (chroma, şekil, GIF, sticker), VFX paneli, geçiş ve ses kütüphaneleri, kayıt (mikrofon/kamera/ekran), gelişmiş altyazı. Ayrıntılar: [docs/SURUM_2.6.0.md](docs/SURUM_2.6.0.md).
 - Varsayılan olarak oyunun bulunduğu monitör kaydedilir. Ayarlar → Gelişmiş → "Force Window Capture" ile yalnızca oyun penceresi kaydedilir (Discord/Steam bildirimleri kadraja girmez).
 
 ## Çalıştırma
@@ -58,9 +59,15 @@ Kısayollar (Ayarlar → Capture Hotkeys, `Alt+F10` gibi birleşimler de olur): 
 
 ## Test
 
-```bash
-cd src-tauri
-AXT_LIVE_TEST=<geçici klasör> cargo test --lib live_tests -- --nocapture
-```
+Ayrıntılı liste: [docs/TEST_LISTESI.md](docs/TEST_LISTESI.md).
 
-Gerçek ekran ve sesle tampon → klip → oturum → ekran görüntüsü akışını uçtan uca dener.
+- `scripts\kontrol.bat` — `npm run build` ve tüm Rust birim testleri (`scripts\kontrol.log`).
+- `scripts\canli-test.bat` — gerçek ekran/ses ve gerçek dosyalarla uçtan uca testler: tampon → klip → oturum, bağlı klasör/yedek disk, editör ses miksi ve dönüştürme, Supercut / Son Silinenler / yeniden bağlama / maçlara bölme / yedekleme, üretilen videoların ffprobe özeti (`scripts\canli.log`).
+- Uygulama içinde: Ayarlar → Hakkında → **Önizleme performans testi** (1080p, 5 katman + 3 efekt, hedef 60 FPS) ve **Ses yükü testi** (4 iz, hedef < %10 işlemci).
+
+Tek tek çalıştırmak için (src-tauri içinde):
+
+```bash
+AXT_LIVE_TEST=<geçici klasör> cargo test --lib replay_clip_and_session_end_to_end -- --nocapture
+AXT_LIVE_TEST3=<geçici klasör> AXT_SAMPLE_CLIP=<çok izli mp4> cargo test --lib phase_m_features_end_to_end -- --nocapture
+```

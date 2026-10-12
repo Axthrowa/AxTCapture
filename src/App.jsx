@@ -9,6 +9,11 @@ import SettingsView from './pages/SettingsView';
 import GamesView from './pages/GamesView';
 import FullSessionView from './pages/FullSessionView';
 import Editor from './editor/Editor';
+import AlbumsView from './shell/AlbumsView';
+import FreeUpSpace from './shell/FreeUpSpace';
+import TrashGrid from './shell/TrashGrid';
+import { relinkFlow } from './pages/settings/MedalExtras';
+import { HardDrive } from 'lucide-react';
 import { desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
 import { installZoomKeys } from './lib/uiScale';
@@ -30,9 +35,21 @@ export default function App() {
   const [libTab, setLibTab] = useState('all'); // all | me | drafts
   const [meNames, setMeNames] = useState([]);
   const [drafts, setDrafts] = useState([]);
+  const [freeUp, setFreeUp] = useState(false);
+  const [trashCount, setTrashCount] = useState(undefined);
+  const trashDays = config?.clipOptions?.trashDays ?? 3;
+  const [storage, setStorage] = useState(null);
+  // FAZ K9 · Depolama uyarısı: sınıra %90 yaklaşınca ya da disk boşu yedek eşiğinin altına inince
+  useEffect(() => {
+    const load = () => desktop.storage().then(setStorage).catch(() => {});
+    load();
+    const timer = setInterval(load, 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const storageWarn = storage && ((storage.limitBytes && storage.bytes / storage.limitBytes > 0.9) || (storage.freeBytes && storage.minFreeBytes && storage.freeBytes < storage.minFreeBytes * 1.5));
   const [editorOpen, setEditorOpen] = useState({ key: 'editor' }); // { clip?, layout?, projectId? }
   const notifyRef = useRef(true);
-  notifyRef.current = config?.clipOptions?.notifyClips !== false;
+  notifyRef.current = config?.clipOptions?.notifyClips !== false && !config?.clipOptions?.streamerMode;
 
   const fetchData = async () => {
     try {
@@ -76,6 +93,8 @@ export default function App() {
   useEffect(() => {
     fetchData();
     const poll = setInterval(async () => {
+      // Pencere gizliyken (tepsi / simge durumu) yoklama yapılmaz.
+      if (document.hidden) return;
       try {
         const [statusRes, sessionRes] = await Promise.all([
           fetch('/api/status').then(r => r.json()),
@@ -114,8 +133,15 @@ export default function App() {
     // Kısayollar (F7/F8/F9…) Rust tarafında global olarak kayıtlı; burada ayrıca dinlenmez,
     // yoksa uygulama odaktayken aynı tuş iki kez klip alır.
 
+    // Pencere öne gelince klasörden silinen dosyalar hemen kütüphaneden düşsün (değiştiyse liste yenilenir).
+    const syncLibrary = () => { if (!document.hidden) desktop.syncLibrary().catch(() => {}); };
+    window.addEventListener('focus', syncLibrary);
+    document.addEventListener('visibilitychange', syncLibrary);
+
     return () => {
       clearInterval(poll);
+      window.removeEventListener('focus', syncLibrary);
+      document.removeEventListener('visibilitychange', syncLibrary);
       ws.close();
     };
   }, []);
@@ -200,7 +226,7 @@ export default function App() {
     }
   };
 
-  const handleSaveConfig = async (newConfig) => {
+  const handleSaveConfig = async (newConfig, { silent = false } = {}) => {
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
@@ -210,7 +236,7 @@ export default function App() {
       const data = await res.json();
       if (data.error) return showNotification(data.error);
       setConfig(data);
-      showNotification('✓ Ayarlar kaydedildi.');
+      if (!silent) showNotification('✓ Ayarlar kaydedildi.');
     } catch (e) {
       console.error('[App] Save config error:', e.message);
     }
@@ -249,21 +275,26 @@ export default function App() {
   const libraryClips = clips.filter(c => c.kind !== 'session');
   const sessionClips = clips.filter(c => c.kind === 'session');
   const lowerMe = meNames.map((n) => n.toLowerCase());
+  // Medal "Auto Clips": olayla (öldürme, gol, galibiyet…) kendiliğinden alınan klipler
+  const MANUAL_TYPES = new Set(['manual', 'replay', 'clip', 'session', 'edit', 'trim', 'screenshot', 'import', 'obs', 'montage', '']);
+  const autoClips = libraryClips.filter((c) => !MANUAL_TYPES.has(String(c.eventType || '').toLowerCase()));
   const myClips = libraryClips.filter((c) => (c.people || []).some((n) => lowerMe.includes(String(n).toLowerCase())));
 
   // Toplu işlemler
   const bulk = (withMontage) => ({
     remove: async (ids) => {
       for (const id of ids) await handleDeleteClip(id);
-      showNotification(`${ids.length} klip silindi`);
+      showNotification(trashDays ? `${ids.length} klip Son Silinenler'e taşındı (${trashDays} gün geri yüklenebilir)` : `${ids.length} klip silindi`);
+      setTrashCount(undefined);
     },
+    deleteNote: trashDays ? `Klipler ${trashDays} gün Son Silinenler'de bekler, geri yüklenebilir.` : 'Bu işlem geri alınamaz.',
     album: async (ids, name) => {
       for (const id of ids) {
         const clip = allItems.find((c) => c.id === id);
         if (!clip || (clip.albums || []).includes(name)) continue;
         try {
-          const raw = await desktop.updateClip(id, { albums: [...(clip.albums || []), name] });
-          replaceClip({ ...clip, albums: raw.albums || [] });
+          await desktop.albumAdd(name, [id]);
+          replaceClip({ ...clip, albums: [...(clip.albums || []), name] });
         } catch (e) {
           showNotification(String(e));
         }
@@ -306,7 +337,7 @@ export default function App() {
       />
 
       <div className="flex-1 flex overflow-hidden">
-        <Rail activeTab={activeTab} onSelectTab={goTab} />
+        <Rail activeTab={activeTab} onSelectTab={goTab} onStorage={() => setFreeUp(true)} />
 
         <main className="flex-1 overflow-y-auto bg-[#111113] relative pb-8 rounded-tl-xl">
           {status?.message && (
@@ -325,23 +356,70 @@ export default function App() {
           {activeTab === 'library' && (
             <ClipLibrary
               key={libTab}
-              clips={libTab === 'me' ? myClips : libraryClips}
+              clips={libTab === 'me' ? myClips : libTab === 'auto' ? autoClips : libraryClips}
               search={search}
-              onOpen={openViewer(libTab === 'me' ? myClips : libraryClips)}
+              onOpen={openViewer(libTab === 'me' ? myClips : libTab === 'auto' ? autoClips : libraryClips)}
               onFavorite={toggleFavorite}
               tabs={[
                 { id: 'all', label: 'Klipler', count: libraryClips.length },
+                { id: 'auto', label: 'Otomatik klipler', count: autoClips.length },
                 { id: 'me', label: 'Bulunduğum klipler', count: myClips.length },
                 { id: 'drafts', label: 'Taslaklar', count: libTab === 'drafts' ? drafts.length : undefined },
+                { id: 'trash', label: 'Son Silinenler', count: trashCount || undefined },
               ]}
               activeTab={libTab}
               onTab={setLibTab}
+              toolbar={(
+                <button onClick={() => setFreeUp(true)} className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] ${storageWarn ? 'bg-red-500/15 text-red-200' : 'bg-white/5 text-white/70 hover:text-white'}`} title="Depolama analizi ve temizlik">
+                  <HardDrive className="w-3.5 h-3.5" /> Yer aç
+                </button>
+              )}
+              notice={['drafts', 'trash'].includes(libTab) ? null : storageWarn ? (
+                <div className="mx-6 mb-3 flex items-center gap-3 rounded-xl border border-red-400/20 bg-red-400/5 px-4 py-2.5 text-[12px] text-red-100/90">
+                  <HardDrive className="w-4 h-4 shrink-0" />
+                  <span className="flex-1">{storage.limitBytes && storage.bytes / storage.limitBytes > 0.9 ? 'Depolama sınırına yaklaştın; sınır aşılınca en eski klipler silinir.' : 'Kayıt diskinde yer azalıyor.'} Editör önbelleğini temizleyebilir ya da sınırı değiştirebilirsin.</span>
+                  <button onClick={() => setFreeUp(true)} className="shrink-0 h-7 px-3 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-white">Yer aç</button>
+                </div>
+              ) : libraryClips.some((c) => c.missing) ? (
+                <div className="mx-6 mb-3 flex items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-2.5 text-[12px] text-amber-100/90">
+                  <span className="flex-1">{libraryClips.filter((c) => c.missing).length} klibin dosyası diskte bulunamadı (silinmiş ya da taşınmış). Kayıtlar kartlarda “Dosya bulunamadı” olarak görünür.</span>
+                  <button
+                    onClick={async () => {
+                      try {
+                        const msg = await relinkFlow();
+                        if (msg) showNotification(msg);
+                        fetchData();
+                      } catch (e) {
+                        showNotification(String(e));
+                      }
+                    }}
+                    className="shrink-0 h-7 px-3 rounded-lg bg-[#c6f432] text-black font-bold"
+                    title="Taşıdığın klasörü seç; dosyalar parmak izi ve adla eşleştirilir"
+                  >
+                    Yeniden bul…
+                  </button>
+                  <button
+                    onClick={async () => {
+                      const ids = libraryClips.filter((c) => c.missing).map((c) => c.id);
+                      for (const id of ids) await handleDeleteClip(id);
+                      showNotification(`${ids.length} kayıt kütüphaneden kaldırıldı`);
+                    }}
+                    className="shrink-0 h-7 px-3 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-white"
+                  >
+                    Kayıtları kaldır
+                  </button>
+                </div>
+              ) : null}
               bulk={bulk(true)}
-              empty={libTab === 'me'
+              empty={libTab === 'auto'
+                ? 'Henüz otomatik klip yok. Ayarlar → Otomatik klip bölümünde desteklenen oyunları ve olayları aç.'
+                : libTab === 'me'
                 ? `Etiketlendiğin klip yok. Bir klipte “Kişi etiketle” ile kendi adını (${meNames.join(', ') || 'Steam adın'}) ekleyebilirsin.`
                 : undefined}
             >
-              {libTab === 'drafts' && (
+              {libTab === 'trash' ? (
+                <TrashGrid days={trashDays} notify={showNotification} onChanged={fetchData} onCount={setTrashCount} />
+              ) : libTab === 'drafts' && (
                 <DraftGrid
                   drafts={drafts}
                   onOpen={(draft) => openEditor({ projectId: draft.id })}
@@ -353,6 +431,17 @@ export default function App() {
                 />
               )}
             </ClipLibrary>
+          )}
+
+          {activeTab === 'albums' && (
+            <AlbumsView
+              clips={libraryClips}
+              meNames={meNames}
+              onOpen={openViewer}
+              onMontage={(ids) => openEditor({ montageIds: ids })}
+              notify={showNotification}
+              onChanged={fetchData}
+            />
           )}
 
           {activeTab === 'screenshots' && (
@@ -369,7 +458,7 @@ export default function App() {
 
           {activeTab === 'session' && (
             <>
-              <ClipLibrary
+              {sessionClips.length > 0 && <ClipLibrary
                 title="Uzun kayıtlar"
                 clips={sessionClips}
                 search={search}
@@ -377,7 +466,7 @@ export default function App() {
                 onFavorite={toggleFavorite}
                 bulk={bulk(false)}
                 empty="Henüz uzun kayıt yok. Üst çubuktaki “Uzun kayıt” ile başlat."
-              />
+              />}
               <FullSessionView activeGame={status?.activeGame} />
             </>
           )}
@@ -409,6 +498,10 @@ export default function App() {
           {activeTab === 'matches' && (
             <MatchesView
               matches={matches}
+              clips={libraryClips}
+              notify={showNotification}
+              onOpenEvent={(e) => setViewer({ ids: [e.clip.id], index: 0, startAt: e.seek || 0 })}
+              onSupercutDone={() => fetchData()}
               onDeleteMatch={async (id) => {
                 await fetch(`/api/matches/${id}`, { method: 'DELETE' });
                 setMatches((prev) => prev.filter((match) => match.id !== id));
@@ -428,7 +521,7 @@ export default function App() {
           )}
 
           {activeTab === 'games' && (
-            <GamesView activeGame={status?.activeGame} />
+            <GamesView activeGame={status?.activeGame} hotkeys={config?.clipOptions} />
           )}
 
           {activeTab === 'settings' && (
@@ -436,6 +529,7 @@ export default function App() {
               config={config}
               gpu={gpu}
               onSaveConfig={handleSaveConfig}
+              onFreeUp={() => setFreeUp(true)}
             />
           )}
         </main>
@@ -446,12 +540,24 @@ export default function App() {
           clip={viewerClip}
           index={viewer.index}
           total={viewer.ids.length}
+          startAt={viewer.startAt}
           onClose={() => setViewer(null)}
           onNavigate={navigate}
           onDelete={deleteFromViewer}
           onChanged={replaceClip}
           onNotify={showNotification}
           onOpenEditor={(clip, opts = {}) => openEditor({ clip, layout: opts.layout })}
+        />
+      )}
+      {freeUp && (
+        <FreeUpSpace
+          onClose={() => setFreeUp(false)}
+          onLibrary={() => goTab('library')}
+          notify={showNotification}
+          onChanged={() => {
+            fetchData();
+            desktop.storage().then(setStorage).catch(() => {});
+          }}
         />
       )}
     </div>

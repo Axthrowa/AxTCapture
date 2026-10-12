@@ -1,17 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Save, Settings as SettingsIcon, Plus, X } from 'lucide-react';
 import { call } from '../lib/desktop';
 import { GameProfilesPanel, AudioMixPanel, WebcamPanel, StoragePanel } from './settings/RecorderExtras';
+import AutoClipPanel from './settings/AutoClipPanel';
 import ScreenTriggersPanel from './settings/ScreenTriggers';
 import SharePanel from './settings/SharePanel';
 import CompetitivePanel from './settings/CompetitivePanel';
 import AppearancePanel from './settings/AppearancePanel';
+import AboutPanel from './settings/AboutPanel';
+import { PerfPanel, MicPanel, StorageLimitRow, CustomGamesRows, BackupRows } from './settings/MedalExtras';
 
-// Kalite hazırları: çözünürlük, FPS, bit hızı (Mbps).
+// Kalite hazırları: çözünürlük, FPS, en yüksek bit hızı (Mbps) ve sabit kalite (CQ).
+// CQ değerleri Rust tarafındaki `UserSettings::quality_cq` ile aynı olmalı.
 const QUALITY_PRESETS = [
-  { id: 'low', label: 'Düşük', hint: '360p · 30 FPS · 3 Mbps', resolution: '640x360', fps: 30, mbps: 3 },
-  { id: 'standard', label: 'Standart', hint: '720p · 60 FPS · 10 Mbps', resolution: '1280x720', fps: 60, mbps: 10 },
-  { id: 'high', label: 'Yüksek', hint: '1080p · 60 FPS · 20 Mbps', resolution: '1920x1080', fps: 60, mbps: 20 },
+  { id: 'low', label: 'Düşük', hint: '360p · 30 FPS · en küçük dosya', resolution: '640x360', fps: 30, mbps: 3, cq: 30 },
+  { id: 'standard', label: 'Standart', hint: '720p · 60 FPS · küçük dosya', resolution: '1280x720', fps: 60, mbps: 8, cq: 28 },
+  { id: 'balanced', label: 'Dengeli', hint: '1080p · 60 FPS · küçük ve net', resolution: '1920x1080', fps: 60, mbps: 12, cq: 28 },
+  { id: 'high', label: 'Yüksek', hint: '1080p · 60 FPS · en net', resolution: '1920x1080', fps: 60, mbps: 20, cq: 26 },
   { id: 'custom', label: 'Özel', hint: '2160p\'ye kadar, 144 FPS, 100 Mbps', resolution: null },
 ];
 const RESOLUTIONS = [
@@ -21,25 +26,26 @@ const CLIP_LENGTHS = [15, 30, 60, 120, 300];
 
 const NAV = [
   ['Kayıt', [
-    ['hotkeys', 'Capture Hotkeys'],
-    ['recorder', 'Recorder Settings'],
-    ['quality', 'Quality'],
-    ['audio', 'Audio'],
+    ['hotkeys', 'Kısayollar'],
+    ['recorder', 'Kayıt ayarları'],
+    ['quality', 'Kalite'],
+    ['audio', 'Ses'],
     ['webcam', 'Kamera'],
-    ['overlays', 'Video Overlays'],
-    ['screen', 'Screen Recording'],
+    ['overlays', 'Video katmanları'],
+    ['screen', 'Ekran kaydı'],
     ['custom', 'Oyun Ayarları'],
-    ['autoclip', 'Auto Clipping'],
+    ['autoclip', 'Otomatik klip'],
     ['people', 'Kişiler & Etiketleme']
   ]],
   ['Uygulama', [
     ['appearance', 'Görünüm'],
     ['share', 'Paylaşım'],
     ['sounds', 'Bildirim sesleri'],
-    ['overlay', 'Overlay'],
-    ['notify', 'Notifications'],
-    ['windows', 'Windows OS Settings'],
-    ['advanced', 'Advanced']
+    ['overlay', 'Oyun içi kaplama'],
+    ['notify', 'Bildirimler'],
+    ['windows', 'Windows ayarları'],
+    ['advanced', 'Gelişmiş'],
+    ['about', 'Hakkında']
   ]]
 ];
 
@@ -63,15 +69,20 @@ function Row({ title, text, children }) {
   );
 }
 
+// Medal düzeni: tüm aç/kapa ayarları anahtar (switch) görünümünde
 function Check({ checked, onChange, disabled }) {
+  const on = !!checked;
   return (
-    <input
-      type="checkbox"
-      checked={!!checked}
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
       disabled={disabled}
-      onChange={(e) => onChange(e.target.checked)}
-      className="h-4 w-4 rounded border-slate-700 bg-slate-950"
-    />
+      onClick={() => onChange(!on)}
+      className={`relative inline-block h-5 w-9 shrink-0 rounded-full align-middle transition disabled:opacity-40 ${on ? 'bg-[#c6f432]' : 'bg-white/15 hover:bg-white/20'}`}
+    >
+      <span className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${on ? 'left-[18px] bg-[#0b0b0d]' : 'left-0.5 bg-white/75'}`} />
+    </button>
   );
 }
 
@@ -80,7 +91,7 @@ function Select({ value, onChange, options }) {
     <select
       value={String(value)}
       onChange={(e) => onChange(e.target.value)}
-      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+      className="max-w-[320px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white outline-none focus:border-[#c6f432]/60"
     >
       {options.map((option) => (
         <option key={option.value} value={String(option.value)}>{option.label}</option>
@@ -175,9 +186,8 @@ function UpdateRow({ url, onUrl }) {
   );
 }
 
-export default function SettingsView({ config, gpu, onSaveConfig }) {
+export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
   const [section, setSection] = useState('hotkeys');
-  const [saving, setSaving] = useState(false);
   const [monitors, setMonitors] = useState([]);
   const [gameProcess, setGameProcess] = useState('');
   const [gameName, setGameName] = useState('');
@@ -341,17 +351,36 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
   }));
   const applyPreset = (preset) => {
     setOpt({ qualityPreset: preset.id });
-    if (preset.resolution) setVideo({ resolution: preset.resolution, fps: preset.fps, bitrate: `${preset.mbps}M` });
+    if (preset.resolution) setVideo({ resolution: preset.resolution, fps: preset.fps, bitrate: `${preset.mbps}M`, cq: preset.cq });
   };
   const clipHotkeys = Array.isArray(opt.clipHotkeys) ? opt.clipHotkeys : [];
   const setClipHotkey = (index, patch) => setOpt({ clipHotkeys: clipHotkeys.map((h, i) => (i === index ? { ...h, ...patch } : h)) });
   const bufferSeconds = Number(formData.buffer.durationSeconds || 60);
 
-  const save = async () => {
-    setSaving(true);
-    await onSaveConfig(formData);
-    setTimeout(() => setSaving(false), 600);
+  // Otomatik kaydetme: değişiklikten 0,7 sn sonra sessizce kaydedilir; sayfadan çıkarken bekleyen değişiklik yazılır.
+  const [saveState, setSaveState] = useState('saved'); // saved | dirty | saving
+  const firstRender = useRef(true);
+  const pending = useRef(null);
+  const saveNow = async (data, silent = true) => {
+    pending.current = null;
+    setSaveState('saving');
+    await onSaveConfig(data, { silent });
+    setSaveState('saved');
   };
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return undefined;
+    }
+    pending.current = formData;
+    setSaveState('dirty');
+    const t = setTimeout(() => saveNow(formData), 700);
+    return () => clearTimeout(t);
+  }, [formData]);
+  useEffect(() => () => {
+    if (pending.current) onSaveConfig(pending.current, { silent: true });
+  }, []);
+  const save = () => saveNow(formData, false);
 
   const addGame = async () => {
     if (!gameProcess.trim()) return;
@@ -361,6 +390,9 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ process, name: gameName.trim() || process })
     });
+    // Ayarlar sayfası kaydedilince eski listeyle ezilmesin diye yerel kopyaya da ekle.
+    const list = Array.isArray(opt.extraGames) ? opt.extraGames : [];
+    if (!list.some((g) => g.process.toLowerCase() === process.toLowerCase())) setOpt({ extraGames: [...list, { process, name: gameName.trim() || process }] });
     setGameProcess('');
     setGameName('');
   };
@@ -370,7 +402,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
       <aside className="w-60 shrink-0">
         <div className="mb-4 flex items-center gap-2 text-white">
           <SettingsIcon className="h-5 w-5 text-indigo-400" />
-          <span className="text-lg font-bold">Settings</span>
+          <span className="text-lg font-bold">Ayarlar</span>
         </div>
         {NAV.map(([group, items]) => (
           <div key={group} className="mb-4">
@@ -388,24 +420,24 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
         ))}
         <button onClick={save} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white">
           <Save className="h-4 w-4" />
-          {saving ? 'Kaydedildi' : 'Ayarları Kaydet'}
+          {saveState === 'saving' ? 'Kaydediliyor…' : saveState === 'dirty' ? 'Kaydet' : 'Kaydedildi ✓'}
         </button>
       </aside>
 
       <section className="min-w-0 flex-1 rounded-2xl border border-slate-800 bg-slate-900/70 px-6">
         {section === 'hotkeys' && (
           <>
-            <PageTitle title="Capture Hotkeys" text="Customize hotkeys for clipping, recording, screenshots, bookmarks, and voice clipping." />
-            <Row title="Clip Hotkey" text="Saves the recent moment.">
+            <PageTitle title="Kısayollar" text="Klip, kayıt, ekran görüntüsü, yer imi ve sesli klip kısayollarını ayarla." />
+            <Row title="Klip kısayolu" text="Son anı kaydeder.">
               <Select value={opt.clipHotkey} onChange={(clipHotkey) => setOpt({ clipHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
-            <Row title="Screenshot Hotkey">
+            <Row title="Ekran görüntüsü kısayolu">
               <Select value={opt.shotHotkey} onChange={(shotHotkey) => setOpt({ shotHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
-            <Row title="Session Hotkey" text="Starts or stops a full recording.">
+            <Row title="Uzun kayıt kısayolu" text="Uzun kaydı başlatır ya da durdurur.">
               <Select value={opt.sessionHotkey} onChange={(sessionHotkey) => setOpt({ sessionHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
-            <Row title="Bookmark Hotkey">
+            <Row title="Yer imi kısayolu">
               <Select value={opt.markHotkey} onChange={(markHotkey) => setOpt({ markHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
             <Row title="Klip süresi kısayolları" text="Her kısayol farklı uzunlukta klip kaydeder (ör. Alt+F8 → 2 dk). Süre tampondan uzunsa tampon süresi kadar kaydedilir.">
@@ -467,45 +499,52 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'recorder' && (
           <>
-            <PageTitle title="Recorder Settings" text="Determine how you want the app to capture your gameplay." />
-            <Row title="Recording Mode" text="Clips keeps a replay buffer. Full Session records until you stop.">
-              <Select value={opt.recordingMode} onChange={(recordingMode) => setOpt({ recordingMode })} options={[{ value: 'clips', label: 'Clips' }, { value: 'session', label: 'Full Session' }]} />
+            <PageTitle title="Kayıt ayarları" text="Oyununun nasıl kaydedileceğini belirle." />
+            <Row title="Klip almayı aç (Capture Clips)" text="Kapalıyken anlık tekrar tamponu tutulmaz, kısayollar ve otomatik klipler çalışmaz. Uzun kayıt ve ekran görüntüsü yine kullanılabilir.">
+              <Check checked={opt.autoBuffer !== false} onChange={(autoBuffer) => setOpt({ autoBuffer })} />
+            </Row>
+            <Row title="Oyun oturumunun tamamını kaydet" text="Oyun açılınca uzun kayıt kendiliğinden başlar, oyun kapanınca biter ve kütüphaneye eklenir. Anlık tekrar ve klipler bu sırada da çalışır. Oyun ayarında “Klipler” seçili oyunlarda devreye girmez.">
+              <Check checked={!!opt.autoSession} onChange={(autoSession) => setOpt({ autoSession })} />
+            </Row>
+            <Row title="Kayıt modu" text="Klipler: anlık tekrar tamponu tutulur. Uzun kayıt: sen durdurana kadar kaydeder.">
+              <Select value={opt.recordingMode} onChange={(recordingMode) => setOpt({ recordingMode })} options={[{ value: 'clips', label: 'Klipler (anlık tekrar)' }, { value: 'session', label: 'Uzun kayıt' }]} />
             </Row>
             <Row title="Oyun yokken de kaydet" text="Açıksa uygulama açılınca masaüstü kaydedilir ve oyun açılınca oyuna geçilir. Kapalıysa anlık tekrar yalnızca bir oyun açıkken çalışır.">
               <Check checked={opt.captureWithoutGame !== false} onChange={(captureWithoutGame) => setOpt({ captureWithoutGame })} />
             </Row>
-            <Row title="Automatic Game Switching" text="Follow the game window that comes to the front.">
+            <Row title="Otomatik oyun değiştirme" text="Öne gelen oyun penceresine kendiliğinden geçer.">
               <Check checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
             </Row>
-            <Row title="Enable Screenshots" text="Enable capturing screenshots with your configured hotkey.">
+            <Row title="Ekran görüntüleri" text="Ayarlı kısayolla ekran görüntüsü almayı açar.">
               <Check checked={opt.screenshotsEnabled} onChange={(screenshotsEnabled) => setOpt({ screenshotsEnabled })} />
             </Row>
-            <Row title="Replay Buffer" text="How many seconds stay available before a clip is saved.">
+            <Row title="Anlık tekrar tamponu" text="Klip alınmadan önce geriye dönük kaç saniye saklansın.">
               <Select value={String(formData.buffer.durationSeconds)} onChange={(value) => setFormData({ ...formData, buffer: { ...formData.buffer, durationSeconds: Number(value) } })} options={[30, 45, 60, 90, 120].map((value) => ({ value, label: `${value} s` }))} />
             </Row>
-            <Row title="Clip Length">
+            <Row title="Klip süresi">
               <Select value={String(opt.clipSeconds)} onChange={(value) => setOpt({ clipSeconds: Number(value) })} options={[15, 30, 45, 60, 120].map((value) => ({ value, label: `${value} s` }))} />
             </Row>
-            <Row title="Pre-roll / Post-roll" text="Seconds kept before and after an automatic event.">
+            <Row title="Olay öncesi / sonrası" text="Otomatik olaydan önce ve sonra kaç saniye alınsın.">
               <div className="flex gap-2">
                 <input type="number" value={formData.buffer.preRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, preRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
                 <input type="number" value={formData.buffer.postRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, postRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
               </div>
             </Row>
-            <Row title="Add New Game" text="Playing a game that was not detected? Add its exe.">
+            <Row title="Yeni oyun ekle" text="Algılanmayan bir oyun mu oynuyorsun? .exe adını ekle.">
               <div className="flex gap-2">
                 <input value={gameProcess} onChange={(e) => setGameProcess(e.target.value)} placeholder="game.exe" className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
                 <input value={gameName} onChange={(e) => setGameName(e.target.value)} placeholder="Ad" className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-                <button onClick={addGame} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Add Game</button>
+                <button onClick={addGame} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Ekle</button>
               </div>
             </Row>
+            <CustomGamesRows opt={opt} setOpt={setOpt} />
           </>
         )}
 
         {section === 'quality' && (
           <>
             <PageTitle title="Kalite" text="Kayıt çözünürlüğü, kare hızı, bit hızı ve kodlayıcı. Değişiklik kaydedilince anlık tekrar yeni ayarla yeniden başlar." />
-            <div className="grid grid-cols-4 gap-3 py-4 border-b border-slate-800">
+            <div className="grid grid-cols-5 gap-3 py-4 border-b border-slate-800">
               {QUALITY_PRESETS.map((preset) => {
                 const active = (opt.qualityPreset || 'custom') === preset.id;
                 return (
@@ -528,14 +567,14 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 <Row title="Kare hızı">
                   <Select value={String(formData.video.fps)} onChange={(value) => setVideo({ fps: Number(value) })} options={[24, 30, 60, 120, 144].map((value) => ({ value, label: `${value} FPS` }))} />
                 </Row>
-                <Row title="Bit hızı" text="Yüksek bit hızı daha net ama daha büyük dosya demektir.">
+                <Row title="En yüksek bit hızı" text="NVIDIA kodlayıcıda kayıt sabit kalitede yapılır; bu değer yalnızca üst sınırdır. Sakin sahneler çok daha az yer kaplar, hızlı sahnelerde bu sınıra kadar çıkar.">
                   <div className="flex items-center gap-3">
                     <input type="range" min="3" max="100" value={mbps} onChange={(e) => setVideo({ bitrate: `${e.target.value}M` })} className="w-48 accent-indigo-500" />
                     <span className="w-16 text-right font-mono text-xs text-indigo-300">{mbps} Mbps</span>
                   </div>
                 </Row>
-                <Row title="Kayıt kalitesi (CQ)" text="Düşük değer daha keskin ve daha büyük dosya.">
-                  <Select value={String(formData.session.cq || 23)} onChange={(value) => setVideo({ cq: Number(value) })} options={[18, 20, 23, 26, 30].map((value) => ({ value, label: `CQ ${value}` }))} />
+                <Row title="Kayıt kalitesi (CQ)" text="Dosya boyutunu asıl bu belirler. Düşük değer daha keskin ama daha büyük dosya, yüksek değer daha küçük dosya. Hareketli oyunlarda 23 ve altı çoğu zaman bit hızı sınırına dayanır; o zaman kaliteyi sınır belirler.">
+                  <Select value={String(formData.session.cq || 23)} onChange={(value) => setVideo({ cq: Number(value) })} options={[[18, 'en net, çok büyük'], [20, 'çok yüksek'], [23, 'yüksek, büyük'], [26, 'yüksek'], [28, 'dengeli'], [30, 'küçük dosya'], [33, 'çok küçük'], [36, 'en küçük']].map(([value, note]) => ({ value, label: `CQ ${value} · ${note}` }))} />
                 </Row>
               </>
             )}
@@ -561,26 +600,28 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 options={[{ value: -1, label: 'Otomatik' }, ...gpus.map((name, index) => ({ value: index, label: `${index + 1}. ${name}` }))]}
               />
             </Row>
+            <PerfPanel resolution={formData.video.resolution} fps={formData.video.fps} mbps={mbps} encoder={formData.video.encoder} />
           </>
         )}
 
         {section === 'audio' && (
           <>
-            <PageTitle title="Audio" text="Seçilen kaynaklar ayrı ses izi olarak kayda yazılır. Oyun ve Discord kendi işlemlerinin sesidir. Masaüstü, hoparlördeki diğer sestir." />
-            <Row title="Game Audio" text="Yalnızca açık olan oyunun sesi."><Check checked={opt.audioGame !== false} onChange={(audioGame) => setOpt({ audioGame })} /></Row>
-            <Row title="Desktop Audio" text="Oyun işlemi dışında hoparlörden gelen masaüstü sesi."><Check checked={opt.audioDesktop} onChange={(audioDesktop) => setOpt({ audioDesktop })} /></Row>
+            <PageTitle title="Ses" text="Seçilen kaynaklar ayrı ses izi olarak kayda yazılır. Oyun ve Discord kendi işlemlerinin sesidir. Masaüstü, hoparlördeki diğer sestir." />
+            <Row title="Oyun sesi" text="Yalnızca açık olan oyunun sesi."><Check checked={opt.audioGame !== false} onChange={(audioGame) => setOpt({ audioGame })} /></Row>
+            <Row title="Masaüstü sesi" text="Oyun işlemi dışında hoparlörden gelen masaüstü sesi."><Check checked={opt.audioDesktop} onChange={(audioDesktop) => setOpt({ audioDesktop })} /></Row>
             <Row title="Discord" text="Discord.exe sesi ayrı iz olarak."><Check checked={opt.audioDiscord} onChange={(audioDiscord) => setOpt({ audioDiscord })} /></Row>
-            <Row title="Microphone" text="Windows varsayılan mikrofonu."><Check checked={opt.audioMic} onChange={(audioMic) => setOpt({ audioMic })} /></Row>
-            <Row title="Separate Audio Tracks" text="Her kaynak videoda ayrı ses izi olur. Kapalıysa seçilenler tek izde karışır."><Check checked={opt.audioSeparate !== false} onChange={(audioSeparate) => setOpt({ audioSeparate })} /></Row>
-            <Row title="Mic Test" text="İki saniye kaydeder ve geri çalar."><button onClick={() => fetch('/api/mic-test', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Start Test</button></Row>
-            <Row title="Noise Suppression" text="Mikrofon izindeki hışırtıyı ve konuşma aralarındaki oda gürültüsünü bastırır."><Check checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
-            <Row title="Push To Talk" text="Mikrofon yalnızca bu tuş basılıyken kayda girer.">
+            <Row title="Mikrofon" text="Açılınca cihaz seçimi ve giriş seviyesi aşağıda görünür."><Check checked={opt.audioMic} onChange={(audioMic) => setOpt({ audioMic })} /></Row>
+            <Row title="Ayrı ses izleri" text="Her kaynak videoda ayrı ses izi olur. Kapalıysa seçilenler tek izde karışır."><Check checked={opt.audioSeparate !== false} onChange={(audioSeparate) => setOpt({ audioSeparate })} /></Row>
+            {opt.audioMic && <MicPanel opt={opt} setOpt={setOpt} />}
+            <Row title="Mikrofon testi" text="İki saniye kaydeder ve geri çalar."><button onClick={() => fetch('/api/mic-test', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Testi başlat</button></Row>
+            <Row title="Gürültü bastırma" text="Mikrofon izindeki hışırtıyı ve konuşma aralarındaki oda gürültüsünü bastırır."><Check checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
+            <Row title="Bas-konuş" text="Mikrofon yalnızca bu tuş basılıyken kayda girer.">
               <div className="flex items-center gap-2">
                 <Check checked={opt.pushToTalk} onChange={(pushToTalk) => setOpt({ pushToTalk })} />
                 <input value={opt.pttHotkey || 'V'} onChange={(e) => setOpt({ pttHotkey: e.target.value.toUpperCase().slice(0, 6) })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
               </div>
             </Row>
-            <Row title="Mono Audio Input" text="Mikrofon sesi tek kulaktan geliyorsa (XLR / ses kartı tek kanal) iki kulağa da verir."><Check checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
+            <Row title="Tek kanal (mono) mikrofon" text="Mikrofon sesi tek kulaktan geliyorsa (XLR / ses kartı tek kanal) iki kulağa da verir."><Check checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
             <AudioMixPanel opt={opt} setOpt={setOpt} />
           </>
         )}
@@ -609,11 +650,11 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
         {section === 'overlays' && (
           <>
             <PageTitle
-              title="Video & Canlı Overlays"
+              title="Video ve canlı katmanlar"
               text="NohBoard klavye katmanı ve Logitech PRO X2 Superstrike fare katmanı. Basılı tuşlar yüksek kontrastlı beyaz renkte yanar."
             />
             <OverlayPreview opt={opt} setOpt={setOpt} />
-            <Row title="Enable Video Overlays" text="Klavye, fare ve kontrolcü katmanını video kaydına ekler.">
+            <Row title="Video katmanları" text="Klavye, fare ve kontrolcü katmanını video kaydına ekler.">
               <Check checked={opt.overlayInputs} onChange={(overlayInputs) => setOpt({ overlayInputs })} />
             </Row>
             <Row title="Masaüstü Canlı Overlay" text="Oyun oynarken veya masaüstündeyken klavye ve fareyi ekranda şeffaf katmanda canlı gösterir.">
@@ -640,7 +681,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 ]}
               />
             </Row>
-            <Row title="Keyboard" text="NohBoard stili klavye tuşları (1-5, Tab-R, Caps-F, Shift, Ctrl, Space).">
+            <Row title="Klavye" text="NohBoard stili klavye tuşları (1-5, Tab-R, Caps-F, Shift, Ctrl, Space).">
               <div className="flex flex-col gap-2 items-end">
                 <Check checked={opt.overlayKeyboard !== false} onChange={(overlayKeyboard) => setOpt({ overlayKeyboard })} />
                 <div className="flex items-center gap-2 text-[10px] text-slate-400">
@@ -649,7 +690,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 </div>
               </div>
             </Row>
-            <Row title="Mouse" text="Logitech PRO X2 Superstrike: Sol, sağ, tekerlek ve yan tuşlar.">
+            <Row title="Fare" text="Logitech PRO X2 Superstrike: Sol, sağ, tekerlek ve yan tuşlar.">
               <div className="flex flex-col gap-2 items-end">
                 <Check checked={opt.overlayMouse !== false} onChange={(overlayMouse) => setOpt({ overlayMouse })} />
                 <div className="flex items-center gap-2 text-[10px] text-slate-400">
@@ -658,7 +699,7 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 </div>
               </div>
             </Row>
-            <Row title="Controller" text="İlk kontrolcünün tuşları ve sol çubuğu.">
+            <Row title="Kontrolcü" text="İlk kontrolcünün tuşları ve sol çubuğu.">
               <div className="flex flex-col gap-2 items-end">
                 <Check checked={opt.overlayPad !== false} onChange={(overlayPad) => setOpt({ overlayPad })} />
                 <div className="flex items-center gap-2 text-[10px] text-slate-400">
@@ -667,19 +708,19 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 </div>
               </div>
             </Row>
-            <Row title="Enable Author Watermark" text="Draws AxT in a corner of the recorded video.">
+            <Row title="İmza filigranı" text="Kaydedilen videonun bir köşesine AxT yazar.">
               <Check checked={opt.watermark} onChange={(watermark) => setOpt({ watermark })} />
             </Row>
-            <Row title="Watermark Position">
-              <Select value={opt.watermarkPosition} onChange={(watermarkPosition) => setOpt({ watermarkPosition })} options={[{ value: 'top-left', label: 'Top Left' }, { value: 'top-right', label: 'Top Right' }, { value: 'bottom-left', label: 'Bottom Left' }, { value: 'bottom-right', label: 'Bottom Right' }]} />
+            <Row title="Filigran konumu">
+              <Select value={opt.watermarkPosition} onChange={(watermarkPosition) => setOpt({ watermarkPosition })} options={[{ value: 'top-left', label: 'Sol üst' }, { value: 'top-right', label: 'Sağ üst' }, { value: 'bottom-left', label: 'Sol alt' }, { value: 'bottom-right', label: 'Sağ alt' }]} />
             </Row>
           </>
         )}
 
         {section === 'screen' && (
           <>
-            <PageTitle title="Screen Recording" text="Desktop recording on startup, and switching into game recording." />
-            <Row title="Monitor Selection">
+            <PageTitle title="Ekran kaydı" text="Açılışta masaüstü kaydı ve oyun açılınca oyun kaydına geçiş." />
+            <Row title="Monitör seçimi">
               <Select
                 value={formData.capture.monitorId || monitors.find((item) => item.isPrimary)?.id || monitors[0]?.id || ''}
                 onChange={(monitorId) => {
@@ -689,10 +730,10 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 options={monitors.map((item) => ({ value: item.id, label: item.name || `Monitor ${item.index + 1}` }))}
               />
             </Row>
-            <Row title="Screen Recording On App Start">
+            <Row title="Uygulama açılınca ekran kaydı">
               <Check checked={opt.recordOnStart} onChange={(recordOnStart) => setOpt({ recordOnStart })} />
             </Row>
-            <Row title="Switch To Game Recording On Game Launch" text="Starts the selected recording mode when a game is detected.">
+            <Row title="Oyun açılınca oyun kaydına geç" text="Oyun algılanınca seçili kayıt modunu başlatır.">
               <Check checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
             </Row>
           </>
@@ -707,31 +748,34 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'autoclip' && (
           <>
-            <PageTitle title="Auto Clipping" text="Create clips and bookmarks automatically. Automatic clips stay on this PC." />
-            <Row title="Auto Capture Events">
-              <Check checked={formData.autoCapture?.lol?.kill !== false} onChange={(kill) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, kill }, cs2: { ...formData.autoCapture.cs2, kill } } })} />
+            <PageTitle title="Otomatik klip" text="Desteklenen oyunlarda önemli anlar otomatik kaydedilir. Otomatik klipler bu bilgisayarda kalır." />
+            <AutoClipPanel
+              opt={opt}
+              setOpt={setOpt}
+              preRoll={Number(formData.buffer.preRollSeconds || 15)}
+              postRoll={Number(formData.buffer.postRollSeconds || 5)}
+              setRolls={({ pre, post }) => setFormData((prev) => ({ ...prev, buffer: { ...prev.buffer, ...(pre !== undefined ? { preRollSeconds: pre } : {}), ...(post !== undefined ? { postRollSeconds: post } : {}) } }))}
+              onInstallPlugins={async () => {
+                const res = await fetch('/api/cs2/install-cfg', { method: 'POST' }).then((r) => r.json()).catch(() => null);
+                setPluginResult(res?.error || (res?.paths ? `${res.paths.length} dosya yazıldı` : 'Kurulamadı'));
+              }}
+              onTeach={(preset) => setTeach({ ...preset, nonce: Date.now() })}
+            />
+            {pluginResult && <p className="text-right text-[11px] text-slate-400">{pluginResult}</p>}
+            <Row title="Tüm oyunlarda olay türleri" text="Genel anahtarlar: kapatılan tür hiçbir oyunda otomatik klip üretmez (oyun listesindeki seçimlerden önce gelir).">
+              <div className="flex flex-wrap justify-end gap-3 text-xs text-slate-300">
+                <label className="flex items-center gap-1.5"><Check checked={formData.autoCapture?.lol?.kill !== false} onChange={(kill) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, kill }, cs2: { ...formData.autoCapture.cs2, kill } } })} />Öldürme</label>
+                <label className="flex items-center gap-1.5"><Check checked={formData.autoCapture?.lol?.death !== false} onChange={(death) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, death }, cs2: { ...formData.autoCapture.cs2, death } } })} />Ölüm</label>
+                <label className="flex items-center gap-1.5"><Check checked={opt.autoAssist !== false} onChange={(autoAssist) => setOpt({ autoAssist })} />Asist</label>
+                <label className="flex items-center gap-1.5"><Check checked={opt.autoAce !== false} onChange={(autoAce) => setOpt({ autoAce })} />Ace</label>
+                <label className="flex items-center gap-1.5"><Check checked={opt.autoClutch !== false} onChange={(autoClutch) => setOpt({ autoClutch })} />Clutch</label>
+              </div>
             </Row>
-            <Row title="Death"><Check checked={formData.autoCapture?.lol?.death !== false} onChange={(death) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, death }, cs2: { ...formData.autoCapture.cs2, death } } })} /></Row>
-            <Row title="Assist"><Check checked={opt.autoAssist !== false} onChange={(autoAssist) => setOpt({ autoAssist })} /></Row>
-            <Row title="Ace"><Check checked={opt.autoAce !== false} onChange={(autoAce) => setOpt({ autoAce })} /></Row>
-            <Row title="Clutch"><Check checked={opt.autoClutch !== false} onChange={(autoClutch) => setOpt({ autoClutch })} /></Row>
             <Row title="Otomatik klip sesi" text="Otomatik klip kaydedilince kısa bildirim sesi çalsın mı? Tüm sesler: Uygulama → Bildirim sesleri.">
               <Check checked={opt.allowSounds !== false && opt.soundAutoclip !== false} onChange={(on) => setOpt(on ? { soundAutoclip: true, allowSounds: true } : { soundAutoclip: false })} />
             </Row>
             <Row title="Ses vurguları" text="Oyun sesindeki ani yükselmeler ve mikrofonda bağırma, kliplerin zaman çizgisine “olası an” olarak işaretlenir. Mikrofonla otomatik klip için Kısayollar → Voice Clipping'i aç.">
               <Check checked={opt.autoHighlight !== false} onChange={(autoHighlight) => setOpt({ autoHighlight })} />
-            </Row>
-            <Row title="Oyun eklentilerini kur" text="CS2 ve Dota 2 için Game State dosyasını yazar, Rocket League'de resmi Stats API'yi açar (DefaultStatsAPI.ini). Oyun açıksa yeniden başlat. Oyun başına olay seçimi: Oyun Ayarları.">
-              <button
-                onClick={async () => {
-                  const res = await fetch('/api/cs2/install-cfg', { method: 'POST' }).then((r) => r.json()).catch(() => null);
-                  setPluginResult(res?.error || (res?.paths ? `${res.paths.length} dosya yazıldı` : 'Kurulamadı'));
-                }}
-                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
-              >
-                Kur
-              </button>
-              {pluginResult && <p className="mt-1 max-w-[220px] text-right text-[11px] text-slate-400">{pluginResult}</p>}
             </Row>
             <CompetitivePanel opt={opt} setOpt={setOpt} onTeach={(preset) => setTeach({ ...preset, nonce: Date.now() })} />
             <ScreenTriggersPanel opt={opt} setOpt={setOpt} preset={teach} />
@@ -759,7 +803,10 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'sounds' && (
           <>
-            <PageTitle title="Bildirim sesleri" text="Klip, ekran görüntüsü ve kayıt işlemlerinde çalan kısa “bip” sesi. Değişiklikten sonra Ayarları Kaydet'e bas." />
+            <PageTitle title="Bildirim sesleri" text="Klip, ekran görüntüsü ve kayıt işlemlerinde çalan kısa “bip” sesi." />
+            {opt.notifyClips === false && (
+              <p className="my-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Masaüstü bildirimleri kapalı olduğu için bildirim sesleri de çalmaz (Bildirimler sayfası).</p>
+            )}
             <Row title="Tüm bildirim sesleri" text="Kapatırsan uygulama hiçbir durumda ses çalmaz."><Check checked={opt.allowSounds !== false} onChange={(allowSounds) => setOpt({ allowSounds })} /></Row>
             <Row title="Otomatik klip kaydedilince" text="Öldürme, ölüm, asist gibi anlarda alınan otomatik kliplerde."><Check checked={opt.soundAutoclip !== false} onChange={(soundAutoclip) => setOpt({ soundAutoclip })} /></Row>
             <Row title="Kısayolla klip alınca"><Check checked={opt.clipSound !== false} onChange={(clipSound) => setOpt({ clipSound })} /></Row>
@@ -797,28 +844,28 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
 
         {section === 'notify' && (
           <>
-            <PageTitle title="Notifications" text="Desktop notices for clips and game start." />
-            <Row title="Enable Desktop Notifications"><Check checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} /></Row>
-            <Row title="Reminder to Clip" text="Get a reminder to clip when you start a game."><Check checked={opt.remindClip} onChange={(remindClip) => setOpt({ remindClip })} /></Row>
-            <Row title="Clip Finished" text="A clip was saved on this PC."><Check checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} /></Row>
+            <PageTitle title="Bildirimler" text="Klipler ve oyun başlangıcı için masaüstü bildirimleri." />
+            <Row title="Masaüstü bildirimleri" text="Klip kaydedilince oyunun üstünde kısa bildirim ve bildirim sesi. Kapatırsan ikisi de olmaz (hata bildirimleri yine görünür)."><Check checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} /></Row>
+            <Row title="Klip hatırlatıcısı" text="Oyun açıldığında klip almayı hatırlatır."><Check checked={opt.remindClip} onChange={(remindClip) => setOpt({ remindClip })} /></Row>
+            <Row title="Yakalanan olaylar" text="Kill, headshot, ölüm gibi otomatik klip alınan anlarda oyunun üstünde kısa bildirim. Bildirimler hiçbir zaman kayda girmez."><Check checked={opt.notifyEvents !== false} onChange={(notifyEvents) => setOpt({ notifyEvents })} /></Row>
           </>
         )}
 
         {section === 'windows' && (
           <>
-            <PageTitle title="Windows OS Settings" text="How the app interacts with Windows." />
-            <Row title="Automatic Startup" text="Start when the computer starts."><Check checked={opt.launchOnStartup} onChange={(launchOnStartup) => setOpt({ launchOnStartup })} /></Row>
-            <Row title="Start Minimized" text="Start in the background without opening the main window."><Check checked={opt.startMinimized} onChange={(startMinimized) => setOpt({ startMinimized })} /></Row>
-            <Row title="Automatically Focus" text="Show the app when you exit your game."><Check checked={opt.focusOnExit} onChange={(focusOnExit) => setOpt({ focusOnExit })} /></Row>
-            <Row title="Quit on Close" text="Quit when the main window closes instead of staying in the tray."><Check checked={opt.quitOnClose} onChange={(quitOnClose) => setOpt({ quitOnClose })} /></Row>
+            <PageTitle title="Windows ayarları" text="Uygulamanın Windows ile nasıl çalışacağı." />
+            <Row title="Otomatik başlatma" text="Bilgisayar açılınca başlar."><Check checked={opt.launchOnStartup} onChange={(launchOnStartup) => setOpt({ launchOnStartup })} /></Row>
+            <Row title="Küçültülmüş başlat" text="Ana pencereyi açmadan arka planda başlar."><Check checked={opt.startMinimized} onChange={(startMinimized) => setOpt({ startMinimized })} /></Row>
+            <Row title="Otomatik odaklan" text="Oyundan çıkınca uygulamayı öne getirir."><Check checked={opt.focusOnExit} onChange={(focusOnExit) => setOpt({ focusOnExit })} /></Row>
+            <Row title="Kapatınca çık" text="Ana pencere kapanınca tepside kalmak yerine uygulamadan çık."><Check checked={opt.quitOnClose} onChange={(quitOnClose) => setOpt({ quitOnClose })} /></Row>
             <UpdateRow url={opt.updateUrl} onUrl={(updateUrl) => setOpt({ updateUrl })} />
-            <Row title="Disable Windows Game Mode" text="Windows Oyun Modu bazı sistemlerde kayıtta takılmaya yol açar. Kaydedince Windows ayarı değişir; kapatınca geri açılır.">
+            <Row title="Windows Oyun Modu'nu kapat" text="Windows Oyun Modu bazı sistemlerde kayıtta takılmaya yol açar. Kaydedince Windows ayarı değişir; kapatınca geri açılır.">
               <Check checked={opt.disableGameMode} onChange={(disableGameMode) => setOpt({ disableGameMode })} />
             </Row>
-            <Row title="Hardware Accelerated GPU Scheduling (HAGS)" text="Opens the Windows graphics settings page.">
+            <Row title="Donanım hızlandırmalı GPU zamanlaması (HAGS)" text="Windows grafik ayarları sayfasını açar.">
               <button onClick={() => fetch('/api/open-gpu-settings', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Manage GPU Settings</button>
             </Row>
-            <Row title="Always Run as Administrator" text="Yönetici olarak açılan oyunlarda kısayollar ve pencere yakalama ancak yönetici yetkisiyle çalışır. Açılışta Windows onay ister (UAC); bir sonraki açılışta geçerli olur.">
+            <Row title="Her zaman yönetici olarak çalıştır" text="Yönetici olarak açılan oyunlarda kısayollar ve pencere yakalama ancak yönetici yetkisiyle çalışır. Açılışta Windows onay ister (UAC); bir sonraki açılışta geçerli olur.">
               <div className="flex items-center gap-3">
                 <AdminBadge />
                 <Check checked={!!opt.runAsAdmin} onChange={(runAsAdmin) => setOpt({ runAsAdmin })} />
@@ -827,11 +874,18 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
           </>
         )}
 
+        {section === 'about' && (
+          <>
+            <PageTitle title="Hakkında" text="Sürüm, sistem testleri ve lisanslar." />
+            <AboutPanel />
+          </>
+        )}
+
         {section === 'advanced' && (
           <>
-            <PageTitle title="Advanced" text="Recording buffer, cursor, window capture, and storage." />
+            <PageTitle title="Gelişmiş" text="Kayıt tamponu, imleç, pencere yakalama ve depolama." />
             <StoragePanel opt={opt} setOpt={setOpt} />
-            <Row title="Recording Buffer Depolama Türü" text="Tampon kaydın disk önbelleğinde mi (NVMe/SSD) yoksa RAM belleğinde mi tutulacağını belirler.">
+            <Row title="Kayıt tamponu depolama türü" text="Tampon kaydın disk önbelleğinde mi (NVMe/SSD) yoksa RAM belleğinde mi tutulacağını belirler.">
               <Select
                 value={opt.bufferStorageMode || 'disk'}
                 onChange={(bufferStorageMode) => setOpt({ bufferStorageMode })}
@@ -841,22 +895,22 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 ]}
               />
             </Row>
-            <Row title="Advanced Window Capture" text="Capture the game window rectangle instead of the whole monitor.">
+            <Row title="Gelişmiş pencere yakalama" text="Tüm monitör yerine oyun penceresinin alanını kaydeder.">
               <Check checked={opt.advancedWindow} onChange={(advancedWindow) => setOpt({ advancedWindow })} />
             </Row>
-            <Row title="Force Window Capture" text="Only the selected game window is recorded.">
+            <Row title="Yalnızca oyun penceresini kaydet" text="Yalnızca seçili oyun penceresi kaydedilir.">
               <Check checked={opt.forceWindow} onChange={(forceWindow) => setOpt({ forceWindow })} />
             </Row>
             <Row title="HDR Uyumluluğu (HDR to SDR Tone Mapping)" text="Windows'ta HDR açıkken kayıtların soluk ya da patlamış görünmesini önler. Yalnızca HDR açık monitörde devreye girer; ton eşleme işlemcide yapıldığı için biraz CPU kullanır.">
               <Check checked={!!opt.hdrTonemap} onChange={(hdrTonemap) => setOpt({ hdrTonemap })} />
             </Row>
-            <Row title="Show Mouse Cursor" text="Turn this on to show your mouse cursor in your videos.">
+            <Row title="Fare imlecini göster" text="Videolarda fare imleci görünsün.">
               <Check checked={opt.showCursor} onChange={(showCursor) => setOpt({ showCursor })} />
             </Row>
-            <Row title="Video Aspect Ratio">
-              <Select value={opt.aspectMode || 'fit'} onChange={(aspectMode) => setOpt({ aspectMode })} options={[{ value: 'fit', label: 'Fit' }, { value: 'stretch', label: 'Stretch to Fit' }, { value: 'crop', label: 'Crop' }]} />
+            <Row title="Video en-boy oranı">
+              <Select value={opt.aspectMode || 'fit'} onChange={(aspectMode) => setOpt({ aspectMode })} options={[{ value: 'fit', label: 'Sığdır' }, { value: 'stretch', label: 'Uzat' }, { value: 'crop', label: 'Kırp' }]} />
             </Row>
-            <Row title="Automatically Copy Path" text="Copy the saved file path when a clip finishes.">
+            <Row title="Yolu otomatik kopyala" text="Klip kaydedilince dosya yolunu panoya kopyalar.">
               <Check checked={opt.copyOnSave} onChange={(copyOnSave) => setOpt({ copyOnSave })} />
             </Row>
             <Row title="Kayıt Klasörü (Capture Folder)" text="Kliplerin, oturumların ve ekran görüntülerinin saklanacağı ana dizin.">
@@ -883,19 +937,21 @@ export default function SettingsView({ config, gpu, onSaveConfig }) {
                 </button>
               </div>
             </Row>
-            <Row title="Local storage limit">
-              <input type="number" min="1" value={opt.storageGb} onChange={(e) => setOpt({ storageGb: Number(e.target.value) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-            </Row>
-            <Row title="Delete after days">
+            <StorageLimitRow opt={opt} setOpt={setOpt} onFreeUp={onFreeUp} />
+            <Row title="Şu kadar gün sonra sil">
               <input type="number" min="1" value={opt.storageDays} onChange={(e) => setOpt({ storageDays: Number(e.target.value) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
             </Row>
-            <Row title="Only delete Full Length Recordings">
+            <Row title="Yalnızca uzun kayıtları sil">
               <Check checked={opt.onlySessions} onChange={(onlySessions) => setOpt({ onlySessions })} />
             </Row>
-            <Row title="Use Recycle Bin" text="Silinen klipler kalıcı silinmez, Geri Dönüşüm Kutusu'na gider.">
+            <Row title="Son Silinenler" text="Elle sildiğin klipler bu kadar gün Kütüphane → Son Silinenler'de bekler; geri yüklenebilir. Depolama sınırına sayılmaz. Süresi dolunca kalıcı silinir (aşağıdaki ayar açıksa Geri Dönüşüm Kutusu'na gider).">
+              <Select value={String(opt.trashDays ?? 3)} onChange={(v) => setOpt({ trashDays: Number(v) })} options={[0, 1, 3, 7, 14, 30].map((v) => ({ value: v, label: v ? `${v} gün` : 'Kapalı (hemen sil)' }))} />
+            </Row>
+            <Row title="Geri Dönüşüm Kutusu'nu kullan" text="Kalıcı silinen klipler Windows Geri Dönüşüm Kutusu'na gider.">
               <Check checked={!!opt.useRecycleBin} onChange={(useRecycleBin) => setOpt({ useRecycleBin })} />
             </Row>
-            <Row title="Streamer Mode" text="Mute clip sounds and desktop clip notices.">
+            <BackupRows />
+            <Row title="Yayıncı modu" text="Klip seslerini ve masaüstü klip bildirimlerini kapatır.">
               <Check checked={opt.streamerMode} onChange={(streamerMode) => setOpt({ streamerMode })} />
             </Row>
           </>
@@ -909,7 +965,7 @@ function OverlayPreview({ opt, setOpt }) {
   const frame = React.useRef(null);
   const pieces = [
     opt.overlayKeyboard !== false && { id: 'Key', label: 'Klavye', x: opt.overlayKeyX ?? 4, y: opt.overlayKeyY ?? 70, node: <KeyboardPreview /> },
-    opt.overlayMouse !== false && { id: 'Mouse', label: 'Fare', x: opt.overlayMouseX ?? 26, y: opt.overlayMouseY ?? 66, node: <MousePreview model={opt.mouseOverlayModel} /> },
+    opt.overlayMouse !== false && { id: 'Fare', label: 'Fare', x: opt.overlayMouseX ?? 26, y: opt.overlayMouseY ?? 66, node: <MousePreview model={opt.mouseOverlayModel} /> },
     opt.overlayPad !== false && { id: 'Pad', label: 'Gamepad', x: opt.overlayPadX ?? 74, y: opt.overlayPadY ?? 64, node: <PadPreview /> }
   ].filter(Boolean);
 
@@ -969,7 +1025,7 @@ function OverlayPreview({ opt, setOpt }) {
       </div>
 
       {/* Ekran Görünümü ve Sürükle-Bırak */}
-      <div ref={frame} className="relative aspect-video overflow-hidden rounded-xl border border-slate-700 bg-[radial-gradient(circle_at_30%_20%,#1e293b,#020617_70%)] shadow-inner">
+      <div ref={frame} className="relative aspect-video overflow-hidden rounded-xl border border-slate-700 bg-[radial-gradient(circle_at_30%_20%,#26262b,#0b0b0d_70%)] shadow-inner">
         <div className="pointer-events-none absolute left-4 top-4 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Oyun / Video Ekranı</div>
         {pieces.map((piece) => (
           <div
@@ -1234,6 +1290,28 @@ function MousePreview({ model = 'x2_superstrike' }) {
     else if (e.button === 2) setClicked((p) => ({ ...p, right: false }));
     else if (e.button === 1) setClicked((p) => ({ ...p, mid: false }));
   };
+
+  if (model === 'classic') {
+    // Klasik NohBoard faresi: düz gövde, sol/sağ tuş ve tekerlek (kaplamadaki çizimle aynı).
+    const key = (on) => ({ fill: on ? '#ffffff' : '#222228', stroke: on ? '#ffffff' : '#383842' });
+    return (
+      <div
+        className="rounded-xl border border-zinc-800/80 bg-black/50 p-1 backdrop-blur-sm shadow-xl select-none"
+        onMouseDown={handleMouseDown}
+        onMouseUp={handleMouseUp}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <svg viewBox="0 0 100 172" width="64" height="114" aria-hidden="true">
+          <rect x="16" y="8" width="68" height="156" rx="30" fill="#16161a" stroke="#32323c" strokeWidth="1.6" />
+          <rect x="20" y="12" width="28" height="58" rx="6" strokeWidth="1.2" {...key(isLmb)} />
+          <rect x="52" y="12" width="28" height="58" rx="6" strokeWidth="1.2" {...key(isRmb)} />
+          <rect x="44" y="22" width="12" height="26" rx="5" strokeWidth="1.2" {...key(isMmb)} />
+          <text x="34" y="44" fill={isLmb ? '#09090b' : '#a1a1aa'} fontSize="9" fontWeight="bold" textAnchor="middle">L</text>
+          <text x="66" y="44" fill={isRmb ? '#09090b' : '#a1a1aa'} fontSize="9" fontWeight="bold" textAnchor="middle">R</text>
+        </svg>
+      </div>
+    );
+  }
 
   const shellPath = 'M 50,6 C 66,10 77,19 82,42 C 85,60 81,80 80,95 C 79,112 83,130 81,142 C 77,156 66,164 50,165 C 34,164 23,156 19,142 C 17,130 21,112 20,95 C 19,80 15,60 18,42 C 23,19 34,10 50,6 Z';
 

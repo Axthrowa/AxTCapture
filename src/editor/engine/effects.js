@@ -7,6 +7,8 @@ const C = (key, label, def) => ({ key, label, type: 'color', default: def });
 const B = (key, label, def) => ({ key, label, type: 'bool', default: def });
 const S = (key, label, options, def) => ({ key, label, type: 'select', options, default: def });
 
+import { SHADERS2, EFFECTS2 } from './effects2';
+
 export function hexToRgb(hex) {
   const h = String(hex || '#000000').replace('#', '');
   const n = parseInt(h.length === 3 ? h.split('').map((x) => x + x).join('') : h.slice(0, 6), 16) || 0;
@@ -420,6 +422,28 @@ export const EFFECTS = [
   { id: 'strobe', name: 'Flaş / Strobe', params: [C('color', 'Renk', '#ffffff'), P('rate', 'Sıklık (Hz)', 0.5, 20, 0.5, 4), P('amount', 'Güç', 0, 1, 0.01, 0.7)],
     apply: single('flash', (p, ctx) => ({ uColor: hexToRgb(p.color), uAmount: Math.max(0, Math.sin(ctx.local * p.rate * Math.PI * 2)) ** 6 * p.amount })) },
 ];
+
+// FAZ D6: yeni efektler
+Object.assign(SHADERS, SHADERS2);
+EFFECTS.push(...EFFECTS2);
+
+// FAZ D1: kategoriler ve öne çıkanlar
+export const EFFECT_CATEGORIES = [
+  ['all', 'Tümü'], ['camera', 'Kamera'], ['blur', 'Bulanıklık'], ['light', 'Işık'], ['distort', 'Bozulma'],
+  ['retro', 'Retro'], ['color', 'Renk'], ['stylize', 'Stilize'], ['key', 'Anahtarlama'],
+];
+const CAT = {
+  zoom: 'camera', shake: 'camera', motionBlur: 'camera', zoomBlur: 'camera', letterbox: 'camera', tiltShift: 'camera', fisheye: 'camera', mirror: 'camera', reflection: 'camera',
+  blur: 'blur', radialBlur: 'blur', regionBlur: 'blur', sharpen: 'blur',
+  advancedBloom: 'light', bloom: 'light', glow: 'light', godray: 'light', strobe: 'light', vignette: 'light', dropShadow: 'light',
+  bulge: 'distort', twist: 'distort', wave: 'distort', shockwave: 'distort', glitch: 'distort', rgbSplit: 'distort', lensChroma: 'distort', kaleidoscope: 'distort',
+  crt: 'retro', oldFilm: 'retro', scanlines: 'retro', noise: 'retro', pixelate: 'retro', ascii: 'retro', dot: 'retro', posterize: 'retro',
+  colorOverlay: 'color', colorReplace: 'color', hsl: 'color', duotone: 'color', thermal: 'color', nightVision: 'color',
+  bevel: 'stylize', crossHatch: 'stylize', emboss: 'stylize', outline: 'stylize', edges: 'stylize',
+  chromaKey: 'key',
+};
+for (const e of EFFECTS) if (!e.cat) e.cat = CAT[e.id] || 'stylize';
+export const FEATURED_EFFECTS = ['chromaKey', 'zoom', 'shake', 'motionBlur', 'hitFlash'];
 
 export const EFFECT_MAP = Object.fromEntries(EFFECTS.map((e) => [e.id, e]));
 

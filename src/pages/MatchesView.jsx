@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { MatchTimeline, SupercutDialog } from './MatchExtras';
 import {
   Trash2,
   Trophy,
@@ -62,9 +63,21 @@ function StatCard({ icon: Icon, color, barColor, label, value, note, bar }) {
   );
 }
 
-export default function MatchesView({ matches = [], onDeleteMatch, onClearMatches }) {
+export default function MatchesView({ matches = [], clips = [], onDeleteMatch, onClearMatches, onOpenEvent, onSupercutDone, notify }) {
   const [selectedId, setSelectedId] = useState(null);
+  const [cutting, setCutting] = useState(false);
   const selected = matches.find((m) => m.id === selectedId) || matches[0];
+  // Ctrl+M: seçili maç için Supercut (Outplayed kısayolu)
+  useEffect(() => {
+    const k = (e) => {
+      if (e.ctrlKey && (e.key === 'm' || e.key === 'M') && selected && !selected.live) {
+        e.preventDefault();
+        setCutting(true);
+      }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [selected?.id, selected?.live]);
   const stored = matches.filter((m) => !m.live);
   const kd = selected ? (selected.kills / Math.max(selected.deaths, 1)).toFixed(2) : null;
   const diff = selected ? selected.kills - selected.deaths : 0;
@@ -173,6 +186,9 @@ export default function MatchesView({ matches = [], onDeleteMatch, onClearMatche
               </p>
             )}
           </div>
+
+          <MatchTimeline match={selected} clips={clips} onOpen={(e) => onOpenEvent?.(e)} onSupercut={() => setCutting(true)} />
+          {cutting && <SupercutDialog match={selected} clips={clips} onClose={() => setCutting(false)} onDone={onSupercutDone} notify={notify} />}
         </>
       )}
 

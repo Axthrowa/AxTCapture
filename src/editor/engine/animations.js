@@ -97,6 +97,27 @@ export const LOOP_ANIMS = [
   ['rainbow', 'Gökkuşağı'], ['orbit', 'Yörünge'], ['zoomPulse', 'Ritim zoom'],
 ].map(([id, name]) => ({ id, name }));
 
+// FAZ I6: zamanlama eğrisi (animasyonun kendi yumuşatmasının önüne uygulanır)
+export const ANIM_TIMINGS = [['', 'Varsayılan'], ['easeIn', 'Yavaş başla'], ['easeOut', 'Hızlı başla'], ['smooth', 'Yumuşak'], ['snappy', 'Keskin']];
+const TIMING = {
+  easeIn: (p) => p * p,
+  easeOut: (p) => 1 - (1 - p) * (1 - p),
+  smooth: (p) => p * p * (3 - 2 * p),
+  snappy: (p) => 1 - Math.pow(1 - p, 4),
+};
+const timed = (a, p) => (a?.ease && TIMING[a.ease] ? TIMING[a.ease](p) : p);
+
+// Giriş + çıkış birlikte (kombo) hazırları
+export const ANIM_COMBOS = [
+  { id: 'fade', name: 'Belir · kaybol', in: 'fadeIn', out: 'fadeIn' },
+  { id: 'popfade', name: 'Fırla · kaybol', in: 'pop', out: 'fadeIn' },
+  { id: 'slideLR', name: 'Soldan gel · sağa git', in: 'slideRight1', out: 'slideRight1' },
+  { id: 'slideUp', name: 'Aşağıdan gel · yukarı git', in: 'slideUp1', out: 'slideDown1' },
+  { id: 'zoom', name: 'Büyü · küçül', in: 'scaleUp1', out: 'scaleUp1' },
+  { id: 'blur', name: 'Bulanık gir · çık', in: 'blurIn', out: 'blurIn' },
+  { id: 'spin', name: 'Dönerek gir · çık', in: 'swirlFwd', out: 'swirlBwd' },
+];
+
 // local: öğe başından itibaren saniye; duration: öğe süresi
 export function animState(anim, local, duration, seed = 0) {
   const s = identityState();
@@ -105,12 +126,12 @@ export function animState(anim, local, duration, seed = 0) {
   const outA = anim.out;
   if (inA?.type && IN[inA.type]) {
     const d = Math.max(0.05, Math.min(inA.duration || 0.5, duration));
-    if (local < d) IN[inA.type](Math.max(0, local / d), s, seed);
+    if (local < d) IN[inA.type](timed(inA, Math.max(0, local / d)), s, seed);
   }
   if (outA?.type && IN[outA.type]) {
     const d = Math.max(0.05, Math.min(outA.duration || 0.5, duration));
     const rem = duration - local;
-    if (rem < d) IN[outA.type](Math.max(0, rem / d), s, seed + 1);
+    if (rem < d) IN[outA.type](timed(outA, Math.max(0, rem / d)), s, seed + 1);
   }
   if (anim.loop?.type && LOOP[anim.loop.type]) {
     LOOP[anim.loop.type](local, s, anim.loop.speed || 1);

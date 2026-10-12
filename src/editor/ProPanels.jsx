@@ -102,7 +102,7 @@ export function AudioExtras({ item, commit, ctx }) {
   const detect = async () => {
     setBusy(true);
     try {
-      const peaks = await loadPeaks(item.media.path);
+      const peaks = await loadPeaks(item.media.path, item.stream || 0);
       const { bpm, beats } = detectBeats(peaks, WAVE_RATE);
       if (!beats.length) throw new Error('Belirgin ritim bulunamadı.');
       commit((p) => patchItem(p, item.id, { beats, bpm }));
@@ -136,7 +136,10 @@ export function AudioExtras({ item, commit, ctx }) {
         <Slider label="Orta" value={fx.mid || 0} min={-15} max={15} step={0.5} def={0} suffix=" dB" onChange={(v) => setFx({ mid: v }, 'm')} />
         <Slider label="Tiz" value={fx.treble || 0} min={-15} max={15} step={0.5} def={0} suffix=" dB" onChange={(v) => setFx({ treble: v }, 't')} />
         <Select label="Ses değiştirici" value={fx.voice || ''} options={VOICES} onChange={(v) => setFx({ voice: v })} />
-        <div className="text-[10px] text-white/40">EQ, telsiz ve yankı önizlemede duyulur; gürültü azaltma, dengeleme, robot/kalın/ince ses dışa aktarmada uygulanır.</div>
+        <Slider label="Perde (yarım ton)" value={fx.pitch || 0} min={-12} max={12} step={1} def={0} onChange={(v) => setFx({ pitch: v }, 'p')} />
+        <Slider label="Denge (sol ↔ sağ)" value={fx.pan || 0} min={-1} max={1} step={0.05} def={0} onChange={(v) => setFx({ pan: v }, 'pan')} />
+        <Toggle label="Mono" value={!!fx.mono} onChange={(v) => setFx({ mono: v })} />
+        <div className="text-[10px] text-white/40">EQ, telsiz, yankı, denge ve mono önizlemede duyulur; gürültü azaltma, dengeleme, perde ve robot/kalın/ince ses dışa aktarmada uygulanır.</div>
       </Section>
       <Section title="Müzik">
         <Slider label="Konuşmada kıs (ducking)" value={Math.round((item.duck || 0) * 100)} min={0} max={100} step={1} def={0} suffix="%"
@@ -150,6 +153,9 @@ export function AudioExtras({ item, commit, ctx }) {
           </button>
         </div>
         {item.bpm > 0 && <div className="text-[10px] text-white/45">{item.bpm} BPM · {item.beats.length} vuruş</div>}
+        <button onClick={() => ctx.fitAudioToVideo(item.id)} disabled={item.type !== 'audio'} className={`${btn} w-full`} title="Kısaysa döngüye alır, uzunsa kırpar; sonda yavaşça kapatır">
+          Videonun uzunluğuna sığdır
+        </button>
       </Section>
     </>
   );

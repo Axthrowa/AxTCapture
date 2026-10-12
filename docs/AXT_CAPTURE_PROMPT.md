@@ -170,7 +170,7 @@ Kullanıcı şablonu: seçili öğeler göreli zamanlarıyla `editor/library.jso
 
 ### 4.8 Ses ve medya kütüphanesi
 
-- Dahili 29 ses (Web Audio ile sentezlenir, WAV olarak `editor/assets` altına yazılır): Bas patlama, Bas düşüşü, Vuuş, Aşağı süzülme, Yükselen gerilim, Darbe, Yumruk, Ding, Pıt, Tık, Jeton, Seviye atla, Lazer, Glitch, Korna, Plak cızırtısı, Ba-dum-tıss, Hüzünlü trombon, Kalp atışı, Tik tak, Bildirim, Patlama, Deklanşör, Hata, Düdük kayması, Boing, Alkış, Gerilim, Zafer.
+- Dahili ses efektleri (2.6.0'da 43; Web Audio ile sentezlenir, WAV olarak `editor/assets` altına yazılır): Bas patlama, Bas düşüşü, Vuuş, Aşağı süzülme, Yükselen gerilim, Darbe, Yumruk, Ding, Pıt, Tık, Jeton, Seviye atla, Lazer, Glitch, Korna, Plak cızırtısı, Ba-dum-tıss, Hüzünlü trombon, Kalp atışı, Tik tak, Bildirim, Patlama, Deklanşör, Hata, Düdük kayması, Boing, Alkış, Gerilim, Zafer.
 - Kullanıcı klasörleri: `Ses`, `Chromakey`, `GIF` kategorileri; klasör 3 seviye taranır, **alt klasör adları kategori** olur, süreler paralel ölçülür (en fazla 4000 dosya).
 
 ### 4.9 Dışa aktarma
@@ -241,3 +241,15 @@ Item {
 ## 8. Teslim biçimi
 
 Her iş paketinde: değişen dosyaların listesi, neyin neden değiştiği (kısa), çalıştırılan test komutları ve çıktı özeti, bilinen sınırlamalar. Kullanıcıya ait medya ya da başka ürünlerden kopyalanmış içerik ekleme.
+
+---
+
+## 9. Sürüm 2.6.0 durumu (Medal / Outplayed eşitliği)
+
+`docs/PLAN_MEDAL_PARITY.md` içindeki Faz A–N tamamlandı; her fazın “Durum” bloğu ne yapıldığını ve kalanları yazar. Özet: ayrı ses izleri (A), editör kabuğu (B), öğeler: chroma/şekil/GIF/sticker + karışım modları (C), VFX paneli (D), geçişler (E), soundbytes + müzik (F), kayıt: mikrofon/kamera/ekran (G), altyazı (H), sağ menü: ters oynat, HSL, eğriler (I), albümler (J), Medal ayarlarının tamamı + “Yer aç” (K), otomatik klip oyun/olay kataloğu (L), Outplayed özellikleri: Full Match, Supercut, Son Silinenler, oyun içi pano, yedekleme, yeniden bağlama (M), doğrulama ve sürüm (N).
+
+Yeni Rust modülleri: `engine/albums.rs`, `engine/cleanup.rs` (depolama analizi), `engine/trash.rs`, `engine/backup.rs`, `engine/relink.rs`, `supercut.rs`, `assets.rs` (paketler, GIPHY/Pixabay/Freesound, lisanslar). Yeni ön yüz: `shell/AlbumsView.jsx`, `shell/FreeUpSpace.jsx`, `shell/TrashGrid.jsx`, `pages/MatchExtras.jsx`, `pages/settings/MedalExtras.jsx`, `pages/settings/AboutPanel.jsx`, `editor/engine/bench.js`, editör panelleri (`ElementsPanel`, `VfxPanel`, `AudioPanel`, `RecordPanel`, `SubtitlesPanel`).
+
+Testler: `scripts/kontrol.bat` (birim), `scripts/canli-test.bat` (uçtan uca, gerçek dosyalar), Ayarlar → Hakkında (performans). Bkz. `docs/TEST_LISTESI.md`.
+
+Kalan işler `docs/SURUM_2.6.0.md` → “Bilinen eksikler” bölümünde.

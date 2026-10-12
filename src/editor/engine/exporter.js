@@ -38,16 +38,23 @@ async function pickEncoderConfig(w, h, fps, bitrate) {
 
 export function audioEntries(project) {
   const out = [];
+  const anySolo = project.tracks.some((t) => t.solo && t.kind === 'audio');
   for (const item of project.items) {
     if (item.type !== 'video' && item.type !== 'audio') continue;
     const track = project.tracks.find((t) => t.id === item.trackId);
-    if (item.muted || track?.muted || track?.hidden || item.freeze) continue;
+    if (item.disabled || item.muted || track?.muted || track?.hidden || item.freeze) continue;
+    if (anySolo && !(track?.solo && track.kind === 'audio')) continue;
     if (item.type === 'video' && item.media?.hasAudio === false) continue;
-    if ((item.volume ?? 1) <= 0) continue;
+    const volume = (item.volume ?? 1) * (track?.volume ?? 1);
+    if (volume <= 0) continue;
     const base = {
       path: item.media.path,
+      // Ayrı ses izi (0:a:N); videonun kendi sesi her zaman ilk (karışık) akıştır
+      stream: item.type === 'audio' ? item.stream || 0 : 0,
+      // Çok izli dışa aktarmada hedef iz: zaman çizelgesindeki iz adı (videonun kendi sesi "Video")
+      group: item.type === 'audio' ? track?.name || 'Ses' : 'Video',
       preservePitch: item.preservePitch !== false,
-      volume: item.volume ?? 1,
+      volume,
       fx: item.audioFx || {},
       duck: item.duck || 0,
     };
@@ -112,7 +119,7 @@ export function audioInRange(entries, r0, r1) {
   return out;
 }
 
-export async function exportProject(project, { resolution = 1080, size = null, fps = 60, quality = 'high', range = null, title, game, onProgress, signal, format = 'mp4', targetMb = 0, gifWidth = 0 }) {
+export async function exportProject(project, { resolution = 1080, size = null, fps = 60, quality = 'high', range = null, title, game, onProgress, signal, format = 'mp4', targetMb = 0, gifWidth = 0, separateTracks = false, softSubtitles = '', subtitleLanguage = '' }) {
   const total = projectDuration(project);
   const r0 = Math.max(0, range?.start ?? 0);
   const r1 = Math.min(total, range?.end ?? total);
@@ -230,6 +237,9 @@ export async function exportProject(project, { resolution = 1080, size = null, f
       format,
       targetMb,
       gifWidth,
+      separateTracks,
+      softSubtitles,
+      subtitleLanguage,
     });
     return clip;
   } catch (e) {

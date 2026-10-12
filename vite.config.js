@@ -7,6 +7,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // Rust derleme çıktısı (target/) izlenmesin: Windows'ta kilitli .dll dosyaları EBUSY hatası verir.
+    watch: { ignored: ["**/src-tauri/**", "**/cikti/**"] },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {

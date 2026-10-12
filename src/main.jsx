@@ -4,6 +4,9 @@ import "./index.css";
 import "./bridge";
 import App from "./App.jsx";
 import Overlay from "./shell/Overlay.jsx";
+import { installDevLog } from "./lib/devlog";
+
+installDevLog();
 
 // Aynı sayfa iki pencerede açılır: ana uygulama ve oyun içi kaplama (#overlay).
 const Root = window.location.hash === "#overlay" ? Overlay : App;

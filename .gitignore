@@ -32,3 +32,10 @@ data/*_index.json
 # Signing keys never go in git
 *.key
 *.key.password
+
+scripts/kontrol.log
+scripts/gelistir.log
+scripts/probe.log
+
+# Yerel betik günlükleri
+scripts/*.log

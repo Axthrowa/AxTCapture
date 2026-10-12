@@ -10,7 +10,9 @@ pub fn transcode_later(path: String) {
         let src = Path::new(&path);
         let dest = src.with_extension("av1.mp4");
         let ok = Command::new("ffmpeg")
-            .args(["-y", "-i", &path, "-c:v", "av1_nvenc", "-cq", "28", "-c:a", "copy"])
+            // -map 0: ayrı kaydedilmiş ses izleri (oyun / Discord / mikrofon) ve başlıkları korunur;
+            // yoksa ffmpeg yalnızca bir ses izi seçer.
+            .args(["-y", "-i", &path, "-map", "0", "-map_metadata", "0", "-c:v", "av1_nvenc", "-cq", "28", "-c:a", "copy", "-movflags", "+faststart"])
             .arg(&dest)
             .status()
             .map(|s| s.success())

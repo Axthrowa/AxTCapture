@@ -11,7 +11,6 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Instant;
 
-use crate::capture::hidden;
 
 /// İncelenen bölge (kare kesri): x, y, genişlik, yükseklik.
 const REGION: [f32; 4] = [0.25, 0.678, 0.50, 0.057];
@@ -172,7 +171,7 @@ fn decode(input: &Path, keyframes: bool, fps: Option<u32>) -> Result<Vec<u8>, St
     if let Some(fps) = fps {
         filter = format!("fps={fps},{filter}");
     }
-    let mut command = hidden("ffmpeg");
+    let mut command = crate::capture::background("ffmpeg");
     command.args(["-hide_banner", "-loglevel", "error"]);
     if keyframes {
         command.args(["-skip_frame", "nokey"]);
@@ -326,7 +325,7 @@ mod segments {
         let dir = std::env::temp_dir().join("axt_hud_segments");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let status = hidden("ffmpeg")
+        let status = crate::capture::hidden("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-y", "-i", &clip, "-an", "-c:v", "hevc_nvenc", "-g", "120"])
             .args(["-force_key_frames", "expr:gte(t,n_forced*1)", "-f", "segment", "-segment_time", "2", "-reset_timestamps", "1"])
             .arg(dir.join("seg%03d.mkv"))

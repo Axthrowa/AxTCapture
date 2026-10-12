@@ -32,6 +32,19 @@ pub fn hidden(program: &str) -> Command {
     command
 }
 
+/// Arka plan işleri (küçük resim, puanlama, ekran algılama) için düşük öncelikli süreç:
+/// oyun sürerken işlemciyi oyunla paylaşmak zorunda kalırsa oyun önce gelir.
+pub fn background(program: &str) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        command.creation_flags(0x08000000 | 0x00004000);
+    }
+    command
+}
+
 // ---------------------------------------------------------------------------
 // Kodlayıcı seçimi
 // ---------------------------------------------------------------------------
@@ -108,13 +121,30 @@ fn takes_gpu_frames(encoder: &str) -> bool {
     encoder.ends_with("_nvenc") || encoder.ends_with("_amf")
 }
 
+/// NVENC sabit kalite modunda bit hızı yalnızca üst sınırdır (b:v 0 = hedef yok).
+pub fn cq_capped(max_mbps: u32) -> Vec<String> {
+    let m = max_mbps.clamp(3, 100);
+    ["-b:v".to_string(), "0".into(), "-maxrate".into(), format!("{m}M"), "-bufsize".into(), format!("{}M", m * 2)].to_vec()
+}
+
+/// Ayardaki CQ'nun kodlayıcının kendi ölçeğindeki karşılığı. Ayar H.264/HEVC ölçeğindedir (0-51);
+/// NVENC AV1'in hedef kalite ölçeği 0-63'tür. Aynı sayı AV1'e verilirse görsel olarak fark edilmeyen
+/// bir kalite için ~%50 fazla bit harcar ve kayıt hep bit hızı tavanına yapışır (kalite ayarı işlemez).
+pub fn codec_cq(encoder: &str, cq: u32) -> u32 {
+    let cq = cq.clamp(14, 40);
+    if encoder.starts_with("av1") { (cq * 63 + 25) / 51 } else { cq }
+}
+
 fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
     let bitrate = user.bitrate_mbps.clamp(3, 100);
-    let cq = user.cq.clamp(14, 40).to_string();
+    let cq = codec_cq(encoder, user.quality_cq()).to_string();
     let mut args: Vec<String> = vec!["-c:v".into(), encoder.into()];
     let push = |args: &mut Vec<String>, items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
     if encoder.ends_with("_nvenc") {
-        push(&mut args, &["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", &cq, "-spatial-aq", "1", "-forced-idr", "1"]);
+        // AV1'de hızlı ön ayar (p2) p4 ile aynı boyut ve kaliteyi verir (ölçüm: +%1 bit, VMAF farkı 0,04),
+        // kodlayıcıyı daha az meşgul eder. HEVC/H.264'te hızlı ön ayar dosyayı %14-20 büyüttüğü için p4 kalır.
+        let preset = if encoder.starts_with("av1") { "p2" } else { "p4" };
+        push(&mut args, &["-preset", preset, "-tune", "hq", "-rc", "vbr", "-cq", &cq, "-spatial-aq", "1", "-forced-idr", "1"]);
         if user.gpu_index >= 0 {
             push(&mut args, &["-gpu", &user.gpu_index.to_string()]);
         }
@@ -125,7 +155,11 @@ fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
     } else {
         push(&mut args, &["-preset", "veryfast", "-crf", &cq, "-pix_fmt", "yuv420p"]);
     }
-    if encoder != "libx264" {
+    if encoder.ends_with("_nvenc") {
+        // Sabit kalite (CQ) + üst sınır: hareketsiz sahnelerde bit hızı kendiliğinden düşer, kalite hep aynı kalır.
+        // Eskiden -b:v hedefi CQ'yu eziyordu ve kayıtlar sahneden bağımsız ~25-30 Mbps oluyordu.
+        push(&mut args, &cq_capped(bitrate).iter().map(String::as_str).collect::<Vec<_>>());
+    } else if encoder != "libx264" {
         push(&mut args, &[
             "-b:v", &format!("{bitrate}M"),
             "-maxrate", &format!("{}M", bitrate * 3 / 2),
@@ -326,7 +360,7 @@ impl PeakMeter {
         if fire && warm && cooled {
             self.last = Some(Instant::now());
             self.hot = 0;
-            crate::telemetry::report(crate::telemetry::GameEvent {
+            crate::telemetry::report(crate::telemetry::GameEvent { subkind: String::new(),
                 game: self.game.clone(),
                 map: String::new(),
                 kind: "highlight".into(),
@@ -349,8 +383,11 @@ impl PeakMeter {
 #[derive(Clone)]
 enum AudioSource {
     Process { pid: u32, exclude: bool },
+    /// Discord: kayıt başlarken açık değilse iz sessiz başlar, Discord açılınca kendiliğinden bağlanır.
+    Discord { pid: u32 },
     System,
-    Mic { ptt: Option<i32> },
+    /// `device`: WASAPI uç nokta kimliği; boşsa (ya da cihaz çıkarıldıysa) Windows varsayılan mikrofonu.
+    Mic { ptt: Option<i32>, device: String },
 }
 
 struct Track {
@@ -391,10 +428,9 @@ fn audio_plan(user: &UserSettings, game_pid: u32) -> Vec<Track> {
             }
         }
         if user.audio_discord {
+            // Discord kapalı olsa da iz ayrılır: sonradan açılırsa sesi aynı ize gelir, iz sırası sabit kalır.
             let discord = crate::audio_mix::discord_pid();
-            if discord != 0 {
-                push("Discord", AudioSource::Process { pid: discord, exclude: false }, user.discord_volume);
-            }
+            push("Discord", AudioSource::Discord { pid: discord }, user.discord_volume);
         }
         if user.audio_desktop {
             if user.audio_game && game_pid != 0 {
@@ -406,7 +442,7 @@ fn audio_plan(user: &UserSettings, game_pid: u32) -> Vec<Track> {
     }
     if user.audio_mic {
         let ptt = if user.push_to_talk { Some(crate::audio_mix::key_code(&user.ptt_hotkey)) } else { None };
-        push("Mikrofon", AudioSource::Mic { ptt }, user.mic_volume);
+        push("Mikrofon", AudioSource::Mic { ptt, device: user.mic_device.clone() }, user.mic_volume);
     }
     plan
 }
@@ -613,13 +649,16 @@ impl Pipeline {
             command.args(["-b:v:1", "3M", "-maxrate:v:1", "4M", "-metadata:s:v:1", "title=Kamera"]);
         }
         if !plan.is_empty() {
-            command.args(["-c:a", "aac", "-b:a", "192k"]);
+            // Karışık iz 192 kbps, ayrı kaynak izleri 128 kbps (konuşma/oyun için duyulur fark yok, yer kazandırır).
+            command.args(["-c:a", "aac", "-b:a", "128k", "-b:a:0", "192k"]);
             let mut titles: Vec<String> = vec![if plan.len() == 1 { plan[0].label.clone() } else { "Karışık".into() }];
             if separate {
                 titles.extend(plan.iter().map(|t| t.label.clone()));
             }
             for (index, title) in titles.iter().enumerate() {
                 command.arg(format!("-metadata:s:a:{index}")).arg(format!("title={title}"));
+                // MP4'e kopyalanınca `title` kaybolur; `handler_name` kalır (editör ikisini de okur).
+                command.arg(format!("-metadata:s:a:{index}")).arg(format!("handler_name={title}"));
             }
         }
         command.args([
@@ -915,6 +954,10 @@ fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool
     // ffmpeg bağlanana kadar geçen süre sessizliktir.
     let first = line.idle_fill(clock.due());
     sink.silence(first);
+    if let AudioSource::Discord { pid } = source {
+        discord_loop(pid, &sink, &stop, &mut line, &mut meter);
+        return;
+    }
     let result = unsafe { pump(&source, &sink, &stop, &mut line, &mut meter) };
     if result.is_err() {
         // Süreç sesi açılamazsa sistem sesine düş; o da olmazsa sessizlik besle ki ffmpeg beklemesin.
@@ -933,6 +976,36 @@ fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+}
+
+/// Discord izi: süreç yokken sessizlik yazar, birkaç saniyede bir Discord'u arar; bulunca (ya da Discord
+/// yeniden başlayıp başka bir süreç olunca) o sürecin sesine bağlanır. Sistem sesine asla düşmez,
+/// yoksa Discord izine oyun sesi karışırdı.
+fn discord_loop(mut pid: u32, sink: &Sink, stop: &AtomicBool, line: &mut Timeline, meter: &mut Option<PeakMeter>) {
+    let mut next_look = Instant::now();
+    while !stop.load(Ordering::Relaxed) && sink.open() {
+        if pid == 0 && Instant::now() >= next_look {
+            pid = crate::audio_mix::discord_pid();
+            next_look = Instant::now() + Duration::from_secs(3);
+        }
+        if pid != 0 {
+            let source = AudioSource::Discord { pid };
+            let _ = unsafe { pump(&source, sink, stop, line, meter) };
+            pid = 0;
+            next_look = Instant::now() + Duration::from_secs(1);
+            continue;
+        }
+        let n = line.idle_fill(line.clock.due());
+        if n > 0 {
+            if let Some(m) = meter.as_mut() {
+                m.feed_silence(n);
+            }
+            if !sink.silence(n) {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -965,11 +1038,19 @@ unsafe fn pump(
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     let client: IAudioClient = match source {
         AudioSource::Process { pid, exclude } => crate::audio_mix::activate_process(*pid, *exclude)?,
+        AudioSource::Discord { pid } => crate::audio_mix::activate_process(*pid, false)?,
         AudioSource::System | AudioSource::Mic { .. } => {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
             let flow = if matches!(source, AudioSource::Mic { .. }) { eCapture } else { eRender };
-            let device = enumerator.GetDefaultAudioEndpoint(flow, eConsole).map_err(|e| e.to_string())?;
+            let chosen = match source {
+                AudioSource::Mic { device, .. } if !device.is_empty() => enumerator.GetDevice(&windows::core::HSTRING::from(device.as_str())).ok(),
+                _ => None,
+            };
+            let device = match chosen {
+                Some(d) => d,
+                None => enumerator.GetDefaultAudioEndpoint(flow, eConsole).map_err(|e| e.to_string())?,
+            };
             device.Activate::<IAudioClient>(CLSCTX_ALL, None).map_err(|e| e.to_string())?
         }
     };
@@ -1000,12 +1081,27 @@ unsafe fn pump(
     client.Start().map_err(|e| e.to_string())?;
 
     let ptt = match source {
-        AudioSource::Mic { ptt } => *ptt,
+        AudioSource::Mic { ptt, .. } => *ptt,
         _ => None,
     };
     let mut alive = true;
     let mut last_packet = Instant::now();
+    // Discord yeniden başlarsa yeni süreç kimliği olur: arada bir kontrol et, değiştiyse yeniden bağlan.
+    let discord = match source {
+        AudioSource::Discord { pid } => Some(*pid),
+        _ => None,
+    };
+    let mut next_check = Instant::now() + Duration::from_secs(5);
     while alive && !stop.load(Ordering::Relaxed) && sink.open() {
+        if let Some(current) = discord {
+            if Instant::now() >= next_check {
+                next_check = Instant::now() + Duration::from_secs(5);
+                let found = crate::audio_mix::discord_pid();
+                if found != 0 && found != current {
+                    break;
+                }
+            }
+        }
         WaitForSingleObject(event, 20);
         loop {
             let packet = match capture.GetNextPacketSize() {
@@ -1076,6 +1172,42 @@ unsafe fn pump(
 #[cfg(test)]
 mod timeline_tests {
     use super::*;
+
+    #[test]
+    fn nvenc_uses_constant_quality_with_cap() {
+        let mut user = UserSettings::default();
+        user.bitrate_mbps = 30;
+        user.cq = 23;
+        user.quality_preset = "custom".into();
+        let args = encoder_args("hevc_nvenc", &user, 60);
+        let at = |k: &str| args.iter().position(|a| a == k).map(|i| args[i + 1].clone());
+        assert_eq!(at("-b:v").as_deref(), Some("0"), "hedef bit hızı olmamalı");
+        assert_eq!(at("-maxrate").as_deref(), Some("30M"));
+        assert_eq!(at("-cq").as_deref(), Some("23"));
+        assert_eq!(at("-rc").as_deref(), Some("vbr"));
+        let x = encoder_args("libx264", &user, 60);
+        assert!(!x.iter().any(|a| a == "-b:v"), "x264 yalnızca CRF");
+    }
+
+    #[test]
+    fn av1_cq_is_rescaled_and_presets_set_quality() {
+        assert_eq!(codec_cq("h264_nvenc", 23), 23);
+        assert_eq!(codec_cq("av1_nvenc", 23), 28);
+        assert_eq!(codec_cq("av1_nvenc", 26), 32);
+        let cq_of = |user: &UserSettings, encoder: &str| {
+            let args = encoder_args(encoder, user, 60);
+            args.iter().position(|a| a == "-cq").map(|i| args[i + 1].clone()).unwrap()
+        };
+        let mut user = UserSettings::default();
+        user.cq = 18;
+        user.quality_preset = "high".into();
+        let high = cq_of(&user, "h264_nvenc");
+        user.quality_preset = "balanced".into();
+        let balanced = cq_of(&user, "h264_nvenc");
+        assert!(balanced.parse::<u32>().unwrap() > high.parse::<u32>().unwrap(), "hazır ayar kaliteyi değiştirmeli");
+        user.quality_preset = "custom".into();
+        assert_eq!(cq_of(&user, "h264_nvenc"), "18");
+    }
 
     fn line() -> Timeline {
         Timeline { clock: AudioClock { qpc: 0, unix: 0.0 }, written: 0 }
@@ -1231,7 +1363,7 @@ pub fn thumbnail(video: &Path) -> Option<PathBuf> {
     let thumb = video.with_extension("jpg");
     let duration = probe_duration(video).unwrap_or(0.0);
     let at = if duration > 2.0 { duration / 2.0 } else { 0.0 };
-    let ok = hidden("ffmpeg")
+    let ok = background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{at:.2}"), "-i"])
         .arg(video)
         .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", "-update", "1"])
@@ -1319,7 +1451,7 @@ mod probe_tests {
         let Ok(kind) = std::env::var("AXT_PROBE") else { return };
         let source = match kind.as_str() {
             "system" => AudioSource::System,
-            "mic" => AudioSource::Mic { ptt: None },
+            "mic" => AudioSource::Mic { ptt: None, device: String::new() },
             "process" => AudioSource::Process { pid: std::process::id(), exclude: true },
             other if other.starts_with("pid:") => AudioSource::Process { pid: other[4..].parse().unwrap_or(0), exclude: false },
             _ => return,

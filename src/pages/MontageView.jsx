@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+
+const fmtDur = (v) => { const n = Math.max(0, Math.round(Number(v) || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
 import { 
   Sparkles, 
   Film, 
@@ -103,7 +105,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
             <div>
               <h3 className="text-base font-bold text-white">{generatedMontage.title}</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Süre: {generatedMontage.duration}s • Dosya Boyutu: {(generatedMontage.fileSize / 1024 / 1024).toFixed(1)} MB
+                Süre: {fmtDur(generatedMontage.duration)} • Dosya Boyutu: {(generatedMontage.fileSize / 1024 / 1024).toFixed(1)} MB
               </p>
             </div>
             <a
@@ -202,7 +204,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
                   </div>
                   <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
                     <span>{clip.game}</span>
-                    <span>{clip.duration}s</span>
+                    <span>{fmtDur(clip.duration)}</span>
                   </div>
                 </div>
               );

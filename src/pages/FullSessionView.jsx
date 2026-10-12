@@ -16,8 +16,10 @@ import {
   Settings,
   Check,
   AlertTriangle,
-  Film
+  Film,
+  Scissors
 } from 'lucide-react';
+import { desktop } from '../lib/desktop';
 
 export default function FullSessionView({ activeGame }) {
   const [sessionStatus, setSessionStatus] = useState({ isRecording: false, durationSeconds: 0, bookmarks: [] });
@@ -26,6 +28,19 @@ export default function FullSessionView({ activeGame }) {
   const [activeMonitor, setActiveMonitor] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [showConfig, setShowConfig] = useState(false);
+  // FAZ M2 · Uzun kaydı maçlara böl
+  const [splitting, setSplitting] = useState(null);
+  const [splitNote, setSplitNote] = useState({});
+  const splitSession = async (id) => {
+    setSplitting(id);
+    try {
+      const made = await desktop.splitSession(id);
+      setSplitNote((n) => ({ ...n, [id]: `${made.length} maç klibi oluşturuldu: ${made.map((c) => c.title).join(', ')} · Kütüphanede “Maç” olarak görünür.` }));
+    } catch (e) {
+      setSplitNote((n) => ({ ...n, [id]: String(e.message || e) }));
+    }
+    setSplitting(null);
+  };
 
   // Quality & Encoding Settings
   const [resolution, setResolution] = useState('2560x1440');
@@ -433,9 +448,19 @@ export default function FullSessionView({ activeGame }) {
                       </>
                     )}
                   </div>
+                  {splitNote[sess.id] && <p className="mt-1.5 text-[11px] text-lime-300/90">{splitNote[sess.id]}</p>}
                 </div>
 
                 <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => splitSession(sess.id)}
+                    disabled={splitting === sess.id}
+                    title="Kaydı, süresi içinde oynanan maçlara göre ayrı kliplere böler (asıl kayıt kalır). Maç verisi olan oyunlarda çalışır."
+                    className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center space-x-1.5 transition disabled:opacity-50"
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                    <span>{splitting === sess.id ? 'Bölünüyor…' : 'Maçlara böl'}</span>
+                  </button>
                   <a
                     href={sess.videoUrl}
                     download

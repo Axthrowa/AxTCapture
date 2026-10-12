@@ -1,8 +1,101 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { X, Link2, Trash2, Star, Scissors, Check, Film } from 'lucide-react';
-import { call, desktop, formatClock, timeAgo } from '../lib/desktop';
+import { X, Link2, Trash2, Star, Scissors, Check, Film, Gauge, Camera, Bookmark, Disc, Zap, HardDrive, Clock, Gamepad2 } from 'lucide-react';
+import { call, desktop, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+
+// FAZ M6 · Oyun içi pano: kayıt durumu, oynama süresi, depolama, kalite ve tıklanabilir kısayol eylemleri.
+function since(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '—';
+  const s = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} sa ${m} dk` : `${m} dk`;
+}
+
+function Dashboard({ onStatus, close }) {
+  const [snap, setSnap] = useState(null);
+  const [storage, setStorage] = useState(null);
+  const [, tick] = useState(0);
+  const load = () => {
+    call('snapshot').then(setSnap).catch(() => {});
+    desktop.storage().then(setStorage).catch(() => {});
+  };
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { load(); tick((n) => n + 1); }, 5000);
+    const off = listen('state', (e) => setSnap((s) => (s ? { ...s, live: e.payload?.live || s.live } : s)));
+    return () => { clearInterval(t); off.then((f) => f()).catch(() => {}); };
+  }, []);
+  const live = snap?.live || {};
+  const s = snap?.settings || {};
+  const session = live.mode === 'session';
+  const recording = live.mode !== 'idle' && live.mode;
+  const act = async (label, job) => {
+    try {
+      onStatus(await job());
+      load();
+    } catch (e) {
+      onStatus(String(e));
+    }
+  };
+  const actions = [
+    { icon: Zap, label: 'Klip al', key: s.clipHotkey, run: () => act('clip', async () => { const c = await call('save_instant_clip', { seconds: s.clipSeconds || 30 }); return `Klip kaydedildi: ${c.title}`; }) },
+    { icon: Camera, label: 'Ekran görüntüsü', key: s.shotHotkey, run: () => act('shot', async () => { await call('hide_overlay'); await new Promise((r) => setTimeout(r, 300)); await call('take_screenshot'); return 'Ekran görüntüsü alındı'; }) },
+    { icon: Disc, label: session ? 'Uzun kaydı bitir' : 'Uzun kayıt başlat', key: s.sessionHotkey, run: () => act('session', async () => { await call(session ? 'stop_session' : 'start_session'); return session ? 'Uzun kayıt bitti' : 'Uzun kayıt başladı'; }) },
+    { icon: Bookmark, label: 'Yer imi', key: s.markHotkey, run: () => act('mark', async () => { await call('add_bookmark', { label: 'Yer imi' }); return 'Yer imi eklendi'; }) },
+  ];
+  const quality = [s.resolution || '—', `${s.fps || '—'} FPS`, `${s.bitrateMbps || '—'} Mbps`, s.encoder || 'otomatik kodlayıcı'];
+  return (
+    <div className="flex-1 overflow-y-auto p-6 space-y-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-xl bg-white/5 p-4">
+          <div className="text-[11px] text-white/50 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${session ? 'bg-red-500 animate-pulse' : recording ? 'bg-lime-400' : 'bg-white/30'}`} /> Kayıt</div>
+          <div className="mt-1 text-[15px] font-bold text-white">{session ? `Uzun kayıt · ${formatClock(live.sessionSeconds || 0)}` : recording ? `Anlık tekrar · ${live.bufferSeconds || 0} sn` : 'Kapalı'}</div>
+          <div className="text-[11px] text-white/40 truncate" title={live.message}>{live.message || ''}</div>
+        </div>
+        <div className="rounded-xl bg-white/5 p-4">
+          <div className="text-[11px] text-white/50 flex items-center gap-1.5"><Gamepad2 className="w-3.5 h-3.5" /> Oyun</div>
+          <div className="mt-1 text-[15px] font-bold text-white truncate">{live.game || '—'}</div>
+          <div className="text-[11px] text-white/40 flex items-center gap-1"><Clock className="w-3 h-3" /> {since(live.gameSince)} oynandı</div>
+        </div>
+        <div className="rounded-xl bg-white/5 p-4">
+          <div className="text-[11px] text-white/50 flex items-center gap-1.5"><HardDrive className="w-3.5 h-3.5" /> Depolama</div>
+          <div className="mt-1 text-[15px] font-bold text-white">{storage ? formatBytes(storage.bytes) : '—'}{storage?.limitBytes ? <span className="text-white/40 font-normal"> / {formatBytes(storage.limitBytes)}</span> : null}</div>
+          <div className="text-[11px] text-white/40">{storage?.freeBytes ? `${formatBytes(storage.freeBytes)} boş` : ''}</div>
+        </div>
+        <div className="rounded-xl bg-white/5 p-4">
+          <div className="text-[11px] text-white/50 flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5" /> Kalite</div>
+          <div className="mt-1 text-[15px] font-bold text-white">{quality.slice(0, 2).join(' · ')}</div>
+          <div className="text-[11px] text-white/40 truncate">{quality.slice(2).join(' · ')} · {s.recordingMode === 'session' ? 'Uzun kayıt modu' : 'Klip modu'}</div>
+        </div>
+      </div>
+      <div>
+        <div className="text-[12px] font-bold text-white/70 mb-2">Kısayol eylemleri</div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {actions.map((a) => (
+            <button key={a.label} onClick={a.run} className="rounded-xl bg-white/5 hover:bg-lime-400/15 hover:ring-1 hover:ring-lime-400/50 p-4 text-left transition">
+              <a.icon className="w-5 h-5 text-lime-400" />
+              <div className="mt-2 text-[13px] font-bold text-white">{a.label}</div>
+              {a.key && <div className="mt-0.5 inline-block rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-white/60">{a.key}</div>}
+            </button>
+          ))}
+        </div>
+      </div>
+      {(live.feed || []).length > 0 && (
+        <div>
+          <div className="text-[12px] font-bold text-white/70 mb-2">Bu oturumda yakalananlar</div>
+          <div className="flex flex-wrap gap-1.5">
+            {live.feed.slice(0, 16).map((f, i) => <span key={i} className="rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-white/70">{f.title || f.label || f.kind}</span>)}
+          </div>
+        </div>
+      )}
+      <p className="text-[11px] text-white/35">Pano ve kaplama kayda girmez. Aç/kapat: {s.overlayHotkey || 'Alt+X'} · Esc kapatır.</p>
+    </div>
+  );
+}
 import { MarkerIcon, releaseVideo } from './eventMarkers';
+import logo from '../assets/logo.png';
 
 // Oyun içi kaplama: oyundan çıkmadan son klipleri izle, kırp, sil, linkini kopyala.
 // Ayrı bir saydam pencerede açılır (Rust: toggle_overlay); Esc veya boş alana tıklama kapatır.
@@ -13,6 +106,13 @@ export default function Overlay() {
   const [duration, setDuration] = useState(0);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState('');
+  const [tab, setTab] = useState(() => {
+    try { return localStorage.getItem('axt.overlay.tab') || 'clips'; } catch { return 'clips'; }
+  });
+  const pickTab = (t) => {
+    setTab(t);
+    try { localStorage.setItem('axt.overlay.tab', t); } catch {}
+  };
   const videoRef = useRef(null);
   const selected = clips.find((c) => c.id === selectedId) || clips[0];
 
@@ -105,14 +205,21 @@ export default function Overlay() {
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="flex items-center justify-between px-5 py-3 border-b border-white/10">
             <div className="flex items-center gap-2 text-white font-bold text-sm">
-              <Film className="w-4 h-4 text-lime-400" /> AxT Capture
-              <span className="text-white/40 font-normal">· son klipler</span>
+              <img src={logo} alt="" className="w-5 h-5 rounded" /> AxT Capture
+              <div className="ml-3 flex rounded-lg bg-white/5 p-0.5">
+                {[['dash', 'Pano'], ['clips', 'Son klipler']].map(([id, l]) => (
+                  <button key={id} onClick={() => pickTab(id)} className={`h-7 px-3 rounded-md text-[12px] font-semibold ${tab === id ? 'bg-white/15 text-white' : 'text-white/50 hover:text-white'}`}>{l}</button>
+                ))}
+              </div>
+              {tab === 'dash' && status && <span className="ml-3 text-[12px] font-normal text-lime-300">{status}</span>}
             </div>
             <button onClick={close} className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white" title="Kapat (Esc)">
               <X className="w-4 h-4" />
             </button>
           </div>
-          {selected ? (
+          {tab === 'dash' ? (
+            <Dashboard onStatus={setStatus} close={close} />
+          ) : selected ? (
             <>
               <div className="relative flex-1 min-h-0 bg-black">
                 <video
@@ -172,7 +279,7 @@ export default function Overlay() {
             <div className="flex-1 flex items-center justify-center text-white/50 text-sm">Henüz klip yok. Oyunda kısayolla klip al.</div>
           )}
         </div>
-        <aside className="w-[320px] shrink-0 border-l border-white/10 overflow-y-auto p-3 space-y-2">
+        {tab === 'clips' && <aside className="w-[320px] shrink-0 border-l border-white/10 overflow-y-auto p-3 space-y-2">
           {clips.map((clip) => (
             <button
               key={clip.id}
@@ -190,7 +297,7 @@ export default function Overlay() {
               </div>
             </button>
           ))}
-        </aside>
+        </aside>}
       </div>
     </div>
   );

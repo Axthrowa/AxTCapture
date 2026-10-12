@@ -1,4 +1,4 @@
-//! Discord Rich Presence: "CS2 oynuyor · bu oturumda 12 klip" durumu.
+//! Discord Rich Presence: "AxT Capture · with Counter-Strike 2 · bu oturumda 12 klip" durumu.
 //! Discord masaüstü uygulamasının yerel IPC borusuna (\\.\pipe\discord-ipc-N) yazar; ağa çıkmaz.
 //! Çerçeve: 4 bayt işlem kodu + 4 bayt uzunluk (little-endian) + JSON.
 
@@ -35,7 +35,8 @@ impl Presence {
             "details": details,
             "state": state,
             "timestamps": { "start": started_unix },
-            "assets": { "large_text": "AxT Capture" },
+            // "logo": Developer Portal → Rich Presence → Art Assets'e bu adla yüklenen görsel (yoksa görünmez).
+            "assets": { "large_image": "logo", "large_text": "AxT Capture" },
         });
         self.command(json!({ "pid": std::process::id(), "activity": activity }))
     }

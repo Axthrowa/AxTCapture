@@ -1,3 +1,4 @@
+import { SHAPE_GROUPS, shapeFromKey, extraDefaults, isFxShape, isStrokeMark, extraPath, fillPaint, drawFx, drawEmoji, drawBadge, drawStrokeMark } from './shapes';
 // Metin ve şekil çizimi (Canvas 2D -> doku).
 import { easeOutBack, easeOutCubic } from './animations';
 
@@ -350,10 +351,15 @@ export const SHAPES = [
   { id: 'line', name: 'Çizgi' },
   { id: 'ring', name: 'Halka' },
   { id: 'bubble', name: 'Konuşma balonu' },
+  ...SHAPE_GROUPS.flatMap(([, , list]) => list)
+    .filter(([id]) => !['rect', 'circle', 'triangle', 'star', 'arrow', 'heart', 'line', 'ring', 'bubble'].includes(id))
+    .map(([id, name]) => ({ id, name })),
 ];
 
 export function defaultShape(kind) {
-  return {
+  const sticker = shapeFromKey(kind);
+  if (sticker) return sticker;
+  const base = {
     kind,
     w: kind === 'line' ? 600 : kind === 'arrow' ? 420 : kind === 'bubble' ? 520 : 300,
     h: kind === 'line' ? 12 : kind === 'arrow' ? 200 : kind === 'bubble' ? 300 : 300,
@@ -363,19 +369,33 @@ export function defaultShape(kind) {
     strokeWidth: 0,
     radius: kind === 'rect' ? 0 : 0.1,
   };
+  const extra = extraDefaults(kind);
+  return extra ? { ...base, ...extra } : base;
 }
 
-export function rasterShape(s, { unit = 1, k = 1 } = {}) {
+export function rasterShape(s, { unit = 1, k = 1, local = 0, duration = 1 } = {}) {
   const w = Math.max(2, s.w * unit * k);
   const h = Math.max(2, s.h * unit * k);
   const sw = (s.strokeWidth || 0) * unit * k;
-  const pad = Math.ceil(sw + 2);
+  const shadow = s.shadow ? Math.max(w, h) * 0.06 * s.shadow : 0;
+  const pad = Math.ceil(sw + 2 + shadow * 1.5);
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(w + pad * 2);
   canvas.height = Math.ceil(h + pad * 2);
   const c = canvas.getContext('2d');
   c.translate(pad, pad);
+  const done = () => ({ canvas, width: canvas.width / k, height: canvas.height / k, nearest: false });
+  if (isFxShape(s.kind)) { drawFx(c, s, w, h, local, duration); return done(); }
+  if (s.kind === 'emoji') { drawEmoji(c, { ...s, strokeWidth: sw }, w, h); return done(); }
+  if (s.kind === 'badge') { drawBadge(c, { ...s, shadow: s.shadow ?? 0.6 }, w, h, sw); return done(); }
+  if (shadow > 0) {
+    c.shadowColor = 'rgba(0,0,0,0.55)';
+    c.shadowBlur = shadow;
+    c.shadowOffsetY = shadow * 0.35;
+  }
+  if (isStrokeMark(s.kind)) { drawStrokeMark(c, s, w, h, sw); return done(); }
   c.beginPath();
+  let rule = 'evenodd';
   if (s.kind === 'rect') roundRect(c, 0, 0, w, h, (s.radius || 0) * Math.min(w, h));
   else if (s.kind === 'circle') c.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
   else if (s.kind === 'ring') { c.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); c.ellipse(w / 2, h / 2, w * 0.32, h * 0.32, 0, 0, Math.PI * 2, true); }
@@ -402,16 +422,21 @@ export function rasterShape(s, { unit = 1, k = 1 } = {}) {
   } else if (s.kind === 'bubble') {
     roundRect(c, 0, 0, w, h * 0.78, Math.min(w, h) * 0.18);
     c.moveTo(w * 0.22, h * 0.76); c.lineTo(w * 0.16, h); c.lineTo(w * 0.42, h * 0.76);
+  } else {
+    const r = extraPath(c, s, w, h);
+    if (r === 'fill-nonzero') rule = 'nonzero';
   }
   c.globalAlpha = s.fillOpacity ?? 1;
-  c.fillStyle = s.fill;
-  c.fill('evenodd');
+  c.fillStyle = fillPaint(c, s, w, h);
+  c.fill(rule);
   c.globalAlpha = 1;
+  c.shadowColor = 'transparent';
   if (sw > 0) {
     c.lineWidth = sw;
     c.strokeStyle = s.stroke;
     c.lineJoin = 'round';
+    if (s.dash) c.setLineDash([sw * 2.5, sw * 1.6]);
     c.stroke();
   }
-  return { canvas, width: canvas.width / k, height: canvas.height / k, nearest: false };
+  return done();
 }

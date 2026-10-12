@@ -10,7 +10,6 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
 
-use crate::capture::hidden;
 use crate::models::ScreenTrigger;
 
 /// Şablonun karşılaştırma genişliği (piksel).
@@ -37,7 +36,7 @@ pub fn make_template(image: &Path, region_frac: [f32; 4], out: &Path) -> Result<
         let _ = std::fs::create_dir_all(parent);
     }
     let fake = ScreenTrigger { region: region_frac.to_vec(), ..Default::default() };
-    let status = hidden("ffmpeg")
+    let status = crate::capture::background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(image)
         .args(["-vf", &crop_expr(region(&fake)), "-frames:v", "1", "-update", "1"])
@@ -53,7 +52,7 @@ pub fn make_template(image: &Path, region_frac: [f32; 4], out: &Path) -> Result<
 }
 
 fn decode_gray(input: &Path, filter: &str, keyframes: bool) -> Result<Vec<u8>, String> {
-    let mut command = hidden("ffmpeg");
+    let mut command = crate::capture::background("ffmpeg");
     command.args(["-hide_banner", "-loglevel", "error"]);
     if keyframes {
         command.args(["-skip_frame", "nokey"]);
@@ -200,14 +199,14 @@ mod live {
         let shot = dir.join("shot.png");
         let video = dir.join("seg.mkv");
         let grab = |args: &[&str], out: &std::path::Path| {
-            hidden("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "gfxcapture=monitor_idx=0:max_framerate=30"])
+            crate::capture::hidden("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "gfxcapture=monitor_idx=0:max_framerate=30"])
                 .args(args).arg(out).status().unwrap();
         };
         grab(&["-frames:v", "1", "-vf", "hwdownload,format=bgra", "-update", "1"], &shot);
         grab(&["-frames:v", "90", "-c:v", "hevc_nvenc", "-g", "30"], &video);
         // Şablon videonun ilk karesinden: aynı sıkıştırma, aynı içerik (oyun sahnesi değişse bile HUD sabit kalır).
         let first = dir.join("first.png");
-        hidden("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&video)
+        crate::capture::hidden("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&video)
             .args(["-frames:v", "1", "-update", "1"]).arg(&first).status().unwrap();
         let template = dir.join("tpl.png");
         make_template(&first, [0.0, 0.955, 0.12, 0.045], &template).unwrap();

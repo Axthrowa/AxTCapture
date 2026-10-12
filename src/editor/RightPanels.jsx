@@ -1,22 +1,27 @@
 import React, { useState } from 'react';
 import {
   PenLine, AudioLines, SlidersHorizontal, Paintbrush, Sparkles, Wand, Type, Shapes, ArrowLeftRight, Settings2,
-  FlipHorizontal, FlipVertical, Trash2, ChevronDown, ChevronUp, Eye, EyeOff, RotateCcw, Snowflake, Unlink, Copy,
+  FlipHorizontal, FlipVertical, Trash2, ChevronDown, ChevronUp, Eye, EyeOff, RotateCcw, Snowflake, Unlink, Copy, X,
 } from 'lucide-react';
 import { PanelHeader, Section, Slider, Toggle, Select, ColorInput, Segmented, Tile, Empty, NumberBox } from './ui';
 import { EFFECTS, EFFECT_MAP, defaultParams } from './engine/effects';
-import { FILTERS, DEFAULT_COLOR } from './engine/filters';
-import { TRANSITIONS } from './engine/transitions';
-import { IN_ANIMS, OUT_ANIMS, LOOP_ANIMS } from './engine/animations';
+import { FILTERS, FILTER_CATEGORIES, FILTER_CATEGORY } from './engine/filters';
+import { TRANSITIONS, TRANSITION_MAP, TRANSITION_CATEGORIES, TRANSITION_EASES, familyOf } from './engine/transitions';
+import { IN_ANIMS, OUT_ANIMS, LOOP_ANIMS, ANIM_TIMINGS, ANIM_COMBOS } from './engine/animations';
 import { FONTS, TEXT_PRESETS, TEXT_ANIM_PRESETS, SHAPES, makeTextStyle } from './engine/text';
+import { FX_SHAPES, isFxShape, fxDuration } from './engine/shapes';
+import { presetFromItem } from './engine/vfxPresets';
+import { BLEND_MODES } from './engine/compose';
 import { thumb } from './engine/thumbs';
-import { AnimTile } from './LeftPanels';
+import { AnimTile, TransitionTile } from './LeftPanels';
 import { ASPECTS, uid, maxDuration } from './model';
 import { patchItem, setSpeed, clampTrim } from './actions';
 import {
   KF_PROPS, EASES, evalProp, keyframeAt, setAnimatable, toggleKeyframe, clearKeyframes, setEase, allKeyframeTimes, hasKeyframes, kenBurns,
   fxProp, dropFxKeyframes,
 } from './engine/keyframes';
+import { ColorPanel } from './ColorTools';
+import { hasRamp } from './engine/ramp';
 import { RampSection, ReframeButton, AudioExtras, TrackRegionButton } from './ProPanels';
 
 function Diamond({ on, active, onClick, title }) {
@@ -129,9 +134,19 @@ function GeneralPanel({ item, commit, ctx }) {
             ))}
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            <button onClick={() => ctx.detachAudio(item.id)} className="h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold flex items-center justify-center gap-1"><Unlink className="w-3 h-3" /> Sesi ayır</button>
+            <button onClick={() => ctx.detachAudio(item.id)} title={item.linkGroup ? 'Ses izlerinin videoyla bağlantısını kopar' : 'Videonun sesini ayrı ize çıkar'} className="h-8 min-w-0 px-1.5 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap"><Unlink className="w-3 h-3 shrink-0" /> <span className="truncate">{item.linkGroup ? 'Bağı kopar' : 'Sesi ayır'}</span></button>
             <button onClick={() => ctx.duplicate([item.id])} className="h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold flex items-center justify-center gap-1"><Copy className="w-3 h-3" /> Çoğalt</button>
           </div>
+        </Section>
+      )}
+      {item.type === 'video' && !item.freeze && (
+        <Section title="Ters oynat">
+          <Toggle
+            label={ctx.reversing === item.id ? 'Ters çevriliyor…' : 'Klibi tersten oynat (görüntü ve ses)'}
+            value={!!item.reversed}
+            onChange={() => { if (!ctx.reversing && !hasRamp(item)) ctx.toggleReverse(item.id); }}
+          />
+          {hasRamp(item) && <div className="text-[10px] text-white/40">Hız rampası varken ters oynatma kapalı.</div>}
         </Section>
       )}
       {item.freeze && <Section><div className="text-[11px] text-white/60 flex items-center gap-1.5"><Snowflake className="w-3.5 h-3.5" /> Dondurulmuş kare</div></Section>}
@@ -185,15 +200,112 @@ function GeneralPanel({ item, commit, ctx }) {
           )}
         </Section>
       )}
+      {(item.type === 'video' || item.type === 'gif' || item.type === 'image') && <ChromaSection item={item} commit={commit} />}
+      {item.type !== 'audio' && item.type !== 'adjustment' && <BlendMaskSection item={item} commit={commit} />}
+      {item.type === 'gif' && (
+        <Section title="GIF">
+          <Toggle label="Döngü (sona gelince baştan)" value={item.loop !== false} onChange={(v) => set({ loop: v })} />
+          <Toggle label="Tersten oynat" value={!!item.reverse} onChange={(v) => set({ reverse: v })} />
+          <Slider label="Başlangıç karesi (sn)" value={item.in || 0} min={0} max={Math.max(0.1, item.media?.duration || 3)} step={0.01} def={0} onChange={(v) => set({ in: v }, 'gin')} />
+        </Section>
+      )}
     </div>
   );
 }
 
+// ---------- Chroma key (yeşil ekran) kısayolu: Genel sekmesinde doğrudan ayar ----------
+function ChromaSection({ item, commit }) {
+  const idx = (item.effects || []).findIndex((fx) => fx.type === 'chromaKey');
+  const fx = idx >= 0 ? item.effects[idx] : null;
+  const def = EFFECT_MAP.chromaKey;
+  const params = fx ? { ...defaultParams(def), ...(fx.params || {}) } : null;
+  const setParam = (key, v) => commit((p) => patchItem(p, item.id, (it) => ({ effects: it.effects.map((e, i) => (i === idx ? { ...e, params: { ...(e.params || {}), [key]: v } } : e)) })), { key: `ck-${key}-${item.id}` });
+  const add = (color) => commit((p) => patchItem(p, item.id, (it) => ({ effects: [{ uid: `ck${Date.now()}`, type: 'chromaKey', enabled: true, params: { ...defaultParams(def), color } }, ...(it.effects || [])] })));
+  const remove = () => commit((p) => patchItem(p, item.id, (it) => ({ effects: it.effects.filter((e) => e.type !== 'chromaKey') })));
+  return (
+    <Section title="Arka planı kaldır (Chroma Key)" right={fx ? <button title="Kaldır" onClick={remove} className="text-white/40 hover:text-red-300"><X className="w-3.5 h-3.5" /></button> : null}>
+      {!fx ? (
+        <div className="grid grid-cols-3 gap-1.5">
+          {[['#00ff00', 'Yeşil'], ['#0047ff', 'Mavi'], ['#ff00ff', 'Pembe']].map(([c, l]) => (
+            <button key={c} onClick={() => add(c)} className="h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold flex items-center justify-center gap-1.5">
+              <span className="w-3 h-3 rounded-full" style={{ background: c }} /> {l}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          <Toggle label="Açık" value={fx.enabled !== false} onChange={(v) => commit((p) => patchItem(p, item.id, (it) => ({ effects: it.effects.map((e, i) => (i === idx ? { ...e, enabled: v } : e)) })))} />
+          <ColorInput label="Anahtar renk" value={params.color} onChange={(v) => setParam('color', v)} />
+          <Slider label="Benzerlik" value={params.similarity} min={0} max={1} step={0.005} def={0.4} onChange={(v) => setParam('similarity', v)} />
+          <Slider label="Kenar yumuşaklığı" value={params.smoothness} min={0} max={1} step={0.005} def={0.08} onChange={(v) => setParam('smoothness', v)} />
+          <Slider label="Renk taşması azaltma" value={params.spill} min={0} max={1} step={0.005} def={0.1} onChange={(v) => setParam('spill', v)} />
+        </>
+      )}
+      <div className="text-[10px] text-white/40">Siyah zeminli efekt videolarında: Karışım modu → “Luma anahtar”.</div>
+    </Section>
+  );
+}
+
+function BlendMaskSection({ item, commit }) {
+  const m = item.maskShape || { type: 'none' };
+  const setMask = (patch, key) => commit((p) => patchItem(p, item.id, (it) => ({ maskShape: { x: 0.1, y: 0.1, w: 0.8, h: 0.8, feather: 0.15, ...(it.maskShape || {}), ...patch } })), key ? { key: `mk-${key}-${item.id}` } : undefined);
+  return (
+    <Section title="Karışım ve maske">
+      <Select label="Karışım modu" value={item.blend || 'normal'} options={BLEND_MODES} onChange={(v) => commit((p) => patchItem(p, item.id, { blend: v === 'normal' ? undefined : v }))} />
+      {item.blend === 'luma' && <div className="text-[10px] text-white/40">Siyah arka planlı efekt videolarında siyah alan silinir.</div>}
+      <div className="text-[11px] text-white/60 pt-1">Maske</div>
+      <Segmented value={m.type || 'none'} options={[['none', 'Yok'], ['rect', 'Dikdörtgen'], ['ellipse', 'Elips']]} onChange={(v) => setMask({ type: v })} />
+      {m.type && m.type !== 'none' && (
+        <>
+          <Slider label="Konum X" value={m.x ?? 0.1} min={-0.5} max={1} step={0.005} onChange={(v) => setMask({ x: v }, 'x')} />
+          <Slider label="Konum Y" value={m.y ?? 0.1} min={-0.5} max={1} step={0.005} onChange={(v) => setMask({ y: v }, 'y')} />
+          <Slider label="Genişlik" value={m.w ?? 0.8} min={0.02} max={1.5} step={0.005} onChange={(v) => setMask({ w: v }, 'w')} />
+          <Slider label="Yükseklik" value={m.h ?? 0.8} min={0.02} max={1.5} step={0.005} onChange={(v) => setMask({ h: v }, 'h')} />
+          <Slider label="Yumuşak kenar" value={m.feather ?? 0.15} min={0} max={1} step={0.01} def={0.15} onChange={(v) => setMask({ feather: v }, 'f')} />
+          <Toggle label="Maskeyi ters çevir" value={!!m.invert} onChange={(v) => setMask({ invert: v })} />
+        </>
+      )}
+    </Section>
+  );
+}
+
 // ---------- Ses ----------
+// Videonun ayrı kaydedilmiş ses izleri (oyun / Discord / mikrofon): her biri ayrı seviye ve sessize alma
+function LinkedAudioSection({ item, commit, ctx }) {
+  const peers = (ctx.project?.items || []).filter((i) => i.type === 'audio' && i.linkGroup && i.linkGroup === item.linkGroup);
+  if (!peers.length) return null;
+  const patch = (id, v, key) => commit((p) => patchItem(p, id, v), key ? { key: `${key}-${id}` } : undefined);
+  return (
+    <Section title="Ses izleri">
+      {peers.map((a) => (
+        <div key={a.id} className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-white/80 truncate">{a.sourceLabel || a.name}</span>
+            <button onClick={() => patch(a.id, { muted: !a.muted })} className={`text-[10px] px-1.5 h-5 rounded ${a.muted ? 'bg-red-500/30 text-red-200' : 'bg-white/10 text-white/70'}`}>{a.muted ? 'Sessiz' : 'Açık'}</button>
+          </div>
+          <Slider value={Math.round((a.volume ?? 1) * 100)} min={0} max={200} step={1} def={100} suffix="%" onChange={(v) => patch(a.id, { volume: v / 100 }, 'lvol')} />
+        </div>
+      ))}
+      <div className="text-[10px] text-white/40">Bu klipte sesler ayrı kaydedildi; her biri kendi izinde. Bağlantıyı kopararak bağımsız taşıyabilirsin (sürüklerken Alt).</div>
+    </Section>
+  );
+}
+
 function AudioPanel({ item, commit, ctx }) {
   const { set } = useItemOps(item, commit);
+  if (item.type === 'video' && item.audioSplit) {
+    return (
+      <div className="space-y-3">
+        <LinkedAudioSection item={item} commit={commit} ctx={ctx} />
+        {!item.linkGroup && <div className="text-[11px] text-white/45">Ses izleri bu videodan ayrıldı; zaman çizelgesindeki ses öğelerini seç.</div>}
+      </div>
+    );
+  }
   return (
     <div className="space-y-3">
+      {item.type === 'audio' && item.sourceLabel && (
+        <div className="text-[11px] text-white/55">Kaynak: <b className="text-white/85">{item.sourceLabel}</b>{item.linkGroup ? ' · videoya bağlı' : ''}</div>
+      )}
       <Section title="Ses düzeyi">
         <Toggle label="Sessize al" value={!!item.muted} onChange={(v) => set({ muted: v })} />
         <Slider label="Seviye" value={Math.round((item.volume ?? 1) * 100)} min={0} max={200} step={1} def={100} suffix="%" onChange={(v) => set({ volume: v / 100 }, 'vol')} />
@@ -202,44 +314,33 @@ function AudioPanel({ item, commit, ctx }) {
         <Slider label="Yavaşça aç (sn)" value={item.fadeIn || 0} min={0} max={Math.min(10, item.duration)} step={0.05} def={0} onChange={(v) => set({ fadeIn: v }, 'fi')} />
         <Slider label="Yavaşça kapat (sn)" value={item.fadeOut || 0} min={0} max={Math.min(10, item.duration)} step={0.05} def={0} onChange={(v) => set({ fadeOut: v }, 'fo')} />
       </Section>
+      {!item.freeze && !hasRamp(item) && (
+        <Section title="Hız">
+          <Segmented value={item.speed} options={[[0.5, '0.5x'], [1, '1x'], [1.5, '1.5x'], [2, '2x']]} onChange={(v) => commit((p) => setSpeed(p, item.id, v))} />
+          <Toggle label="Perdeyi koru" value={item.preservePitch !== false} onChange={(v) => set({ preservePitch: v })} />
+        </Section>
+      )}
       {item.type === 'video' && item.media?.hasAudio === false && <div className="text-[11px] text-white/45">Bu videoda ses parçası yok.</div>}
       {!(item.type === 'video' && item.media?.hasAudio === false) && <AudioExtras item={item} commit={commit} ctx={ctx} />}
     </div>
   );
 }
 
-// ---------- Renk ----------
-function ColorPanel({ item, commit }) {
-  const { setNested, set } = useItemOps(item, commit);
-  const c = { ...DEFAULT_COLOR, ...(item.color || {}) };
-  const s = (k) => (v) => setNested('color', { [k]: v }, `color-${k}`);
-  return (
-    <div className="space-y-3">
-      <Section title="Kanallar">
-        <Slider label="Kırmızı" value={c.r} min={0} max={2} step={0.01} def={1} onChange={s('r')} />
-        <Slider label="Yeşil" value={c.g} min={0} max={2} step={0.01} def={1} onChange={s('g')} />
-        <Slider label="Mavi" value={c.b} min={0} max={2} step={0.01} def={1} onChange={s('b')} />
-        <Slider label="Opaklık" value={c.opacity} min={0} max={1} step={0.01} def={1} onChange={s('opacity')} />
-      </Section>
-      <Section title="Renk">
-        <Slider label="Doygunluk" value={c.saturation} min={0} max={3} step={0.01} def={1} onChange={s('saturation')} />
-        <Slider label="Ton" value={c.hue} min={-180} max={180} step={1} def={0} onChange={s('hue')} />
-        <Slider label="Canlılık" value={c.vibrance} min={-1} max={1} step={0.01} def={0} onChange={s('vibrance')} />
-      </Section>
-      <Section title="Işık">
-        <Slider label="Parlaklık" value={c.brightness} min={0} max={3} step={0.01} def={1} onChange={s('brightness')} />
-        <Slider label="Kontrast" value={c.contrast} min={0} max={3} step={0.01} def={1} onChange={s('contrast')} />
-        <Slider label="Gama" value={c.gamma} min={0.1} max={3} step={0.01} def={1} onChange={s('gamma')} />
-      </Section>
-      <button onClick={() => set({ color: { ...DEFAULT_COLOR } })} className="w-full h-8 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold">Varsayılana dön</button>
-    </div>
-  );
-}
-
 // ---------- Filtreler ----------
+const FAV_KEY = 'axt.editor.filterFavs';
+const readFavs = () => { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch (e) { return []; } };
 function FiltersPanel({ item, commit }) {
   const { set, setNested } = useItemOps(item, commit);
   const current = item.filter?.name || 'normal';
+  const [cat, setCat] = useState('all');
+  const [favs, setFavs] = useState(readFavs);
+  const toggleFav = (id) => {
+    const next = favs.includes(id) ? favs.filter((x) => x !== id) : [...favs, id];
+    setFavs(next);
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch (e) { /* tarayıcı depolaması yok */ }
+  };
+  const cats = favs.length ? [...FILTER_CATEGORIES.slice(0, 1), ['fav', '★ Favoriler'], ...FILTER_CATEGORIES.slice(1)] : FILTER_CATEGORIES;
+  const list = FILTERS.filter((f) => f.id === 'normal' || cat === 'all' || (cat === 'fav' ? favs.includes(f.id) : FILTER_CATEGORY[f.id] === cat));
   return (
     <div className="space-y-3">
       {current !== 'normal' && (
@@ -247,9 +348,23 @@ function FiltersPanel({ item, commit }) {
           <Slider value={item.filter.intensity ?? 1} min={0} max={1} step={0.01} onChange={(v) => setNested('filter', { intensity: v }, 'fi')} />
         </Section>
       )}
+      <div className="flex flex-wrap gap-1">
+        {cats.map(([id, label]) => (
+          <button key={id} onClick={() => setCat(id)} className={`h-6 px-2 rounded-full text-[11px] font-semibold ${cat === id ? 'bg-white text-black' : 'bg-white/[0.06] text-white/70 hover:text-white'}`}>{label}</button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-2">
-        {FILTERS.map((f) => (
-          <Tile key={f.id} label={f.name} image={thumb('filter', f.id)} active={current === f.id} onClick={() => set({ filter: { name: f.id, intensity: item.filter?.intensity ?? 1 } })} />
+        {list.map((f) => (
+          <div key={f.id} className="relative group/fav">
+            <Tile label={f.name} image={thumb('filter', f.id)} active={current === f.id} onClick={() => set({ filter: { name: f.id, intensity: item.filter?.intensity ?? 1 } })} />
+            {f.id !== 'normal' && (
+              <button
+                title={favs.includes(f.id) ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+                onClick={() => toggleFav(f.id)}
+                className={`absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-[11px] leading-none flex items-center justify-center ${favs.includes(f.id) ? 'text-[#c6f432]' : 'text-white/70 opacity-0 group-hover/fav:opacity-100'}`}
+              >★</button>
+            )}
+          </div>
         ))}
       </div>
     </div>
@@ -283,8 +398,55 @@ function EffectsPanel({ item, commit, ctx }) {
     [list[i], list[j]] = [list[j], list[i]];
     return { effects: list };
   }));
+  // Sürükleyerek sıralama
+  const [dragUid, setDragUid] = useState(null);
+  const dropOn = (targetUid) => {
+    if (!dragUid || dragUid === targetUid) return;
+    commit((p) => patchItem(p, item.id, (it) => {
+      const list = [...it.effects];
+      const from = list.findIndex((e) => e.uid === dragUid);
+      const to = list.findIndex((e) => e.uid === targetUid);
+      if (from < 0 || to < 0) return {};
+      const [m] = list.splice(from, 1);
+      list.splice(to, 0, m);
+      return { effects: list };
+    }));
+    setDragUid(null);
+  };
+  const duplicateFx = (fx) => commit((p) => patchItem(p, item.id, (it) => {
+    const i = it.effects.findIndex((e) => e.uid === fx.uid);
+    const copy = { ...structuredClone(fx), uid: uid('fx') };
+    const list = [...it.effects];
+    list.splice(i + 1, 0, copy);
+    return { effects: list };
+  }));
+  const resetFx = (fx) => commit((p) => patchItem(p, item.id, (it) => ({
+    effects: it.effects.map((e) => (e.uid === fx.uid ? { ...e, params: defaultParams(EFFECT_MAP[e.type]) } : e)),
+    keyframes: dropFxKeyframes(it.keyframes, fx.uid),
+  })));
+  const isAdj = item.type === 'adjustment';
   return (
     <div className="space-y-3">
+      {isAdj && (
+        <Section title="VFX katmanı">
+          <Select label="Kapsam" value={item.scope || 'all'} options={[['all', 'Altındaki tüm katmanlar'], ['below', 'Yalnızca hemen altındaki iz']]} onChange={(v) => commit((p) => patchItem(p, item.id, { scope: v === 'all' ? undefined : v }))} />
+          <Slider label="Yavaşça gel (sn)" value={item.fxFadeIn || 0} min={0} max={Math.min(5, item.duration)} step={0.05} def={0} onChange={(v) => commit((p) => patchItem(p, item.id, { fxFadeIn: v }), { key: `ffi-${item.id}` })} />
+          <Slider label="Yavaşça git (sn)" value={item.fxFadeOut || 0} min={0} max={Math.min(5, item.duration)} step={0.05} def={0} onChange={(v) => commit((p) => patchItem(p, item.id, { fxFadeOut: v }), { key: `ffo-${item.id}` })} />
+          <button disabled={!effects.length} onClick={() => { ctx.saveVfxPreset(presetFromItem(item, item.name)); ctx.notify('Kombinasyon kaydedildi (VFX → Hazır)'); }}
+            className="w-full h-8 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold disabled:opacity-40">Kombinasyon olarak kaydet</button>
+        </Section>
+      )}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button onClick={() => ctx.setLeft('vfx')} className="h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold">VFX panelinden ekle</button>
+        <button
+          disabled={!effects.length}
+          onPointerDown={() => ctx.setCompareOff(item.id)}
+          onPointerUp={() => ctx.setCompareOff(null)}
+          onPointerLeave={() => ctx.setCompareOff(null)}
+          title="Basılı tut: efektsiz hâli göster"
+          className="h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 active:bg-white active:text-black text-[11px] font-semibold disabled:opacity-40"
+        >Öncesi / sonrası</button>
+      </div>
       {effects.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[11px] font-semibold text-white/60">Uygulanan efektler</div>
@@ -293,12 +455,16 @@ function EffectsPanel({ item, commit, ctx }) {
             if (!def) return null;
             const isOpen = open === fx.uid;
             return (
-              <div key={fx.uid} className="rounded-lg bg-white/[0.05]">
-                <div className="flex items-center gap-1 h-9 px-2">
+              <div key={fx.uid} className={`rounded-lg bg-white/[0.05] ${dragUid && dragUid !== fx.uid ? 'ring-1 ring-white/10' : ''}`}
+                onDragOver={(e) => { if (dragUid) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); dropOn(fx.uid); }}>
+                <div className="flex items-center gap-1 h-9 px-2" draggable onDragStart={(e) => { setDragUid(fx.uid); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', fx.uid); }} onDragEnd={() => setDragUid(null)}>
+                  <span className="cursor-grab text-white/30 text-[10px] select-none" title="Sürükleyerek sırala">⋮⋮</span>
                   <button onClick={() => setOpen(isOpen ? null : fx.uid)} className="flex-1 text-left text-[12px] font-semibold truncate">{def.name}</button>
                   <button title="Yukarı" disabled={i === 0} onClick={() => moveFx(fx.uid, -1)} className="text-white/40 hover:text-white disabled:opacity-20"><ChevronUp className="w-3.5 h-3.5" /></button>
                   <button title="Aşağı" disabled={i === effects.length - 1} onClick={() => moveFx(fx.uid, 1)} className="text-white/40 hover:text-white disabled:opacity-20"><ChevronDown className="w-3.5 h-3.5" /></button>
                   <button title="Aç/kapat" onClick={() => update(fx.uid, (e) => ({ ...e, enabled: e.enabled === false }))} className="text-white/50 hover:text-white">{fx.enabled === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}</button>
+                  <button title="Çoğalt" onClick={() => duplicateFx(fx)} className="text-white/40 hover:text-white"><Copy className="w-3.5 h-3.5" /></button>
+                  <button title="Varsayılana sıfırla" onClick={() => resetFx(fx)} className="text-white/40 hover:text-white"><RotateCcw className="w-3.5 h-3.5" /></button>
                   <button title="Kaldır" onClick={() => remove(fx.uid)} className="text-white/40 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
                 {isOpen && def.params.length > 0 && (
@@ -347,10 +513,30 @@ function AnimationPanel({ item, commit }) {
       {cur.type && (
         <Section title={list.find((a) => a.id === cur.type)?.name} right={<button onClick={() => setSlotData({ type: null })} className="text-[10px] text-white/50 hover:text-red-400">Kaldır</button>}>
           {slot !== 'loop' ? (
-            <Slider label="Süre (sn)" value={cur.duration || 0.5} min={0.1} max={Math.max(0.2, Math.min(5, item.duration))} step={0.05} onChange={(v) => setSlotData({ duration: v }, `ad-${item.id}`)} />
+            <>
+              <Slider label="Süre (sn)" value={cur.duration || 0.5} min={0.1} max={Math.max(0.2, Math.min(5, item.duration))} step={0.05} onChange={(v) => setSlotData({ duration: v }, `ad-${item.id}`)} />
+              <Select label="Zamanlama" value={cur.ease || ''} options={ANIM_TIMINGS} onChange={(v) => setSlotData({ ease: v || undefined })} />
+            </>
           ) : (
             <Slider label="Hız" value={cur.speed || 1} min={0.1} max={5} step={0.05} onChange={(v) => setSlotData({ speed: v }, `as-${item.id}`)} />
           )}
+        </Section>
+      )}
+      {slot !== 'loop' && (
+        <Section title="Kombo (giriş + çıkış)">
+          <div className="grid grid-cols-2 gap-1.5">
+            {ANIM_COMBOS.map((c) => {
+              const on = anim.in?.type === c.in && anim.out?.type === c.out;
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => commit((p) => patchItem(p, item.id, (it) => ({ anim: { ...(it.anim || {}), in: { ...(it.anim?.in || {}), type: c.in, duration: it.anim?.in?.duration || 0.5 }, out: { ...(it.anim?.out || {}), type: c.out, duration: it.anim?.out?.duration || 0.5 } } })))}
+                  className={`h-8 px-1.5 rounded-md border text-[11px] font-semibold truncate ${on ? 'bg-white text-black border-white' : 'bg-black/30 border-white/10 hover:border-white/30'}`}
+                  title={c.name}
+                >{c.name}</button>
+              );
+            })}
+          </div>
         </Section>
       )}
       <div className="grid grid-cols-2 gap-2">
@@ -451,40 +637,98 @@ function TextPanel({ item, commit, focusRef }) {
 function ShapePanel({ item, commit }) {
   const s = item.shape;
   const set = (patch, key) => commit((p) => patchItem(p, item.id, (it) => ({ shape: { ...it.shape, ...patch } })), { key: key ? `sh-${key}-${item.id}` : undefined });
+  const fx = isFxShape(s.kind);
+  const isEmoji = s.kind === 'emoji';
+  const isBadge = s.kind === 'badge';
+  const plain = !fx && !isEmoji && !isBadge;
+  const kinds = SHAPES.map((x) => [x.id, x.name]);
   return (
     <div className="space-y-3">
-      <Section title="Şekil">
-        <Select value={s.kind} onChange={(v) => set({ kind: v })} options={SHAPES.map((x) => [x.id, x.name])} />
-        <Slider label="Genişlik" value={s.w} min={4} max={3000} step={1} onChange={(v) => set({ w: v }, 'w')} />
-        <Slider label="Yükseklik" value={s.h} min={4} max={3000} step={1} onChange={(v) => set({ h: v }, 'h')} />
-        {s.kind === 'rect' && <Slider label="Köşe yuvarlaklığı" value={s.radius || 0} min={0} max={0.5} step={0.01} onChange={(v) => set({ radius: v }, 'r')} />}
+      <Section title={fx ? 'Efekt' : isEmoji || isBadge ? 'Sticker' : 'Şekil'}>
+        {plain && <Select value={s.kind} onChange={(v) => set({ kind: v, ...(v === 'polygon' && !s.sides ? { sides: 7 } : {}) })} options={kinds} />}
+        {fx && <Select value={s.kind} onChange={(v) => set({ kind: v })} options={FX_SHAPES} />}
+        {(isEmoji || isBadge || s.kind === 'fx_killbanner') && (
+          <div className="space-y-1">
+            <div className="text-[11px] text-white/60">{isEmoji ? 'Emoji' : 'Yazı'}</div>
+            <input value={s.text || ''} onChange={(e) => set({ text: e.target.value }, 'tx')} onKeyDown={(e) => e.stopPropagation()}
+              className="w-full h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[13px] text-white outline-none" />
+          </div>
+        )}
+        <Slider label="Genişlik" value={s.w} min={4} max={3840} step={1} onChange={(v) => set({ w: v }, 'w')} />
+        <Slider label="Yükseklik" value={s.h} min={4} max={2160} step={1} onChange={(v) => set({ h: v }, 'h')} />
+        {s.kind === 'polygon' && <Slider label="Kenar sayısı" value={s.sides || 7} min={3} max={16} step={1} onChange={(v) => set({ sides: v }, 'sd')} />}
+        {['rect', 'roundrect', 'frame'].includes(s.kind) && <Slider label="Köşe yuvarlaklığı" value={s.radius || 0} min={0} max={0.5} step={0.01} onChange={(v) => set({ radius: v }, 'r')} />}
+        {fx && <Slider label="Rastgelelik tohumu" value={s.seed || 1} min={1} max={99} step={1} onChange={(v) => set({ seed: v }, 'seed')} />}
       </Section>
-      <Section title="Dolgu">
-        <ColorInput label="Renk" value={s.fill} onChange={(v) => set({ fill: v }, 'f')} />
-        <Slider label="Opaklık" value={s.fillOpacity ?? 1} min={0} max={1} step={0.01} onChange={(v) => set({ fillOpacity: v }, 'fo')} />
-      </Section>
-      <Section title="Kenarlık">
-        <Slider label="Kalınlık" value={s.strokeWidth || 0} min={0} max={60} step={1} def={0} onChange={(v) => set({ strokeWidth: v }, 'sw')} />
-        <ColorInput label="Renk" value={s.stroke} onChange={(v) => set({ stroke: v }, 'sc')} />
-      </Section>
+      {fx && (
+        <Section title="Animasyon">
+          <Slider label="Hız" value={s.speed ?? 1} min={0.1} max={4} step={0.05} def={1} onChange={(v) => set({ speed: v }, 'spd')} />
+          <Slider label={s.kind === 'fx_hitmarker' || s.kind === 'fx_shockwave' ? 'Kalınlık' : 'Yoğunluk (parçacık sayısı)'} value={s.amount ?? 1} min={0.2} max={4} step={0.05} def={1} onChange={(v) => set({ amount: v }, 'amt')} />
+          <Slider label="Parlama" value={s.glow ?? 0} min={0} max={1} step={0.01} def={0} onChange={(v) => set({ glow: v }, 'glw')} />
+          <Toggle label="Döngü (öğe boyunca tekrarla)" value={!!s.loop} onChange={(v) => set({ loop: v })} />
+          {s.loop && <Slider label="Döngü süresi (sn)" value={s.cycle || fxDuration(s.kind)} min={0.2} max={10} step={0.05} onChange={(v) => set({ cycle: v }, 'cyc')} />}
+        </Section>
+      )}
+      {!isEmoji && (
+        <Section title={isBadge ? 'Renkler' : 'Dolgu'}>
+          <ColorInput label={plain ? 'Renk' : 'Ana renk'} value={s.fill} onChange={(v) => set({ fill: v }, 'f')} />
+          {plain && <Select label="Gradyan" value={s.gradient || ''} options={[['', 'Yok (düz renk)'], ['vertical', 'Dikey'], ['horizontal', 'Yatay'], ['radial', 'Radyal']]} onChange={(v) => set({ gradient: v || undefined, fill2: s.fill2 || '#c6f432' })} />}
+          {(isBadge || (plain && s.gradient) || ['fx_burst', 'fx_sparkle', 'fx_confetti', 'fx_glitch', 'fx_killbanner'].includes(s.kind)) && (
+            <ColorInput label={s.kind === 'fx_killbanner' ? 'Alt şerit rengi' : 'İkinci renk'} value={s.fill2 || '#c6f432'} onChange={(v) => set({ fill2: v }, 'f2')} />
+          )}
+          {(s.kind === 'fx_confetti' || s.kind === 'fx_glitch') && (
+            <Segmented value={s.palette || 'default'} options={[['default', 'Hazır renkler'], ['custom', 'Kendi renklerim']]} onChange={(v) => set({ palette: v })} />
+          )}
+          {(isBadge || s.kind === 'fx_killbanner') && <ColorInput label="Yazı rengi" value={s.textColor || '#ffffff'} onChange={(v) => set({ textColor: v }, 'tc')} />}
+          <Slider label="Opaklık" value={s.fillOpacity ?? 1} min={0} max={1} step={0.01} onChange={(v) => set({ fillOpacity: v }, 'fo')} />
+        </Section>
+      )}
+      {!fx && (
+        <Section title={isEmoji ? 'Parıltı' : 'Kenarlık ve gölge'}>
+          <Slider label={isEmoji ? 'Parıltı' : 'Kalınlık'} value={s.strokeWidth || 0} min={0} max={60} step={1} def={0} onChange={(v) => set({ strokeWidth: v }, 'sw')} />
+          <ColorInput label="Renk" value={s.stroke} onChange={(v) => set({ stroke: v }, 'sc')} />
+          {plain && <Toggle label="Kesikli kenarlık" value={!!s.dash} onChange={(v) => set({ dash: v })} />}
+          {!isEmoji && <Slider label="Gölge" value={s.shadow || 0} min={0} max={1} step={0.01} def={0} onChange={(v) => set({ shadow: v }, 'shd')} />}
+        </Section>
+      )}
     </div>
   );
 }
 
 // ---------- Geçiş ----------
-function TransitionPanel({ item, commit, clearSelection }) {
+function TransitionPanel({ item, commit, clearSelection, edge = 'in', ctx }) {
+  const [cat, setCat] = useState('all');
   if (!item) return <Empty>Geçiş bulunamadı.</Empty>;
-  const tr = item.transitionIn || {};
-  const set = (patch, key) => commit((p) => patchItem(p, item.id, (it) => ({ transitionIn: { ...(it.transitionIn || { duration: 0.6 }), ...patch } })), { key });
+  const key = edge === 'out' ? 'transitionOut' : 'transitionIn';
+  const tr = item[key] || {};
+  const set = (patch, k) => commit((p) => patchItem(p, item.id, (it) => ({ [key]: { ...(it[key] || { duration: 0.6 }), ...patch } })), { key: k });
+  const fam = familyOf(tr.type);
+  const list = TRANSITIONS.filter((t) => cat === 'all' || t.cat === cat);
   return (
     <div className="space-y-3">
-      <Section title="Süre">
-        <Slider value={tr.duration || 0.6} min={0.1} max={Math.max(0.2, Math.min(4, item.duration * 2))} step={0.05} onChange={(v) => set({ duration: v }, `trd-${item.id}`)} />
+      <div className="text-[11px] text-white/50">{edge === 'out' ? 'Klip sonu geçişi' : 'Kesim / klip başı geçişi'} · <b className="text-white/80">{TRANSITION_MAP[tr.type]?.name || '—'}</b></div>
+      <Section title="Ayarlar">
+        <Slider label="Süre (sn)" value={tr.duration || 0.6} min={0.1} max={Math.max(0.2, Math.min(4, item.duration * 2))} step={0.05} onChange={(v) => set({ duration: v }, `trd-${item.id}`)} />
+        <Select label="Yumuşatma" value={tr.ease || 'linear'} options={TRANSITION_EASES} onChange={(v) => set({ ease: v === 'linear' ? undefined : v })} />
+        {fam && (
+          <div className="space-y-1">
+            <div className="text-[11px] text-white/60">Yön</div>
+            <Segmented value={tr.type} options={fam.dirs} onChange={(v) => set({ type: v })} />
+          </div>
+        )}
       </Section>
-      <button onClick={() => { commit((p) => patchItem(p, item.id, { transitionIn: null })); clearSelection(); }} className="w-full h-8 rounded-md bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[12px] font-semibold">Geçişi kaldır</button>
+      <div className="grid grid-cols-2 gap-1.5">
+        {edge === 'in' && <button onClick={() => ctx.applyTransitionAll(tr.type)} className="h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold">Tüm kesimlere uygula</button>}
+        <button onClick={() => { commit((p) => patchItem(p, item.id, { [key]: null })); clearSelection(); }} className={`h-8 rounded-md bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[11px] font-semibold ${edge === 'in' ? '' : 'col-span-2'}`}>Geçişi kaldır</button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {TRANSITION_CATEGORIES.map(([id, label]) => (
+          <button key={id} onClick={() => setCat(id)} className={`h-6 px-2 rounded-full text-[11px] font-semibold ${cat === id ? 'bg-white text-black' : 'bg-white/[0.06] text-white/70 hover:text-white'}`}>{label}</button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-2">
-        {TRANSITIONS.map((t) => (
-          <Tile key={t.id} label={t.name} image={thumb('transition', t.id)} active={tr.type === t.id} onClick={() => set({ type: t.id })} />
+        {list.map((t) => (
+          <TransitionTile key={t.id} t={t} active={tr.type === t.id} onClick={() => set({ type: t.id })} />
         ))}
       </div>
     </div>
@@ -499,6 +743,10 @@ function ProjectPanel({ project, commit, ctx }) {
         <Select label="En-boy oranı" value={project.aspect} onChange={(v) => commit((p) => ({ ...p, aspect: v }))} options={Object.entries(ASPECTS).map(([k, a]) => [k, a.label])} />
         <Segmented value={project.fps} options={[[30, '30 FPS'], [60, '60 FPS']]} onChange={(v) => commit((p) => ({ ...p, fps: v }))} />
         <ColorInput label="Arka plan" value={project.background || '#000000'} onChange={(v) => commit((p) => ({ ...p, background: v }), { key: 'bg' })} />
+        <Slider label="Varsayılan geçiş süresi (sn)" value={project.transitionDuration || 0.6} min={0.1} max={3} step={0.05} def={0.6} onChange={(v) => commit((p) => ({ ...p, transitionDuration: v }), { key: 'trd' })} />
+      </Section>
+      <Section title="Ses izleri">
+        <Toggle label="Klip eklerken sesleri ayır (oyun / Discord / mikrofon)" value={project.splitAudio !== false} onChange={(v) => ctx.setSplitAudio(v)} />
       </Section>
       <Section title="Önizleme">
         <Slider label="Ana ses" value={Math.round(ctx.masterVolume * 100)} min={0} max={150} step={1} suffix="%" onChange={(v) => ctx.setMasterVolume(v / 100)} />
@@ -512,6 +760,9 @@ function ProjectPanel({ project, commit, ctx }) {
           <div><b>Ctrl+Z / Ctrl+Y</b> geri al / yinele</div>
           <div><b>← →</b> kare adımı (Shift: 1 sn)</div>
           <div><b>Ctrl + tekerlek</b> zaman çizelgesini yakınlaştır</div>
+          <div><b>Shift+Del</b> dalgalı sil · <b>G</b> boşlukları kapat</div>
+          <div><b>Shift+M</b> işaretçi · <b>, / .</b> olaylara atla</div>
+          <div><b>?</b> tüm kısayollar</div>
         </div>
       </Section>
     </div>
@@ -527,10 +778,10 @@ export default function RightPanel({ tab, item, selection, project, commit, ctx,
       <PanelHeader title={def.label} onClose={onClose} />
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-4">
         {def.id === 'project' && <ProjectPanel project={project} commit={commit} ctx={ctx} />}
-        {def.id === 'transition' && <TransitionPanel item={transitionItem} commit={commit} clearSelection={() => ctx.select(null)} />}
+        {def.id === 'transition' && <TransitionPanel item={transitionItem} commit={commit} clearSelection={() => ctx.select(null)} edge={selection.edge || 'in'} ctx={ctx} />}
         {item && def.id === 'general' && <GeneralPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'audio' && <AudioPanel item={item} commit={commit} ctx={ctx} />}
-        {item && def.id === 'color' && <ColorPanel item={item} commit={commit} />}
+        {item && def.id === 'color' && <ColorPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'filters' && <FiltersPanel item={item} commit={commit} />}
         {item && def.id === 'effects' && <EffectsPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'animation' && <AnimationPanel item={item} commit={commit} />}

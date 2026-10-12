@@ -136,9 +136,16 @@ pub async fn editor_import_bytes(app: AppHandle, request: Request<'_>) -> Result
 }
 
 #[tauri::command]
-pub async fn editor_waveform(app: AppHandle, path: String) -> Result<Vec<u8>, String> {
+pub async fn editor_waveform(app: AppHandle, path: String, stream: Option<usize>) -> Result<Vec<u8>, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::waveform(&cache, &path)).await
+    blocking(move || core::waveform(&cache, &path, stream.unwrap_or(0))).await
+}
+
+/// Bir ses akışını önizleme için ayrı dosyaya çıkarır (oyun / Discord / mikrofon izleri).
+#[tauri::command]
+pub async fn editor_audio_stream(app: AppHandle, path: String, stream: usize) -> Result<String, String> {
+    let cache = cache_dir(&app);
+    blocking(move || core::audio_stream_file(&cache, &path, stream)).await
 }
 
 #[tauri::command]
@@ -151,6 +158,13 @@ pub async fn editor_filmstrip(app: AppHandle, path: String) -> Result<String, St
 pub async fn editor_proxy(app: AppHandle, path: String, start: f64, end: f64, max_w: u32, max_h: u32) -> Result<Proxy, String> {
     let cache = cache_dir(&app);
     blocking(move || core::proxy(&cache, &path, start, end, max_w.max(64), max_h.max(64))).await
+}
+
+/// Seçili bölümün ters çevrilmiş kopyası (FAZ I1 · Ters oynat).
+#[tauri::command]
+pub async fn editor_reverse(app: AppHandle, path: String, start: f64, end: f64) -> Result<String, String> {
+    let cache = cache_dir(&app);
+    blocking(move || core::reverse_segment(&cache, &path, start, end)).await
 }
 
 #[tauri::command]
@@ -260,6 +274,14 @@ pub struct FinishArgs {
     pub target_mb: f64,
     #[serde(default)]
     pub gif_width: u32,
+    /// Ses izlerini ayrı tut: karışık + zaman çizelgesindeki her ses izi ayrı (MKV)
+    #[serde(default)]
+    pub separate_tracks: bool,
+    /// FAZ H5: yumuşak altyazı izi (SRT metni) — MKV/MP4 içine açılıp kapatılabilir iz olarak eklenir
+    #[serde(default)]
+    pub soft_subtitles: String,
+    #[serde(default)]
+    pub subtitle_language: String,
 }
 
 #[tauri::command]
@@ -288,7 +310,8 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
             return Err("Görüntü verisi alınamadı.".into());
         }
         fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
-        let out = output_dir.join(format!("edit_{}.mp4", stamp()));
+        let multi = args.separate_tracks && (args.format.is_empty() || args.format == "mp4" || args.format == "mkv");
+        let out = output_dir.join(format!("edit_{}.{}", stamp(), if multi { "mkv" } else { "mp4" }));
         let v = video.to_string_lossy().to_string();
         let rate = args.fps.max(fps).to_string();
         let vargs: Vec<String> = if mode == "h264" {
@@ -296,16 +319,24 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
         } else {
             vec!["-i".to_string(), v]
         };
-        let res = core::mux(&vargs, true, &args.audio, args.duration.max(0.05), &out);
-        let res = match res {
-            Ok(()) => Ok(()),
-            // akış kopyalanamazsa yeniden kodla
-            Err(_) => core::mux(&vargs, false, &args.audio, args.duration.max(0.05), &out),
-        };
+        let total = args.duration.max(0.05);
+        let mux = |copy: bool| if multi { core::mux_tracks(&vargs, copy, &args.audio, total, &out) } else { core::mux(&vargs, copy, &args.audio, total, &out) };
+        // akış kopyalanamazsa yeniden kodla
+        let res = mux(true).or_else(|_| mux(false));
         let _ = fs::remove_dir_all(&dir);
         res?;
+        if multi {
+            if !args.soft_subtitles.trim().is_empty() {
+                core::add_soft_subs(&out, &args.soft_subtitles, &args.subtitle_language)?;
+            }
+            return Ok(out);
+        }
         let format = if args.format.is_empty() { "mp4" } else { args.format.as_str() };
-        core::convert(&out, format, args.target_mb, args.duration.max(0.05), args.gif_width)
+        let done = core::convert(&out, format, args.target_mb, args.duration.max(0.05), args.gif_width)?;
+        if !args.soft_subtitles.trim().is_empty() && matches!(format, "mp4" | "mkv") {
+            core::add_soft_subs(&done, &args.soft_subtitles, &args.subtitle_language)?;
+        }
+        Ok(done)
     })
     .await?;
     let engine = app.state::<Engine>();
@@ -446,17 +477,41 @@ fn whisper_dirs(app: &AppHandle) -> Vec<PathBuf> {
 }
 
 fn whisper_find(app: &AppHandle) -> (Option<PathBuf>, Option<PathBuf>) {
+    whisper_find_model(app, "")
+}
+
+/// İstenen model (ggml-<ad>.bin) varsa onu, yoksa bulunan ilk modeli döner.
+fn whisper_find_model(app: &AppHandle, preferred: &str) -> (Option<PathBuf>, Option<PathBuf>) {
     let mut exe = None;
     let mut model = None;
+    let want = format!("ggml-{preferred}.bin");
     for d in whisper_dirs(app) {
         if exe.is_none() {
             exe = core::find_file(&d, 3, &|n| n == "whisper-cli.exe" || n == "whisper-cli");
         }
-        if model.is_none() {
-            model = core::find_file(&d, 2, &|n| n.starts_with("ggml-") && n.ends_with(".bin"));
+        if model.is_none() && !preferred.is_empty() {
+            model = core::find_file(&d, 2, &|n| n == want);
+        }
+    }
+    if model.is_none() {
+        for d in whisper_dirs(app) {
+            if model.is_none() {
+                model = core::find_file(&d, 2, &|n| n.starts_with("ggml-") && n.ends_with(".bin"));
+            }
         }
     }
     (exe, model)
+}
+
+fn whisper_models(app: &AppHandle) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in ["tiny", "base", "small", "medium"] {
+        let want = format!("ggml-{name}.bin");
+        if whisper_dirs(app).iter().any(|d| core::find_file(d, 2, &|n| n == want).is_some()) {
+            out.push(name.to_string());
+        }
+    }
+    out
 }
 
 /// Kurulu whisper programı ve modeli (sesli komut için).
@@ -475,6 +530,7 @@ pub async fn editor_whisper_status(app: AppHandle) -> Result<serde_json::Value, 
         "available": exe.is_some() && model.is_some(),
         "exe": exe.map(|p| p.to_string_lossy().to_string()),
         "model": model.map(|p| p.to_string_lossy().to_string()),
+        "models": whisper_models(&app),
         "folder": root(&app).join("whisper"),
     }))
 }
@@ -536,11 +592,13 @@ pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(),
                 return Err("Whisper arşivi açılamadı.".into());
             }
         }
-        if have_model.is_none() {
-            let target = dir.join(format!("ggml-{model}.bin"));
+        let _ = have_model;
+        // İstenen model yoksa onu indir (başka bir model kurulu olsa bile)
+        let target = dir.join(format!("ggml-{model}.bin"));
+        if !target.exists() && whisper_find_model(&app2, &model).1.map(|p| !p.ends_with(format!("ggml-{model}.bin"))).unwrap_or(true) {
             download(&app2, &format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{model}.bin"), &target, 0.15, 1.0)?;
         }
-        let (exe, m) = whisper_find(&app2);
+        let (exe, m) = whisper_find_model(&app2, &model);
         if exe.is_none() || m.is_none() {
             return Err("Whisper kurulumu tamamlanamadı.".into());
         }
@@ -556,11 +614,20 @@ pub struct TranscribeArgs {
     pub duration: f64,
     #[serde(default)]
     pub language: String,
+    /// "tiny" | "base" | "small" | "medium" (boş: kurulu olan)
+    #[serde(default)]
+    pub model: String,
+    /// Konuşmayı İngilizceye çevirerek yaz (whisper --translate)
+    #[serde(default)]
+    pub translate: bool,
+    /// Satır başına en fazla karakter (0: 48)
+    #[serde(default)]
+    pub max_len: u32,
 }
 
 #[tauri::command]
 pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<Vec<Segment>, String> {
-    let (exe, model) = whisper_find(&app);
+    let (exe, model) = whisper_find_model(&app, &args.model);
     let exe = exe.ok_or("Whisper kurulu değil.")?;
     let model = model.ok_or("Whisper modeli bulunamadı.")?;
     let work = root(&app).join("render").join(format!("stt_{}", stamp()));
@@ -571,16 +638,7 @@ pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<V
         let base = work.join("out");
         let lang = if args.language.is_empty() { "auto".to_string() } else { args.language.clone() };
         let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
-        let wargs: Vec<String> = vec![
-            "-m".into(), model.to_string_lossy().to_string(),
-            "-f".into(), wav.to_string_lossy().to_string(),
-            "-l".into(), lang,
-            "-t".into(), threads.to_string(),
-            "-osrt".into(),
-            "-of".into(), base.to_string_lossy().to_string(),
-            "-ml".into(), "48".into(),
-            "-sow".into(),
-        ];
+        let wargs = core::whisper_args(&model, &wav, &lang, threads, &base, args.translate, args.max_len);
         let program = exe.to_string_lossy().to_string();
         let out = core::cmd(&program)
             .current_dir(exe.parent().unwrap_or(Path::new(".")))

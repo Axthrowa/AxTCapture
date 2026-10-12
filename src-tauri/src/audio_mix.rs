@@ -323,10 +323,14 @@ pub fn refresh_live_overlay(user: &UserSettings) {
     }
 }
 
+/// Fare kaplamasının çizim stili (Ayarlar → Fare Tasarımı): true = klasik NohBoard faresi.
+static MOUSE_CLASSIC: AtomicBool = AtomicBool::new(false);
+
 fn spawn_overlay(user: &UserSettings, hwnd: u64, stop: Arc<AtomicBool>) -> Vec<Arc<AtomicIsize>> {
     if !user.overlay_inputs {
         return Vec::new();
     }
+    MOUSE_CLASSIC.store(user.mouse_overlay_model == "classic", Ordering::Relaxed);
     let (x, y, w, h) = if hwnd != 0 {
         crate::record::window_bounds(hwnd).unwrap_or_else(|| crate::record::monitor_bounds(user.monitor_index))
     } else {
@@ -484,7 +488,26 @@ unsafe fn paint_keys(dc: HDC) {
     keycap(dc, 110, 90, 102, 24, "Space", key_down(0x20));
 }
 
+/// Klasik NohBoard faresi: düz gövde, sol/sağ tuş ve tekerlek.
+unsafe fn paint_mouse_classic(dc: HDC) {
+    let shell_brush = CreateSolidBrush(COLORREF(0x001A1A1E));
+    let shell_pen = CreatePen(PS_SOLID, 1, COLORREF(0x003A3A44));
+    let ob = SelectObject(dc, shell_brush.into());
+    let op = SelectObject(dc, shell_pen.into());
+    let _ = RoundRect(dc, 18, 8, 86, 162, 52, 52);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    let _ = DeleteObject(shell_brush.into());
+    let _ = DeleteObject(shell_pen.into());
+    keycap(dc, 22, 12, 28, 58, "L", key_down(0x01));
+    keycap(dc, 54, 12, 28, 58, "R", key_down(0x02));
+    keycap(dc, 46, 22, 12, 26, "", key_down(0x04));
+}
+
 unsafe fn paint_mouse(dc: HDC) {
+    if MOUSE_CLASSIC.load(Ordering::Relaxed) {
+        return paint_mouse_classic(dc);
+    }
     // Logitech PRO X2 Superstrike layout
     let shell_poly = [
         POINT { x: 52, y: 6 },

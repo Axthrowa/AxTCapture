@@ -24,6 +24,7 @@ pub const MERGED: &str = "Önceki klibe eklendi.";
 pub(super) const MERGE_LIMIT: u64 = 90;
 /// PUBG maçı boyunca tutulan kayıt (saniye) ve bunun için gereken en az boş alan.
 pub(super) const MATCH_KEEP_SECONDS: u32 = 45 * 60;
+pub(super) const MATCH_FULL_SECONDS: u32 = 100 * 60;
 pub(super) const MATCH_MIN_FREE: u64 = 12 * 1024 * 1024 * 1024;
 
 /// Birleşen klibin başlığını belirleyen öncelik: daha değerli olay başlığı korur.
@@ -164,6 +165,8 @@ pub(super) fn capture_worker(
     let detecting = Arc::new(AtomicBool::new(false));
     let fired: Arc<Mutex<HashMap<String, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
     let hud = Arc::new(Mutex::new(crate::hud_detect::HudState::default()));
+    let mut segs: Vec<Segment> = Vec::new();
+    let mut segs_at: Option<Instant> = None;
 
     'run: loop {
         loop {
@@ -251,12 +254,15 @@ pub(super) fn capture_worker(
 
         if restart_requested && session.is_none() && closing.is_none() && pending.is_empty() {
             restart_requested = false;
-            user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
             fallback_encoder = None;
             failures = 0;
             pipeline = None;
             retry_at = Instant::now();
         }
+        // Döngünün kendi kararları (ekran tetikleyicileri, PUBG, oyun yokken kayıt, oyun profilleri,
+        // yedek klasör) kaydedilen ayarları hemen görsün. Çalışan hat bundan etkilenmez; onu
+        // yeniden kurmak capture_key değişince gelen Restart'ın işi.
+        user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
 
         // Hat sağlığı: ffmpeg düştüyse yeniden kur, donanım kodlayıcı açılmıyorsa yazılıma geç.
         let crashed = pipeline.as_mut().map(|p| !p.running()).unwrap_or(false);
@@ -288,7 +294,7 @@ pub(super) fn capture_worker(
 
         // Yeni bir oyun açıldıysa (veya yakalanan pencere kapandıysa) hattı ona taşı.
         if pipeline.is_some()
-            && session.is_none()
+            && (session.is_none() || auto_session)
             && closing.is_none()
             && pending.is_empty()
             && last_target_check.elapsed() > Duration::from_secs(2)
@@ -299,7 +305,9 @@ pub(super) fn capture_worker(
             let next = pick_target(&user, wanted);
             let lost = current != 0 && !capture::window_alive(current);
             let idle_now = !user.capture_without_game && !next.known;
-            if next.hwnd != current && (next.known || lost || idle_now) {
+            // Kendiliğinden açılan oturum sürerken yalnızca oyun penceresi kapanınca hat taşınır (oturum orada biter).
+            let moving = if session.is_some() { lost } else { next.known || lost || idle_now };
+            if next.hwnd != current && moving {
                 pipeline = None;
                 retry_at = Instant::now();
             }
@@ -343,8 +351,8 @@ pub(super) fn capture_worker(
             let encoder = fallback_encoder.unwrap_or_else(|| capture::pick_encoder(&effective));
             match capture::Pipeline::start(&effective, &target, &dir, generation, encoder) {
                 Ok(p) => {
-                    // Oyun ayarı "uzun kayıt" ise bu oyun açıkken oturum kendiliğinden sürer.
-                    let wants_session = user.profile(&target.game).is_some_and(|pr| pr.recording_mode == "session");
+                    // Oyun ayarı "uzun kayıt" ya da genel "tüm oturumu kaydet" açıksa bu oyun açıkken oturum kendiliğinden sürer.
+                    let wants_session = user.wants_session(&target.game, target.known);
                     if wants_session && session.is_none() && closing.is_none() {
                         session = Some(SessionState { start: (generation, 0), started: Instant::now(), bookmarks: Vec::new() });
                         if let Some(state) = session.as_ref() {
@@ -372,6 +380,9 @@ pub(super) fn capture_worker(
                     );
                     let in_session = session.is_some();
                     with_live(&live, |s| {
+                        if s.game != target.game || s.game_since.is_empty() {
+                            s.game_since = Local::now().to_rfc3339();
+                        }
                         s.game = target.game.clone();
                         s.process = target.process.clone();
                         s.hwnd = target.hwnd;
@@ -389,7 +400,13 @@ pub(super) fn capture_worker(
             }
         }
 
-        let segs = capture::list_segments(&dir);
+        // Tampon klasörü her turda (100 ms) taranmaz: bekleyen klip ya da kapanan oturum yokken
+        // yarım saniyede bir yeter (uzun tamponda binlerce dosya olabilir).
+        let fresh = !pending.is_empty() || closing.is_some() || segs_at.map_or(true, |t| t.elapsed() >= Duration::from_millis(500));
+        if fresh {
+            segs = capture::list_segments(&dir);
+            segs_at = Some(Instant::now());
+        }
         let current_generation = pipeline.as_ref().map(|p| p.generation);
         let live_key = current_generation.map(|generation| {
             segs.iter()
@@ -403,7 +420,7 @@ pub(super) fn capture_worker(
         };
 
         // Ekran algılama: bu oyunun şablonları varsa yeni kapanan segmentin anahtar karelerini tara.
-        if let Some(generation) = current_generation {
+        if let Some(generation) = current_generation.filter(|_| fresh) {
             let closed_latest = segs
                 .iter()
                 .filter(|s| s.generation == generation)
@@ -432,6 +449,7 @@ pub(super) fn capture_worker(
                             drop(state);
                             for event in found {
                                 crate::telemetry::report(GameEvent {
+                                    subkind: if event.kind == "kill" { String::new() } else { event.kind.to_string() },
                                     game: game_name.clone(),
                                     map: String::new(),
                                     kind: event.kind.into(),
@@ -462,10 +480,14 @@ pub(super) fn capture_worker(
                             last.insert(trigger.id.clone(), Instant::now());
                             drop(last);
                             let title = if trigger.label.is_empty() { "Ekrandan algılandı".to_string() } else { trigger.label.clone() };
+                            // Tetikleyicinin olayı katalog kimliği olabilir (victory_royale, knife_kill…);
+                            // genel türü katalogdan gelir. Düz "kill" çoklu öldürme sayacına bırakılır.
+                            let generic = crate::auto_events::event(&game_name, &trigger.event).map(|e| e.kind.to_string()).unwrap_or_else(|| trigger.event.clone());
                             crate::telemetry::report(GameEvent {
+                                subkind: if trigger.event == "kill" { String::new() } else { trigger.event.clone() },
                                 game: game_name.clone(),
                                 map: String::new(),
-                                kind: trigger.event.clone(),
+                                kind: generic,
                                 title,
                                 detail: format!("eşleşme %{:.0}", score * 100.0),
                                 seconds: 0,
@@ -540,13 +562,15 @@ pub(super) fn capture_worker(
         }
 
         // Tampon sınırı: oturum ve bekleyen klip parçalarına dokunma.
-        if pending.is_empty() {
+        if pending.is_empty() && fresh {
             let mut keep_seconds = user.buffer_seconds.clamp(15, 1200);
             // PUBG maç sonu analizi: olaylar maç bitince okunur, kayıt maç boyunca tutulur (diskte yer varsa).
             if MATCH_HOLD.load(Ordering::SeqCst) || (user.pubg_replay && crate::hud_detect::supports(&game)) {
                 let free = crate::devices::free_bytes(&dir).unwrap_or(0);
                 if free > MATCH_MIN_FREE {
-                    keep_seconds = keep_seconds.max(MATCH_KEEP_SECONDS);
+                    // Full Match'te maçın tamamı gerekir (uzun maçlar: 100 dk'ya kadar).
+                    let hold = if MATCH_FULL.load(Ordering::SeqCst) { MATCH_FULL_SECONDS } else { MATCH_KEEP_SECONDS };
+                    keep_seconds = keep_seconds.max(hold);
                 }
             }
             let keep = (keep_seconds / SEGMENT_SECONDS + 3) as usize;

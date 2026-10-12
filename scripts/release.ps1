@@ -23,7 +23,8 @@ $version = $conf.version
 if (-not (Test-Path $KeyPath)) { throw "İmza anahtarı bulunamadı: $KeyPath" }
 
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $KeyPath -Raw
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+# Parola: ortamda verilmişse (surum.bat sorar) o kullanılır, yoksa parolasız anahtar varsayılır.
+if ($null -eq $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "" }
 $bundle = @{ createUpdaterArtifacts = $true }
 if ($CertThumbprint) {
     $bundle.windows = @{ certificateThumbprint = $CertThumbprint; digestAlgorithm = "sha256"; timestampUrl = $TimestampUrl }

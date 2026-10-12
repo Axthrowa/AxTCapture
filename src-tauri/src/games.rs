@@ -53,6 +53,12 @@ const KNOWN: &[(&str, &str)] = &[
     ("blackmythwukong.exe", "Black Myth: Wukong"),
     ("monsterhunterwilds.exe", "Monster Hunter Wilds"),
     ("minecraft.exe", "Minecraft"),
+    ("aces.exe", "War Thunder"),
+    ("rematch.exe", "Rematch"),
+    ("rematch-win64-shipping.exe", "Rematch"),
+    ("repo.exe", "R.E.P.O."),
+    ("rsdragonwilds.exe", "RuneScape: Dragonwilds"),
+    ("rsdragonwilds-win64-shipping.exe", "RuneScape: Dragonwilds"),
     ("robloxplayerbeta.exe", "Roblox"),
     ("fallguys_client.exe", "Fall Guys"),
     ("gmod.exe", "Garry's Mod"),
@@ -131,7 +137,31 @@ pub fn safe_process_name(hwnd: u64) -> String {
     name
 }
 
+/// Açık pencereler. Kayıt döngüsü, oyun algılama ve arayüz aynı listeyi saniyede birkaç kez ister;
+/// her seferinde tüm pencereleri ve süreçlerini yeniden sormamak için sonuç 1 sn saklanır.
 pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<WindowInfo>)>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = cache.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(1) {
+            return Ok(list.clone());
+        }
+    }
+    let list = enumerate_windows()?;
+    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = list.iter().filter(|w| w.known).map(|w| w.game.clone()).collect();
+    *cache = Some((std::time::Instant::now(), list.clone()));
+    Ok(list)
+}
+
+static OPEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Bu oyun şu an açık mı? Pencereleri yeniden saymaz; son listeye bakar (oyun algılama onu 2 sn'de bir
+/// yeniler). Oyuna özel yoklayıcılar, oyunları kapalıyken boşuna bağlantı denemesin diye kullanır.
+pub fn is_open(game: &str) -> bool {
+    OPEN.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g == game)
+}
+
+fn enumerate_windows() -> Result<Vec<WindowInfo>, String> {
     let foreground = Window::foreground().ok();
     let fg_hwnd = foreground
         .as_ref()
@@ -171,6 +201,9 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
                         process = "TslGame.exe".to_string();
                     }
                     Some("PUBG: BATTLEGROUNDS".to_string())
+                } else if key == "javaw.exe" && lower_title.starts_with("minecraft") {
+                    // Minecraft Java sürümü javaw.exe ile çalışır; pencere başlığı "Minecraft 1.x"
+                    Some("Minecraft".to_string())
                 } else if lower_title.contains("counter-strike 2") || lower_title.starts_with("cs2") {
                     if process.is_empty() {
                         process = "cs2.exe".to_string();

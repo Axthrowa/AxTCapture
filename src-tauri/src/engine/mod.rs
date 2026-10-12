@@ -18,12 +18,20 @@ use crate::models::{
 };
 use crate::telemetry::GameEvent;
 
+mod albums;
+mod cleanup;
+mod trash;
+mod backup;
+mod relink;
 mod library;
 mod matches;
 mod store;
 mod worker;
 
 pub(crate) use store::{copy_text, load_settings};
+pub use albums::AlbumView;
+pub use trash::TrashEntry;
+pub(crate) use store::send_to_recycle_bin;
 use store::*;
 use worker::*;
 
@@ -49,6 +57,8 @@ struct RangeRequest {
 
 /// "Tüm maçı kaydet" açıkken tampon, maç bitip vurgular kesilene kadar kısaltılmaz.
 static MATCH_HOLD: AtomicBool = AtomicBool::new(false);
+/// FAZ M1 · Full Match: tampon maç boyunca (uzun) tutulur.
+static MATCH_FULL: AtomicBool = AtomicBool::new(false);
 
 /// Oyun API'si olan kaynaklar: maç başı/sonu ve olay zamanı güvenilir.
 fn api_source(source: &str) -> bool {
@@ -62,6 +72,10 @@ pub struct MatchJob {
     pub started: SystemTime,
     /// (zaman, tür, başlık); yalnızca "tüm maçı kaydet" modunda dolu.
     pub events: Vec<(SystemTime, String, String)>,
+    /// FAZ M1 · maçın tamamı tek video olarak kesilir (olaylar yer imi).
+    pub full: bool,
+    pub ended: SystemTime,
+    pub summary: String,
 }
 
 enum Cmd {
@@ -89,6 +103,10 @@ pub struct Engine {
     gsi: Mutex<String>,
     open_match: Mutex<Option<MatchRecord>>,
     last_clip: Mutex<HashMap<String, Instant>>,
+    /// Oyunun kendisi çoklu öldürme bildirmiyorsa (ekran algılama) arka arkaya öldürme sayacı.
+    kill_streak: Mutex<HashMap<String, (Instant, u32)>>,
+    /// Son otomatik olaylar (ayarlar ekranındaki "olay geldi mi?" göstergesi): (zaman, oyun, olay, kaynak, klip?)
+    event_log: Mutex<Vec<(String, String, String, String, bool)>>,
     /// Otomatik klibin olay sonrası süresi sürerken gelen olaylar aynı klibe eklenir (Medal gibi).
     auto_open: Mutex<Option<Instant>>,
     replay_wanted: AtomicBool,
@@ -102,12 +120,18 @@ pub struct Engine {
     match_events: Mutex<Vec<(SystemTime, String, String)>>,
     /// Bitmiş, işlenmeyi bekleyen maçlar.
     match_jobs: Mutex<Vec<MatchJob>>,
+    /// Dosyası bulunamayan kliplerin kimlikleri; `sync_library` günceller (anlık görüntü diske dokunmaz).
+    missing: Mutex<Vec<String>>,
+    /// Kütüphane eşitlemesinin durumu: klasörlerin son değişme zamanı ve bir önceki turda kayıp görülenler.
+    library_sync: Mutex<library::SyncState>,
 }
 
 impl Engine {
     pub fn new() -> Self {
         let settings = load_settings();
         crate::games::set_extra(&settings.extra_games);
+        crate::warthunder::set_name(&settings.war_thunder_name);
+        crate::minecraft::set_name(&settings.minecraft_name);
         let root = PathBuf::from(&settings.output_dir);
         let _ = fs::create_dir_all(root.join("clips"));
         let _ = fs::create_dir_all(root.join("buffer"));
@@ -124,6 +148,8 @@ impl Engine {
             gsi: Mutex::new("Oyun verisi bekleniyor".into()),
             open_match: Mutex::new(None),
             last_clip: Mutex::new(HashMap::new()),
+            kill_streak: Mutex::new(HashMap::new()),
+            event_log: Mutex::new(Vec::new()),
             auto_open: Mutex::new(None),
             replay_wanted: AtomicBool::new(false),
             paused: AtomicBool::new(false),
@@ -131,14 +157,37 @@ impl Engine {
             manual_hwnd: Mutex::new(0),
             match_events: Mutex::new(Vec::new()),
             match_jobs: Mutex::new(Vec::new()),
+            missing: Mutex::new(Vec::new()),
+            library_sync: Mutex::new(library::SyncState::default()),
+        }
+    }
+
+    /// Yalnızca ayarlar. Arka plan döngüleri bunu kullanır; `snapshot` tüm kütüphaneyi kopyalar.
+    pub fn settings(&self) -> UserSettings {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Arayüzün durum yoklaması için hafif görüntü: klip ve maç listesi olmadan.
+    pub fn status(&self) -> AppSnapshot {
+        AppSnapshot {
+            settings: self.settings(),
+            live: self.live.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            clips: Vec::new(),
+            matches: Vec::new(),
+            ffmpeg: ffmpeg_available(),
+            gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            missing: Vec::new(),
         }
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
+        // Kilit önce bırakılır: aynı ifadede ikinci kez almak kilitlenmeye (deadlock) yol açar.
+        let clips = self.clips.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let missing = self.missing.lock().unwrap_or_else(|e| e.into_inner()).clone();
         AppSnapshot {
             settings: self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             live: self.live.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-            clips: self.clips.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            clips,
             matches: {
                 // Devam eden maç da listede görünsün (bitiş zamanı boş = sürüyor).
                 let open = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -147,6 +196,7 @@ impl Engine {
             },
             ffmpeg: ffmpeg_available(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            missing,
         }
     }
 
@@ -156,8 +206,24 @@ impl Engine {
         fs::create_dir_all(root.join("buffer")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("shots")).map_err(|e| e.to_string())?;
         crate::games::set_extra(&next.extra_games);
+        crate::warthunder::set_name(&next.war_thunder_name);
+        crate::minecraft::set_name(&next.minecraft_name);
         let previous = std::mem::replace(&mut *self.settings.lock().unwrap_or_else(|e| e.into_inner()), next.clone());
         save_settings_file(&next);
+        // FAZ K1 · "Klip almayı aç" ana anahtarı: kapatılınca tampon durur (sürmekte olan uzun kayda dokunulmaz).
+        if previous.auto_buffer && !next.auto_buffer {
+            let in_session = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode == "session";
+            self.replay_wanted.store(false, Ordering::Relaxed);
+            if !in_session && self.worker_alive() {
+                self.paused.store(true, Ordering::Relaxed);
+                let _ = self.stop();
+            }
+            return Ok(next);
+        }
+        if !previous.auto_buffer && next.auto_buffer && !self.worker_alive() {
+            self.start_replay()?;
+            return Ok(next);
+        }
         if self.worker_alive() {
             let moved = previous.output_dir != next.output_dir || previous.buffer_storage_mode != next.buffer_storage_mode;
             let in_session = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode == "session";
@@ -358,8 +424,10 @@ impl Engine {
             return Err("Kayıt açık değil.".into());
         }
         let (reply_tx, reply_rx) = mpsc::channel();
+        // Uzun aralık (Full Match) dışa aktarımı daha uzun sürer.
+        let span = to.duration_since(from).map(|d| d.as_secs()).unwrap_or(0);
         self.send(Cmd::SaveRange(RangeRequest { from, to, title, event_type, detail, reply: reply_tx }))?;
-        let mut clip = reply_rx.recv_timeout(Duration::from_secs(90)).map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())??;
+        let mut clip = reply_rx.recv_timeout(Duration::from_secs(90 + span / 10)).map_err(|_| "Klip kaydı zaman aşımına uğradı.".to_string())??;
         if let Some(game) = game {
             clip.game = game.to_string();
         }
@@ -462,7 +530,8 @@ impl Engine {
             &source.path,
         ]);
         if filters.is_empty() {
-            command.args(["-c", "copy"]);
+            // Tüm ses izleri (oyun / Discord / mikrofon) korunur
+            command.args(["-map", "0", "-c", "copy"]);
         } else {
             command.args(["-vf", &filters.join(","), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-an"]);
         }
@@ -491,7 +560,7 @@ impl Engine {
         Ok(self.push_clip(clip))
     }
 
-    pub fn ingest(&self, event: GameEvent) -> Option<Clip> {
+    pub fn ingest(&self, mut event: GameEvent) -> Option<Clip> {
         if event.kind == "status" {
             *self.gsi.lock().unwrap_or_else(|e| e.into_inner()) = event.detail;
             return None;
@@ -566,7 +635,17 @@ impl Engine {
                 }
             }
         }
-        if !self.clip_allowed(&settings, &event) {
+        self.apply_streak(&mut event);
+        let allowed = self.clip_allowed(&settings, &event);
+        if event.kind != "heartbeat" {
+            // Ses vurgusu klip değil, yalnızca işarettir (sesli klip açık mikrofon hariç)
+            let clipped = allowed && !(event.kind == "highlight" && !(event.source == "ses-mikrofon" && settings.voice_clipping));
+            let id = if event.subkind.is_empty() { event.kind.clone() } else { event.subkind.clone() };
+            let mut log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
+            log.insert(0, (Local::now().format("%H:%M:%S").to_string(), event.game.clone(), id, event.source.clone(), clipped));
+            log.truncate(20);
+        }
+        if !allowed {
             if settings.auto_buffer && event.in_match && !self.paused.load(Ordering::Relaxed) && !self.worker_alive() {
                 let _ = self.start_for_mode(&settings);
             }
@@ -591,7 +670,7 @@ impl Engine {
         }
         // Tüm maçı kaydet: olay anında klip alınmaz, maç sonunda tampondan kesilir.
         let in_open_match = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.game == event.game);
-        if settings.match_highlights && api_source(&event.source) && in_open_match {
+        if settings.match_capture(&event.game) != "normal" && api_source(&event.source) && in_open_match {
             self.match_events.lock().unwrap_or_else(|e| e.into_inner()).push((SystemTime::now(), event.kind.clone(), event.title.clone()));
             self.add_highlight();
             return None;
@@ -600,8 +679,9 @@ impl Engine {
         let (before, after) = if event.source == "manual" {
             (event.seconds.max(5), 0)
         } else {
-            let timing = settings.for_game(&event.game);
-            (timing.pre_roll_seconds.max(3), timing.post_roll_seconds.min(30))
+            let id = if event.subkind.is_empty() { event.kind.as_str() } else { event.subkind.as_str() };
+            let (pre, post) = settings.event_timing(&event.game, id);
+            (pre.max(3), post.min(60))
         };
         if event.source != "manual" {
             *self.auto_open.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs(after as u64));
@@ -662,7 +742,7 @@ impl Engine {
         }
         let seconds = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clip_seconds;
         if self.worker.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            return Ok(self.ingest(GameEvent {
+            return Ok(self.ingest(GameEvent { subkind: String::new(),
                 game,
                 map,
                 kind,
@@ -684,6 +764,44 @@ impl Engine {
         Err("Anlık tekrar şimdi açıldı. Birkaç saniye sonra tekrar dene.".into())
     }
 
+    /// Ekran algılama gibi yalnızca "öldürme" bildiren kaynaklarda arka arkaya öldürmeleri sayar ve
+    /// oyunun kataloğundaki çoklu öldürme olayına çevirir (2K, 3K, Double Kill…).
+    fn apply_streak(&self, event: &mut GameEvent) {
+        if event.kind != "kill" || !(event.subkind.is_empty() || event.subkind == "kill") {
+            return;
+        }
+        let Some(def) = crate::auto_events::game(&event.game) else { return };
+        if def.streak_window == 0 {
+            return;
+        }
+        let mut map = self.kill_streak.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(def.game.to_string()).or_insert((Instant::now(), 0));
+        if entry.0.elapsed() > Duration::from_secs(def.streak_window as u64) {
+            entry.1 = 0;
+        }
+        entry.0 = Instant::now();
+        entry.1 += 1;
+        if let Some(id) = crate::auto_events::streak_id(&event.game, entry.1) {
+            event.subkind = id.to_string();
+            if let Some(e) = crate::auto_events::event(&event.game, id) {
+                event.title = format!("{} - {}", e.label, def.game);
+                if e.kind == "ace" {
+                    event.kind = "ace".into();
+                }
+            }
+        }
+    }
+
+    /// Son olaylar (en yeni önce): ayarlardaki canlı gösterge için.
+    pub fn event_log(&self) -> serde_json::Value {
+        let log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
+        serde_json::Value::Array(
+            log.iter()
+                .map(|(at, game, id, source, clipped)| serde_json::json!({ "at": at, "game": game, "event": id, "source": source, "clipped": clipped }))
+                .collect(),
+        )
+    }
+
     fn clip_allowed(&self, settings: &UserSettings, event: &GameEvent) -> bool {
         if event.kind == "heartbeat" || event.kind == "status" {
             return false;
@@ -694,7 +812,7 @@ impl Engine {
         if event.source == "manual" {
             return true;
         }
-        if settings.capture_off(&event.game) || !settings.event_enabled(&event.game, &event.kind) {
+        if settings.capture_off(&event.game) || !settings.event_enabled_sub(&event.game, &event.kind, &event.subkind) {
             return false;
         }
         if event.kind == "ace" || event.kind == "clutch" {
@@ -838,20 +956,54 @@ impl Engine {
             }
         }
         let limit = if settings.cleanup_enabled { settings.cleanup_gb as u64 * 1024 * 1024 * 1024 } else { 0 };
-        serde_json::json!({ "bytes": bytes, "limitBytes": limit })
+        let free = crate::devices::free_bytes(&PathBuf::from(&settings.output_dir)).unwrap_or(0);
+        serde_json::json!({ "bytes": bytes, "limitBytes": limit, "freeBytes": free, "minFreeBytes": settings.min_free_gb as u64 * 1_000_000_000 })
     }
 }
 
-/// Kayıt ayarlarından hattı yeniden başlatmayı gerektirenler.
+/// Kayıt hattının açılışta okuduğu ayarlar: biri değişince hat yeniden kurulur. Hat (capture.rs,
+/// audio_mix.rs) yeni bir ayar okumaya başlarsa buraya da eklenmeli, yoksa değişiklik uygulama
+/// yeniden açılana kadar etki etmez.
 fn capture_key(s: &UserSettings) -> String {
-    format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-        s.fps, s.bitrate_mbps, s.cq, s.encoder, s.use_av1, s.resolution, s.aspect_mode,
-        s.capture_cursor, s.watermark, s.watermark_position, s.monitor_index,
-        s.force_window_capture, s.advanced_window, s.audio_game, s.audio_desktop,
-        s.audio_discord, s.audio_mic, s.audio_separate, s.push_to_talk, s.ptt_hotkey,
-        s.overlay_inputs, s.buffer_seconds
-    )
+    let apps: Vec<String> = s.audio_apps.iter().map(|a| format!("{}={}", a.exe, a.volume)).collect();
+    [
+        profile_key(s),
+        // Görüntü
+        format!("{}|{}|{}|{}|{}|{}|{}", s.fps, s.bitrate_mbps, s.quality_cq(), s.encoder, s.use_av1, s.resolution, s.aspect_mode),
+        format!("{}|{}|{}|{}|{}|{}", s.capture_cursor, s.watermark, s.watermark_position, s.monitor_index, s.gpu_index, s.hdr_tonemap),
+        format!("{}|{}|{}", s.force_window_capture, s.advanced_window, s.buffer_seconds),
+        // Ses kaynakları ve seviyeleri
+        format!("{}|{}|{}|{}|{}|{}|{}", s.audio_game, s.audio_desktop, s.audio_discord, s.audio_mic, s.audio_separate, s.audio_mode, apps.join(",")),
+        format!("{}|{}|{}|{}", s.game_volume, s.desktop_volume, s.discord_volume, s.mic_volume),
+        format!("{}|{}|{}|{}|{}", s.mic_device, s.push_to_talk, s.ptt_hotkey, s.noise_suppression, s.mono_mic),
+        // Mikrofon/oyun sesi algılayıcıları (sesli klip, sesli komut, ses vurguları)
+        format!("{}|{}|{}|{}|{}|{}", s.voice_clipping, s.voice_threshold, s.voice_command, s.voice_phrase, s.auto_highlight, s.auto_capture_events),
+        // Kamera
+        format!("{}|{}|{}|{}|{}|{}", s.webcam_mode, s.webcam_device, s.webcam_x, s.webcam_y, s.webcam_size, s.webcam_radius),
+        // Giriş kaplaması (klavye/fare/oyun kumandası)
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            s.overlay_inputs, s.overlay_keyboard, s.overlay_mouse, s.overlay_pad, s.overlay_key_x, s.overlay_key_y,
+            s.overlay_mouse_x, s.overlay_mouse_y, s.overlay_pad_x, s.overlay_pad_y
+        ),
+        s.mouse_overlay_model.clone(),
+    ]
+    .join("#")
+}
+
+/// Oyun ayarlarının kayıt hattını etkileyen alanları (çözünürlük, FPS, bit hızı, ses kaynakları, olaylar).
+fn profile_key(s: &UserSettings) -> String {
+    s.game_profiles
+        .iter()
+        .map(|p| {
+            format!(
+                "{}:{}:{}:{}:{:?}{:?}{:?}{:?}:{}",
+                p.game, p.resolution, p.fps, p.bitrate_mbps, p.audio_game, p.audio_desktop, p.audio_discord, p.audio_mic,
+                p.events.join("+")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Kaydı kütüphaneye ekler: küçük resim, süre, ses/kopyalama/eşitleme ve kalıcı liste.
@@ -868,6 +1020,7 @@ fn store_clip(settings: &Mutex<UserSettings>, clips: &Mutex<Vec<Clip>>, root: &P
         }
     }
     clip.size_bytes = fs::metadata(&clip.path).map(|m| m.len()).unwrap_or(0);
+    clip.fingerprint = relink::fingerprint(Path::new(&clip.path)).unwrap_or_default();
     let settings = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if matches!(clip.kind.as_str(), "clip" | "session" | "screenshot") {
         let (map, tags) = crate::people::match_tags(&clip.game);
@@ -922,7 +1075,8 @@ fn clean_list(items: Vec<String>, tag: bool) -> Vec<String> {
 }
 
 fn after_save(settings: &UserSettings, clip: &Clip) {
-    if settings.allow_sounds && !settings.streamer_mode && sound_for(settings, clip) {
+    // Masaüstü bildirimleri kapalıysa bildirim sesi de çalmaz (kullanıcı bildirimi kapatınca ses de beklemiyor).
+    if settings.allow_sounds && settings.notify_on_clip && !settings.streamer_mode && sound_for(settings, clip) {
         beep();
     }
     if settings.copy_on_save {
@@ -955,6 +1109,8 @@ mod live_tests {
                 gsi: Mutex::new(String::new()),
                 open_match: Mutex::new(None),
                 last_clip: Mutex::new(HashMap::new()),
+            kill_streak: Mutex::new(HashMap::new()),
+            event_log: Mutex::new(Vec::new()),
             auto_open: Mutex::new(None),
                 replay_wanted: AtomicBool::new(false),
                 paused: AtomicBool::new(false),
@@ -962,8 +1118,63 @@ mod live_tests {
             manual_hwnd: Mutex::new(0),
                 match_events: Mutex::new(Vec::new()),
                 match_jobs: Mutex::new(Vec::new()),
+                missing: Mutex::new(Vec::new()),
+                library_sync: Mutex::new(library::SyncState::default()),
             }
         }
+    }
+
+    /// Klasörden silinen dosyanın kaydı düşer, yeniden adlandırılan bağlanır, klasörü olmayan kalır.
+    #[test]
+    fn deleted_files_leave_the_library() {
+        let root = std::env::temp_dir().join(format!("axt-sync-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut settings = UserSettings::default();
+        settings.output_dir = root.to_string_lossy().to_string();
+        let engine = Engine::for_test(settings);
+        let dir = root.join("clips");
+        let add = |name: &str, bytes: usize, at: &Path| {
+            let path = at.join(name);
+            let _ = fs::write(&path, vec![name.len() as u8; bytes]);
+            let thumb = path.with_extension("jpg");
+            let _ = fs::write(&thumb, b"jpg");
+            let clip = Clip {
+                id: name.into(),
+                path: path.to_string_lossy().to_string(),
+                thumbnail_path: thumb.to_string_lossy().to_string(),
+                kind: "clip".into(),
+                size_bytes: bytes as u64,
+                fingerprint: relink::fingerprint(&path).unwrap_or_default(),
+                ..Default::default()
+            };
+            engine.clips.lock().unwrap().push(clip);
+        };
+        add("kalan.mp4", 2000, &dir);
+        add("silinen.mp4", 3000, &dir);
+        add("adi-degisen.mp4", 4000, &dir);
+        add("baska-diskte.mp4", 5000, &root.join("takili-olmayan"));
+        engine.sync_library(false);
+        assert_eq!(engine.clips.lock().unwrap().len(), 4);
+        assert!(!engine.sync_library(false), "klasör değişmediyse değişiklik yok");
+
+        fs::remove_file(dir.join("silinen.mp4")).unwrap();
+        fs::rename(dir.join("adi-degisen.mp4"), dir.join("yeni-ad.mp4")).unwrap();
+        engine.sync_library(false);
+        assert_eq!(engine.clips.lock().unwrap().len(), 4, "ilk turda yalnızca şüpheli sayılır");
+        assert!(engine.sync_library(false));
+        let clips = engine.clips.lock().unwrap().clone();
+        let ids: Vec<&str> = clips.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["kalan.mp4", "adi-degisen.mp4", "baska-diskte.mp4"]);
+        assert!(clips[1].path.ends_with("yeni-ad.mp4"), "yeniden adlandırılan dosya bağlanmalı");
+        assert!(!dir.join("silinen.jpg").exists(), "silinen klibin küçük resmi de gitmeli");
+        assert_eq!(engine.snapshot().missing, ["baska-diskte.mp4"], "klasörü olmayan kayıt korunur");
+        assert!(root.join("clips.json").exists());
+
+        // Açılış turu beklemeden kaldırır.
+        fs::remove_file(dir.join("kalan.mp4")).unwrap();
+        assert!(engine.sync_library(true));
+        assert_eq!(engine.clips.lock().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// Oturum kaydederken çöken uygulamanın segmentleri bir sonraki açılışta tek dosyaya döner.
@@ -1000,6 +1211,35 @@ mod live_tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Kayıt hattının açılışta okuduğu ayarlar değişince hat yeniden kurulmalı; yoksa ayar
+    /// uygulama yeniden açılana kadar etki etmez.
+    #[test]
+    fn pipeline_settings_trigger_restart() {
+        let base = UserSettings::default();
+        let changes: Vec<(&str, Box<dyn Fn(&mut UserSettings)>)> = vec![
+            ("oyun sesi", Box::new(|s| s.game_volume += 10)),
+            ("mikrofon seviyesi", Box::new(|s| s.mic_volume += 10)),
+            ("uygulama sesleri", Box::new(|s| s.audio_apps.push(crate::models::AppVolume { exe: "a.exe".into(), volume: 50 }))),
+            ("gürültü azaltma", Box::new(|s| s.noise_suppression = !s.noise_suppression)),
+            ("GPU", Box::new(|s| s.gpu_index = 1)),
+            ("HDR", Box::new(|s| s.hdr_tonemap = !s.hdr_tonemap)),
+            ("kamera", Box::new(|s| s.webcam_size += 5)),
+            ("sesli komut", Box::new(|s| s.voice_command = !s.voice_command)),
+            ("sesli klip eşiği", Box::new(|s| s.voice_threshold += 5)),
+            ("klavye kaplaması", Box::new(|s| s.overlay_key_x += 5)),
+            ("fare tasarımı", Box::new(|s| s.mouse_overlay_model = "classic".into())),
+        ];
+        for (name, edit) in changes {
+            let mut next = base.clone();
+            edit(&mut next);
+            assert_ne!(capture_key(&base), capture_key(&next), "{name} değişince hat yeniden kurulmalı");
+        }
+        // Hattı ilgilendirmeyen ayar yeniden kurdurmamalı (tampon boşa sıfırlanmasın).
+        let mut next = base.clone();
+        next.clip_hotkey = "Alt+F12".into();
+        assert_eq!(capture_key(&base), capture_key(&next));
+    }
+
     #[test]
     fn match_events_group_into_highlights() {
         let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
@@ -1014,7 +1254,7 @@ mod live_tests {
     }
 
     fn event(game: &str, kind: &str, source: &str) -> GameEvent {
-        GameEvent {
+        GameEvent { subkind: String::new(),
             game: game.into(),
             map: String::new(),
             kind: kind.into(),
@@ -1029,6 +1269,32 @@ mod live_tests {
             source: source.into(),
             hwnd: 0,
             stats: None,
+        }
+    }
+
+    /// Ekran algılamada arka arkaya öldürmeler oyunun çoklu öldürme olayına çevrilir.
+    #[test]
+    fn screen_kills_become_multikills() {
+        let engine = Engine::for_test(UserSettings::default());
+        let mut subs = Vec::new();
+        for _ in 0..3 {
+            let mut e = event("VALORANT", "kill", "ekran");
+            engine.apply_streak(&mut e);
+            subs.push(e.subkind.clone());
+        }
+        assert_eq!(subs, vec!["".to_string(), "2k".to_string(), "3k".to_string()]);
+        // Oyunun kendisi bildiren kaynaklarda (CS2: pencere 0) dokunulmaz
+        let mut cs = event("Counter-Strike 2", "kill", "cs2-gsi");
+        engine.apply_streak(&mut cs);
+        engine.apply_streak(&mut cs);
+        assert!(cs.subkind.is_empty());
+        // Beşinci eleme ace olur ve genel tür "ace" e döner
+        for _ in 0..2 {
+            let mut e = event("VALORANT", "kill", "ekran");
+            engine.apply_streak(&mut e);
+            if e.subkind == "ace" {
+                assert_eq!(e.kind, "ace");
+            }
         }
     }
 
@@ -1145,5 +1411,143 @@ mod live_tests {
         assert!(PathBuf::from(&clip.path).starts_with(root.join("yedek")));
         assert!(clip.duration_secs > 3.5);
         engine.stop().unwrap();
+    }
+
+    fn audio_streams(path: &str) -> usize {
+        let out = capture::hidden("ffprobe")
+            .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path])
+            .output()
+            .expect("ffprobe");
+        String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.trim().is_empty()).count()
+    }
+
+    fn put(engine: &Engine, clip: &Clip) {
+        let mut list = engine.clips.lock().unwrap();
+        if let Some(c) = list.iter_mut().find(|c| c.id == clip.id) {
+            *c = clip.clone();
+        }
+        save_clips(&engine.output_root(), &list);
+    }
+
+    /// FAZ N · Faz M özellikleri gerçek dosyalarla: Supercut (çok izli), Son Silinenler, yedek/geri yükleme,
+    /// taşınan dosyayı yeniden bulma, uzun kaydı maçlara bölme.
+    /// `AXT_LIVE_TEST3=<klasör>` ve `AXT_SAMPLE_CLIP=<çok izli mp4>` verilmezse atlanır.
+    #[test]
+    fn phase_m_features_end_to_end() {
+        let (Ok(dir), Ok(sample)) = (std::env::var("AXT_LIVE_TEST3"), std::env::var("AXT_SAMPLE_CLIP")) else { return };
+        let root = PathBuf::from(&dir);
+        let _ = fs::remove_dir_all(&root);
+        let lib = root.join("lib");
+        fs::create_dir_all(lib.join("clips")).unwrap();
+        let tracks = audio_streams(&sample);
+        println!("örnek: {sample} · {tracks} ses izi");
+        let mut settings = UserSettings::default();
+        settings.output_dir = lib.to_string_lossy().to_string();
+        settings.allow_sounds = false;
+        settings.trash_days = 3;
+        let engine = Engine::for_test(settings.clone());
+        let game = "Counter-Strike 2".to_string();
+        let copy = |name: &str| {
+            let p = lib.join("clips").join(name);
+            fs::copy(&sample, &p).unwrap();
+            p.to_string_lossy().to_string()
+        };
+
+        // 1) Supercut: olay klibi + maç kaydı
+        let mut a = engine.adopt_file(copy("a.mp4"), "Kill - Train".into(), game.clone());
+        a.kind = "clip".into();
+        a.event_type = "kill".into();
+        a.duration_secs = capture::probe_duration(Path::new(&a.path)).unwrap_or(0.0);
+        a.markers = vec![
+            Marker { seconds: 3.0, kind: "kill".into(), label: "1".into() },
+            Marker { seconds: 8.0, kind: "kill".into(), label: "2".into() },
+            Marker { seconds: 10.0, kind: "death".into(), label: "ö".into() },
+        ];
+        put(&engine, &a);
+        let now = Local::now();
+        let record = MatchRecord {
+            id: "m-test".into(),
+            game: game.clone(),
+            map: "de_train".into(),
+            started_at: (now - chrono::Duration::seconds(120)).to_rfc3339(),
+            ended_at: (now + chrono::Duration::seconds(5)).to_rfc3339(),
+            kills: 2, deaths: 1, assists: 0, headshots: 0, aces: 0, clutches: 0, highlights: 1,
+            source: "cs2-gsi".into(),
+            stats: Default::default(),
+        };
+        engine.store_match(record);
+        let cut = engine.supercut("m-test", &["kill".to_string()], 1.0, 1.0).expect("supercut");
+        let cut_len = capture::probe_duration(Path::new(&cut.path)).unwrap_or(0.0);
+        println!("supercut {} · {:.2} sn · {} ses izi", cut.path, cut_len, audio_streams(&cut.path));
+        assert!(cut_len > 3.0 && cut_len < 5.5, "iki 2 sn'lik parça beklenir: {cut_len}");
+        assert_eq!(audio_streams(&cut.path), tracks, "ses izleri korunmalı");
+
+        // 2) Son Silinenler: sil → çöp → geri yükle (favori) → yine sil → kalıcı sil
+        engine.delete_clip(&a.id).unwrap();
+        assert!(!Path::new(&a.path).exists(), "dosya çöpe taşınmalı");
+        let trash = engine.trash_list();
+        assert_eq!(trash.len(), 1);
+        assert!(Path::new(&trash[0].file).exists());
+        let back = engine.trash_restore(&[a.id.clone()]).unwrap();
+        assert_eq!(back.len(), 1);
+        assert!(back[0].favorite && Path::new(&back[0].path).exists(), "geri gelen klip favori ve yerinde olmalı");
+        engine.delete_clip(&a.id).unwrap();
+        let freed = engine.trash_purge(&[]);
+        println!("çöp boşaltıldı: {freed} bayt");
+        assert!(freed > 0 && engine.trash_list().is_empty());
+
+        // 3) Yeniden bağlama: dosyayı başka klasöre başka adla taşı
+        let b = engine.adopt_file(copy("b.mp4"), "Taşınacak".into(), game.clone());
+        let b = engine.clips.lock().unwrap().iter().find(|c| c.id == b.id).cloned().unwrap();
+        println!("parmak izi: {:?} · {} bayt", b.fingerprint, b.size_bytes);
+        let moved = root.join("tasindi");
+        fs::create_dir_all(moved.join("alt")).unwrap();
+        let target = moved.join("alt").join("yeni-ad.mp4");
+        fs::rename(&b.path, &target).unwrap();
+        let (found, missing) = engine.relink_missing(&moved.to_string_lossy()).unwrap();
+        println!("yeniden bağlandı: {found}, kayıp: {missing}");
+        let b2 = engine.clips.lock().unwrap().iter().find(|c| c.id == b.id).cloned().unwrap();
+        assert_eq!(PathBuf::from(&b2.path), target, "taşınan dosya bulunmalı");
+
+        // 4) Uzun kaydı maçlara böl
+        let mut s = engine.adopt_file(copy("oturum.mp4"), "Uzun kayıt".into(), game.clone());
+        s.kind = "session".into();
+        s.duration_secs = capture::probe_duration(Path::new(&s.path)).unwrap_or(0.0);
+        let end = Local::now();
+        s.created_at = end.to_rfc3339();
+        s.bookmarks = vec![Bookmark { label: "yer imi".into(), seconds: 5.0 }];
+        put(&engine, &s);
+        let begin = end - chrono::Duration::milliseconds((s.duration_secs * 1000.0) as i64);
+        engine.store_match(MatchRecord {
+            id: "m-oturum".into(),
+            game: game.clone(),
+            map: "de_mirage".into(),
+            started_at: (begin + chrono::Duration::seconds(2)).to_rfc3339(),
+            ended_at: (begin + chrono::Duration::seconds(9)).to_rfc3339(),
+            kills: 1, deaths: 0, assists: 0, headshots: 0, aces: 0, clutches: 0, highlights: 0,
+            source: "cs2-gsi".into(),
+            stats: Default::default(),
+        });
+        let parts = engine.split_session(&s.id).expect("bölme");
+        for p in &parts {
+            println!("maç parçası {} · {:.2} sn · {} işaret", p.title, p.duration_secs, p.markers.len());
+        }
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].duration_secs > 5.0 && parts[0].duration_secs < 9.0, "≈7 sn beklenir");
+        assert_eq!(parts[0].markers.len(), 1, "yer imi taşınmalı");
+
+        // 5) Yedekle → başka kütüphaneye geri yükle
+        let file = root.join("yedek.axtbackup");
+        let info = engine.backup_write(&file, true).unwrap();
+        println!("yedek: {info}");
+        let mut other = settings.clone();
+        other.output_dir = root.join("lib2").to_string_lossy().to_string();
+        let fresh = Engine::for_test(other);
+        let result = fresh.backup_restore(&file, false).unwrap();
+        println!("geri yükleme: {result}");
+        assert_eq!(result["clips"].as_u64().unwrap() as usize, engine.snapshot().clips.len());
+        assert_eq!(result["matches"].as_u64().unwrap(), 2);
+        // ikinci kez geri yükleme hiçbir şeyi çoğaltmaz
+        assert_eq!(fresh.backup_restore(&file, false).unwrap()["clips"], 0);
     }
 }

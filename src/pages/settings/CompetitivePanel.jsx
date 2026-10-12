@@ -111,14 +111,22 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
       </div>
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2">
         <div className="text-xs font-bold text-white">Maç modu</div>
-        <label className="flex items-start gap-2 text-xs text-slate-300">
-          <input type="checkbox" className="mt-0.5" checked={!!opt.matchHighlights} onChange={(e) => setOpt({ matchHighlights: e.target.checked })} />
-          <span>
-            Tüm maçı kaydet, sadece önemli anları sakla (Outplayed yöntemi): maç sırasında klip alınmaz, kayıt maç boyunca tutulur.
-            Maç bitince her olayın çevresi (olay öncesi/sonrası sürelerinle) klip olarak kesilir, yakın olaylar tek klipte birleşir, gerisi silinir.
-            CS2, Dota 2, LoL ve Rocket League için. Kayıt en fazla 45 dk tutulur ve diskte 12 GB'tan fazla boş yer gerekir.
-          </span>
-        </label>
+        <div className="grid gap-1.5">
+          {[
+            ['normal', 'Olay anında klip (Highlights)', 'Her olayda hemen klip alınır.'],
+            ['events', 'Maç sonunda vurgular', 'Maç sırasında klip alınmaz, kayıt maç boyunca tutulur. Maç bitince her olayın çevresi (olay öncesi/sonrası sürelerinle) klip olarak kesilir, yakın olaylar tek klipte birleşir, gerisi silinir. Kayıt en fazla 45 dk tutulur.'],
+            ['full', 'Tüm maç (Full Match)', 'Maçın başından sonuna tek video kaydedilir; kill, ölüm, ace gibi olaylar zaman çizgisinde işaret olur. Maç sayfasından Supercut yapılabilir. 100 dk\'ya kadar.'],
+          ].map(([id, label, text]) => {
+            const current = opt.matchFull ? 'full' : opt.matchHighlights ? 'events' : 'normal';
+            return (
+              <label key={id} className={`flex items-start gap-2 rounded-lg p-2 text-xs cursor-pointer ${current === id ? 'bg-indigo-500/10 ring-1 ring-indigo-500/40 text-white' : 'text-slate-300 hover:bg-slate-800/60'}`}>
+                <input type="radio" name="matchCapture" className="mt-0.5" checked={current === id} onChange={() => setOpt({ matchFull: id === 'full', matchHighlights: id === 'events' })} />
+                <span><b>{label}</b> · {text}</span>
+              </label>
+            );
+          })}
+          <p className="text-[11px] text-slate-500">CS2, Dota 2, LoL ve Rocket League gibi resmi maç verisi olan oyunlarda geçerli; diskte 12 GB'tan fazla boş yer gerekir. Oyun başına değiştirmek için: Oyun Ayarları → Maç yakalama.</p>
+        </div>
         <label className="flex items-start gap-2 text-xs text-slate-300">
           <input type="checkbox" className="mt-0.5" checked={opt.matchSummary !== false} onChange={(e) => setOpt({ matchSummary: e.target.checked })} />
           <span>Maç sonu özet videosu: maçın kliplerini tek videoda birleştir ve “Maç özetin hazır” bildirimi göster.</span>
@@ -226,7 +234,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
               try {
                 const added = await importPack(file);
                 setOpt({ screenTriggers: [...(opt.screenTriggers || []), ...added] });
-                setPackNote(`${added.length} tetikleyici eklendi. Kaydetmeyi unutma.`);
+                setPackNote(`${added.length} tetikleyici eklendi.`);
               } catch (err) {
                 setPackNote(String(err.message || err));
               }

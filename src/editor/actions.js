@@ -13,6 +13,46 @@ export function patchItem(p, id, patch) {
   return mapItem(p, id, (i) => ({ ...i, ...(typeof patch === 'function' ? patch(i) : patch) }));
 }
 
+// ---- Bağlı öğeler (video + ayrı ses izleri): birlikte taşınır, kırpılır, bölünür, silinir ----
+export function linkedIds(p, ids) {
+  const list = Array.isArray(ids) ? ids : [ids];
+  const groups = new Set(p.items.filter((i) => list.includes(i.id) && i.linkGroup).map((i) => i.linkGroup));
+  if (!groups.size) return [...list];
+  const out = new Set(list);
+  for (const i of p.items) if (i.linkGroup && groups.has(i.linkGroup)) out.add(i.id);
+  return [...out];
+}
+
+export const linkedPeers = (p, id) => {
+  const it = p.items.find((i) => i.id === id);
+  if (!it?.linkGroup) return [];
+  return p.items.filter((i) => i.linkGroup === it.linkGroup && i.id !== id);
+};
+
+// Kopyalanan öğelere yeni bağ kimliği verir (kopya, özgünle bağlı kalmasın)
+export function regroup(items) {
+  const map = new Map();
+  return items.map((i) => {
+    if (!i.linkGroup) return i;
+    if (!map.has(i.linkGroup)) map.set(i.linkGroup, uid('lg'));
+    return { ...i, linkGroup: map.get(i.linkGroup) };
+  });
+}
+
+export function unlinkItems(p, ids) {
+  const set = new Set(linkedIds(p, ids));
+  return { ...p, items: p.items.map((i) => (set.has(i.id) && i.linkGroup ? { ...i, linkGroup: null } : i)) };
+}
+
+// Aynı kaynaktan, zamanı örtüşen video ve ses öğelerini yeniden bağlar
+export function relinkItems(p, ids) {
+  const sel = p.items.filter((i) => ids.includes(i.id) && (i.type === 'video' || i.type === 'audio'));
+  if (sel.length < 2) return p;
+  const group = uid('lg');
+  const set = new Set(sel.map((i) => i.id));
+  return { ...p, items: p.items.map((i) => (set.has(i.id) ? { ...i, linkGroup: group } : i)) };
+}
+
 export function insertItem(p, item, { preferTrack } = {}) {
   const kind = trackKindFor(item);
   const { project, trackId } = findFreeTrack(p, kind, item.start, itemEnd(item), preferTrack);
@@ -35,6 +75,7 @@ export function splitItem(p, id, t) {
     ...it,
     duration: leftDur,
     anim: { ...anim, out: { ...anim.out, type: null } },
+    transitionOut: null, // klip sonu geçişi sağ parçada kalır
     keyframes: shiftKeyframes(it.keyframes, 0, leftDur),
     ...(ramped ? { ramp: rampSlice(it.ramp, 0, leftDur) } : {}),
   };
@@ -50,6 +91,8 @@ export function splitItem(p, id, t) {
     anim: { ...anim, in: { ...anim.in, type: null } },
     effects: (it.effects || []).map((e) => ({ ...e, uid: uid('fx') })),
     keyframes: shiftKeyframes(it.keyframes, -leftDur, it.duration - leftDur),
+    // Aynı anda bölünen bağlı öğelerin sağ parçaları kendi aralarında bağlı kalır.
+    ...(it.linkGroup ? { linkGroup: `${it.linkGroup}@${Math.round(t * 1000)}` } : {}),
   };
   if (left.fadeOut) left.fadeOut = 0;
   return { ...p, items: p.items.flatMap((i) => (i.id === id ? [left, right] : [i])) };
@@ -57,7 +100,7 @@ export function splitItem(p, id, t) {
 
 export function splitAt(p, t, ids) {
   let out = p;
-  const targets = ids?.length ? ids : p.items.filter((i) => t > i.start && t < itemEnd(i)).map((i) => i.id);
+  const targets = ids?.length ? linkedIds(p, ids) : p.items.filter((i) => t > i.start && t < itemEnd(i)).map((i) => i.id);
   for (const id of targets) out = splitItem(out, id, t);
   return out;
 }
@@ -84,10 +127,25 @@ export function trimEndTo(p, id, t) {
 export function duplicateItems(p, ids) {
   let out = p;
   const created = [];
-  for (const id of ids) {
-    const it = out.items.find((i) => i.id === id);
-    if (!it) continue;
-    const copy = { ...structuredClone(it), id: uid(), start: itemEnd(it) };
+  const all = linkedIds(p, ids);
+  // Bağlı grup birlikte, grubun sonundan itibaren kopyalanır
+  const groupEnd = new Map();
+  for (const id of all) {
+    const it = p.items.find((i) => i.id === id);
+    if (it?.linkGroup) groupEnd.set(it.linkGroup, Math.max(groupEnd.get(it.linkGroup) || 0, itemEnd(it)));
+  }
+  const groupStart = new Map();
+  for (const id of all) {
+    const it = p.items.find((i) => i.id === id);
+    if (it?.linkGroup) groupStart.set(it.linkGroup, Math.min(groupStart.get(it.linkGroup) ?? Infinity, it.start));
+  }
+  const copies = regroup(all.map((id) => p.items.find((i) => i.id === id)).filter(Boolean).map((it) => {
+    const shift = it.linkGroup ? groupEnd.get(it.linkGroup) - groupStart.get(it.linkGroup) : it.duration;
+    return { ...structuredClone(it), id: uid(), start: it.start + shift, _src: it.trackId };
+  }));
+  for (const c of copies) {
+    const { _src, ...copy } = c;
+    const it = { trackId: _src };
     const res = insertItem(out, copy, { preferTrack: it.trackId });
     out = res.project;
     created.push(res.item.id);
@@ -111,6 +169,11 @@ export function insertFreeze(p, id, t, seconds) {
   const srcT = sourceTime(it, at);
   if (at > it.start + 0.02 && at < itemEnd(it) - 0.02) out = splitItem(out, id, at);
   out = rippleShift(out, it.trackId, at, seconds);
+  // Bağlı ses izleri de aynı noktadan kayar (dondurma süresince sessizlik)
+  for (const peer of linkedPeers(p, id)) {
+    if (at > peer.start + 0.02 && at < itemEnd(peer) - 0.02) out = splitItem(out, peer.id, at);
+    if (peer.trackId !== it.trackId) out = rippleShift(out, peer.trackId, at, seconds);
+  }
   const freeze = {
     ...structuredClone(it),
     id: uid(),
@@ -119,6 +182,7 @@ export function insertFreeze(p, id, t, seconds) {
     duration: seconds,
     in: srcT,
     freeze: true,
+    linkGroup: null,
     transitionIn: null,
     anim: defaultAnim(),
   };
@@ -127,7 +191,10 @@ export function insertFreeze(p, id, t, seconds) {
 
 export function detachAudio(p, id) {
   const it = p.items.find((i) => i.id === id);
-  if (!it || it.type !== 'video') return p;
+  if (!it) return p;
+  // Ayrı ses izleri zaten varsa "ayır" = bağlantıyı kopar
+  if (it.linkGroup) return unlinkItems(p, [id]);
+  if (it.type !== 'video') return p;
   const audio = {
     id: uid(),
     type: 'audio',
@@ -150,6 +217,12 @@ export function detachAudio(p, id) {
 
 // Hız değişimi: kaynak aralığı sabit kalır, süre değişir
 export function setSpeed(p, id, speed) {
+  let out = setSpeedOne(p, id, speed);
+  for (const peer of linkedPeers(p, id)) if (peer.type === 'video' || peer.type === 'audio') out = setSpeedOne(out, peer.id, speed);
+  return out;
+}
+
+function setSpeedOne(p, id, speed) {
   const it = p.items.find((i) => i.id === id);
   if (!it) return p;
   speed = Math.max(0.1, Math.min(8, speed));
@@ -230,9 +303,15 @@ export function speedSegment(p, id, at, len, speed) {
 
 // Hız eğrisi uygula/kaldır (aynı kaynak aralığı korunur, sağdaki öğeler kaydırılır)
 export function applyRamp(p, id, shape) {
+  let out = applyRampOne(p, id, shape);
+  for (const peer of linkedPeers(p, id)) if (peer.type === 'video' || peer.type === 'audio') out = applyRampOne(out, peer.id, shape);
+  return out;
+}
+
+function applyRampOne(p, id, shape) {
   const it = p.items.find((i) => i.id === id);
   if (!it || it.freeze) return p;
-  if (!shape) return setSpeed(p, id, 1);
+  if (!shape) return setSpeedOne(p, id, 1);
   const patch = rampPatch(it, shape);
   const next = p.items
     .filter((i) => i.trackId === it.trackId && i.id !== it.id && i.start >= itemEnd(it) - 1e-4)
@@ -245,6 +324,7 @@ export function applyRamp(p, id, shape) {
 // Seçili videoları zaman çizelgesindeki vuruş zamanlarında böler.
 export function splitAtTimes(p, ids, times) {
   let out = p;
+  ids = linkedIds(p, ids);
   for (const t of [...times].sort((a, b) => b - a)) {
     // Sondan başa böldüğümüz için sol parça özgün kimliği korur.
     const targets = out.items.filter((i) => ids.includes(i.id) && t > i.start + 0.05 && t < itemEnd(i) - 0.05);
@@ -260,7 +340,7 @@ export function pasteItems(p, clipboard, t) {
   let out = p;
   const created = [];
   // izleri olabildiğince koru: orijinal iz boşsa oraya koy
-  for (const src of clipboard) {
+  for (const src of regroup(clipboard)) {
     const copy = {
       ...structuredClone(src),
       id: uid(),
@@ -367,4 +447,213 @@ export function layoutSplit(p, id, frame, camRegion = [0, 0, 0.3, 0.38], topShar
   };
   out = { ...out, items: [...out.items, cam] };
   return patchItem(out, id, (x) => ({ transform: { ...x.transform, ...game.transform } }));
+}
+
+// ---- FAZ B2: dalgalı silme, boşluk kapatma, işaretçiler, efekt yapıştırma ----
+
+const trackLocked = (p, trackId) => !!p.tracks.find((t) => t.id === trackId)?.locked;
+
+// Bağlı grup aynı miktarda kayar; gruptaki en küçük kayma seçilir ki hiçbir üye
+// izindeki önceki öğenin üstüne binmesin.
+function applyShifts(p, shiftOf) {
+  const groupShift = new Map();
+  for (const it of p.items) {
+    if (!it.linkGroup || !shiftOf.has(it.id)) continue;
+    const s = shiftOf.get(it.id);
+    groupShift.set(it.linkGroup, Math.min(groupShift.get(it.linkGroup) ?? Infinity, s));
+  }
+  const moved = p.items.map((it) => {
+    if (!shiftOf.has(it.id)) return it;
+    const s = it.linkGroup && groupShift.has(it.linkGroup) ? groupShift.get(it.linkGroup) : shiftOf.get(it.id);
+    return s > 1e-6 ? { ...it, start: Math.max(0, it.start - s) } : it;
+  });
+  // Farklı kaymalar üst üste binme yaratmışsa izde sırayı koruyarak it
+  const touched = new Set(moved.filter((it) => shiftOf.has(it.id)).map((it) => it.trackId));
+  const fix = new Map();
+  for (const tid of touched) {
+    let end = 0;
+    for (const it of moved.filter((i) => i.trackId === tid).sort((a, b) => a.start - b.start)) {
+      const st = fix.get(it.id) ?? it.start;
+      const ns = st < end - 1e-6 ? end : st;
+      if (ns !== it.start) fix.set(it.id, ns);
+      end = ns + it.duration;
+    }
+  }
+  return { ...p, items: fix.size ? moved.map((it) => (fix.has(it.id) ? { ...it, start: fix.get(it.id) } : it)) : moved };
+}
+
+// Aralıkları birleştirip t'den önce biten toplam uzunluğu verir
+function removedBefore(intervals, t) {
+  let sum = 0;
+  for (const [a, b] of intervals) if (b <= t + 1e-6) sum += b - a;
+  return sum;
+}
+function mergeIntervals(list) {
+  const s = [...list].sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const [a, b] of s) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + 1e-6) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+export function rippleDelete(p, ids) {
+  const del = new Set(linkedIds(p, ids).filter((id) => !trackLocked(p, p.items.find((i) => i.id === id)?.trackId)));
+  const removed = p.items.filter((i) => del.has(i.id));
+  if (!removed.length) return p;
+  const byTrack = new Map();
+  for (const it of removed) {
+    if (!byTrack.has(it.trackId)) byTrack.set(it.trackId, []);
+    byTrack.get(it.trackId).push([it.start, itemEnd(it)]);
+  }
+  for (const [k, v] of byTrack) byTrack.set(k, mergeIntervals(v));
+  const rest = { ...p, items: p.items.filter((i) => !del.has(i.id)) };
+  const shiftOf = new Map();
+  for (const it of rest.items) {
+    const iv = byTrack.get(it.trackId);
+    if (!iv || trackLocked(p, it.trackId)) continue;
+    const s = removedBefore(iv, it.start);
+    if (s > 0) shiftOf.set(it.id, s);
+  }
+  return applyShifts(rest, shiftOf);
+}
+
+// İzlerdeki boşlukları kapatır (trackIds verilmezse kilitsiz tüm izler).
+export function closeGaps(p, trackIds) {
+  const targets = new Set((trackIds?.length ? trackIds : p.tracks.map((t) => t.id)).filter((id) => !trackLocked(p, id)));
+  const shiftOf = new Map();
+  // Kaymalar birikimli: her öğenin kayması = kendinden önceki tüm boşlukların toplamı
+  for (const tid of targets) {
+    const items = p.items.filter((i) => i.trackId === tid).sort((a, b) => a.start - b.start);
+    let acc = 0;
+    let end = 0;
+    for (const it of items) {
+      const gap = Math.max(0, it.start - acc - end);
+      acc += gap;
+      if (acc > 1e-3) shiftOf.set(it.id, acc); else shiftOf.delete(it.id);
+      end = Math.max(end, it.start - acc + it.duration);
+    }
+  }
+  return applyShifts(p, shiftOf);
+}
+
+export function addMarker(p, t, label = '') {
+  const markers = [...(p.markers || [])];
+  if (markers.some((m) => Math.abs(m.t - t) < 0.05)) return p;
+  markers.push({ id: uid(), t: Math.max(0, t), label });
+  markers.sort((a, b) => a.t - b.t);
+  return { ...p, markers };
+}
+export const removeMarker = (p, id) => ({ ...p, markers: (p.markers || []).filter((m) => m.id !== id) });
+
+// Klipteki oyun olayları (kill, ölüm…) proje zamanına çevrilir
+export function eventTimes(p) {
+  const out = [];
+  for (const it of p.items) {
+    const evs = it.media?.events;
+    if (!evs?.length || it.type !== 'video') continue;
+    const speed = it.speed || 1;
+    for (const ev of evs) {
+      const t = it.start + (ev.seconds - (it.in || 0)) / speed;
+      if (t >= it.start - 1e-3 && t <= itemEnd(it) + 1e-3) out.push({ t, kind: ev.kind, label: ev.label, itemId: it.id });
+    }
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+export function jumpTarget(p, t, dir) {
+  const pts = [...(p.markers || []).map((m) => m.t), ...eventTimes(p).map((e) => e.t)].sort((a, b) => a - b);
+  if (dir > 0) return pts.find((x) => x > t + 0.02) ?? null;
+  for (let i = pts.length - 1; i >= 0; i -= 1) if (pts[i] < t - 0.02) return pts[i];
+  return null;
+}
+
+const STYLE_KEYS = ['color', 'filter', 'effects', 'anim'];
+export function pasteStyle(p, source, ids) {
+  if (!source) return p;
+  const set = new Set(ids);
+  return {
+    ...p,
+    items: p.items.map((it) => {
+      if (!set.has(it.id) || it.id === source.id || it.type === 'audio' || trackLocked(p, it.trackId)) return it;
+      const next = { ...it };
+      for (const k of STYLE_KEYS) if (source[k] !== undefined) next[k] = structuredClone(source[k]);
+      return next;
+    }),
+  };
+}
+
+// ---- FAZ I1: ters oynat ----
+// Kullanılan kaynak bölümü [in, in + uzunluk]; bağlı ses izleri (ayrı akışlar) aynı ters dosyaya bağlanır
+export function reverseSegment(it) {
+  const len = it.freeze ? 0 : (it.duration || 0) * (it.speed || 1);
+  return { start: it.in || 0, end: (it.in || 0) + len };
+}
+
+export function applyReverse(p, id, revPath, revUrl) {
+  const it = p.items.find((i) => i.id === id);
+  if (!it?.media) return p;
+  const { start, end } = reverseSegment(it);
+  const len = end - start;
+  const srcPath = it.media.path;
+  const targets = new Set([id, ...linkedPeers(p, id).filter((x) => x.media?.path === srcPath).map((x) => x.id)]);
+  return {
+    ...p,
+    items: p.items.map((x) => {
+      if (!targets.has(x.id)) return x;
+      const off = Math.max(0, (x.in || 0) - start);
+      const events = (x.media.events || [])
+        .filter((e) => e.seconds >= start && e.seconds <= end)
+        .map((e) => ({ ...e, seconds: len - (e.seconds - start) }));
+      return {
+        ...x,
+        reversed: { media: x.media, in: x.in || 0 },
+        in: Math.max(0, len - off - (x.duration || 0) * (x.speed || 1)),
+        media: { ...x.media, path: revPath, url: revUrl, previewUrl: undefined, duration: len, events },
+      };
+    }),
+  };
+}
+
+export function undoReverse(p, id) {
+  const it = p.items.find((i) => i.id === id);
+  if (!it?.reversed) return p;
+  const targets = new Set([id, ...linkedPeers(p, id).filter((x) => x.reversed && x.media?.path === it.media.path).map((x) => x.id)]);
+  return {
+    ...p,
+    items: p.items.map((x) => {
+      if (!targets.has(x.id) || !x.reversed) return x;
+      const { reversed, ...rest } = x;
+      return { ...rest, media: reversed.media, in: reversed.in };
+    }),
+  };
+}
+
+// ---- FAZ F3: müziği videonun uzunluğuna sığdır (döngü / kırp + sonda yavaşça kapat) ----
+export function fitAudioToVideo(p, id, fadeOut = 1.5) {
+  const it = p.items.find((i) => i.id === id);
+  if (!it) return p;
+  const visual = p.items.filter((i) => i.type !== 'audio' && i.id !== id);
+  const target = visual.length ? Math.max(...visual.map(itemEnd)) : 0;
+  if (target <= it.start + 0.2) return p;
+  const want = target - it.start;
+  if (it.duration >= want - 0.01) {
+    return patchItem(p, id, { duration: want, fadeOut: Math.min(fadeOut, want / 2) });
+  }
+  // döngü: aynı parça art arda, son kopya kırpılır
+  let out = p;
+  let at = itemEnd(it);
+  const unit = it.duration;
+  let lastId = id;
+  let guard = 0;
+  while (at < target - 0.05 && guard++ < 200) {
+    const dur = Math.min(unit, target - at);
+    const copy = { ...structuredClone(it), id: uid(), start: at, duration: dur, fadeIn: 0, fadeOut: 0, linkGroup: undefined };
+    out = insertItem(out, copy, { preferTrack: it.trackId }).project;
+    lastId = copy.id;
+    at += dur;
+  }
+  return patchItem(out, lastId, (x) => ({ fadeOut: Math.min(fadeOut, x.duration / 2) }));
 }

@@ -32,7 +32,11 @@ function sampleCanvas(seed = 0) {
 }
 
 function getShared() {
-  if (shared) return shared;
+  if (shared) {
+    // GPU bağlamı yeniden kurulduysa örnek dokuyu tekrar yükle
+    if (shared.b.gen !== shared.gl.gen) { shared.gl.upload(shared.b, sampleCanvas(1)); shared.frameKey = null; cache.clear(); }
+    return shared;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = 192;
   canvas.height = 108;
@@ -99,4 +103,20 @@ export function thumb(kind, id) {
   }
   cache.set(key, url);
   return url;
+}
+
+// FAZ E2: üzerine gelince A→B örnek animasyonu — paylaşılan GL bağlamında çizip hedef 2D tuvale kopyalar
+export function drawTransitionFrame(id, progress, target) {
+  const s = getShared();
+  if (!s.frameKey) setThumbSource(null, 'sample');
+  try {
+    const gl = s.gl;
+    const out = gl.pass(`tr_${id}`, { uProgress: Math.max(0, Math.min(1, progress)), uRatio: 16 / 9, uSeed: 0.3 }, [s.a, s.b]);
+    gl.run('copy', {}, [out], null);
+    gl.release(out);
+    const c = target.getContext('2d');
+    c.drawImage(s.canvas, 0, 0, target.width, target.height);
+  } catch (e) {
+    /* bağlam kaybı: bir sonraki karede tekrar dener */
+  }
 }

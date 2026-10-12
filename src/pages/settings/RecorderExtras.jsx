@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, X, RefreshCw, FolderOpen, Camera, RotateCcw, Search } from 'lucide-react';
+import { Plus, X, RefreshCw, FolderOpen, Camera, RotateCcw, Search, Copy } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
 
 // Ayarlar ekranıyla aynı görünümde küçük yapı taşları.
@@ -15,13 +15,13 @@ export function Row({ title, text, children }) {
   );
 }
 
-function Toggle({ checked, onChange }) {
+export function Toggle({ checked, onChange }) {
   return (
     <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} className="h-5 w-5 accent-indigo-500 cursor-pointer" />
   );
 }
 
-function Choice({ value, onChange, options, className = '' }) {
+export function Choice({ value, onChange, options, className = '' }) {
   return (
     <select
       value={String(value ?? '')}
@@ -33,7 +33,7 @@ function Choice({ value, onChange, options, className = '' }) {
   );
 }
 
-function Slider({ value, onChange, min = 0, max = 200, suffix = '%', width = 'w-40' }) {
+export function Slider({ value, onChange, min = 0, max = 200, suffix = '%', width = 'w-40' }) {
   return (
     <div className="flex items-center gap-3">
       <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className={`${width} accent-indigo-500`} />
@@ -42,7 +42,7 @@ function Slider({ value, onChange, min = 0, max = 200, suffix = '%', width = 'w-
   );
 }
 
-function Button({ onClick, children, tone = 'default' }) {
+export function Button({ onClick, children, tone = 'default' }) {
   const look = tone === 'primary' ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-slate-800 hover:bg-slate-700';
   return (
     <button onClick={onClick} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white ${look}`}>
@@ -87,6 +87,9 @@ const MODES = [['', 'Varsayılan'], ['clips', 'Anlık tekrar (klip)'], ['session
 const LENGTHS = [[0, 'Varsayılan'], [15, '15 sn'], [30, '30 sn'], [60, '1 dk'], [120, '2 dk'], [300, '5 dk']];
 const RESOLUTIONS = [['', 'Varsayılan'], ['640x360', '360p'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['2560x1440', '1440p'], ['3840x2160', '2160p']];
 const FPS = [[0, 'Varsayılan'], [24, '24'], [30, '30'], [60, '60'], [120, '120'], [144, '144']];
+const GAME_HOTKEYS = ['F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'Alt+F8', 'Alt+F9', 'Alt+F10', 'Alt+F12', 'Ctrl+F8', 'Ctrl+F9', 'Ctrl+F10', 'Shift+F8', 'Shift+F9', 'Shift+F10', 'Alt+C', 'Alt+X', 'Alt+Z', 'Alt+S', 'Alt+B'];
+// "Tüm oyunlara uygula"da kopyalanan alanlar (oyun adı ve olay seçimleri oyuna özgü kalır).
+const SHARED_FIELDS = ['recordingMode', 'clipSeconds', 'resolution', 'fps', 'bitrateMbps', 'audioGame', 'audioDesktop', 'audioDiscord', 'audioMic', 'preRollSeconds', 'postRollSeconds', 'matchMode'];
 const TRI = [['', 'Varsayılan'], ['on', 'Açık'], ['off', 'Kapalı']];
 
 const tri = (v) => (v === true ? 'on' : v === false ? 'off' : '');
@@ -98,6 +101,10 @@ export function GameProfilesPanel({ opt, setOpt }) {
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
   const [custom, setCustom] = useState('');
+  const [catalogGames, setCatalogGames] = useState([]);
+  useEffect(() => {
+    call('auto_clip_catalog').then((c) => setCatalogGames((c?.games || []).map((g) => g.game))).catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetch('/api/games/supported')
@@ -120,12 +127,25 @@ export function GameProfilesPanel({ opt, setOpt }) {
     const rest = profiles.filter((p) => p.game !== current);
     setOpt({ gameProfiles: [...rest, next] });
   };
+  const [applied, setApplied] = useState('');
+  const applyAll = () => {
+    const shared = Object.fromEntries(SHARED_FIELDS.map((k) => [k, profile[k] ?? (k.startsWith('audio') ? null : ['recordingMode', 'resolution', 'matchMode'].includes(k) ? '' : 0)]));
+    const byGame = new Map(profiles.map((p) => [p.game, p]));
+    for (const game of all) byGame.set(game, { ...(byGame.get(game) || { game }), ...shared, game });
+    const meaningful = (p) => SHARED_FIELDS.some((k) => p[k] != null && p[k] !== '' && p[k] !== 0) || p.clipHotkey || p.events?.length || p.eventRolls?.length;
+    setOpt({ gameProfiles: [...byGame.values()].filter(meaningful) });
+    setApplied(`${all.length} oyuna uygulandı (kısayol ve olay seçimleri hariç).`);
+    setTimeout(() => setApplied(''), 4000);
+  };
+  const globalKeys = [opt.clipHotkey, opt.shotHotkey, opt.sessionHotkey, opt.markHotkey, ...(opt.clipHotkeys || []).map((h) => h.hotkey)].filter(Boolean);
+  const takenBy = profiles.find((p) => p.game !== current && p.clipHotkey && p.clipHotkey === profile.clipHotkey);
   const reset = () => setOpt({
     gameProfiles: profiles.filter((p) => p.game !== current),
     mutedGames: (opt.mutedGames || []).filter((g) => g !== current),
   });
 
   const events = eventsFor(current);
+  const inCatalog = catalogGames.some((g) => g.toLowerCase() === String(current).toLowerCase());
   const chosen = profile.events?.length ? profile.events : null;
   const isOn = (kind) => (chosen ? chosen.includes(kind) : true);
   const toggleEvent = (kind, on) => {
@@ -177,10 +197,24 @@ export function GameProfilesPanel({ opt, setOpt }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <h2 className="text-base font-bold text-white">{current}</h2>
-            <Button onClick={reset}><RotateCcw className="w-3.5 h-3.5" /> Varsayılana dön</Button>
+            <div className="flex items-center gap-2">
+              <Button onClick={applyAll}><Copy className="w-3.5 h-3.5" /> Tüm oyunlara uygula</Button>
+              <Button onClick={reset}><RotateCcw className="w-3.5 h-3.5" /> Varsayılana dön</Button>
+            </div>
           </div>
+          {applied && <p className="pt-2 text-right text-[11px] text-emerald-300">{applied}</p>}
           <Row title="Kayıt modu" text="Uzun kayıt seçilirse bu oyun açıkken oturum kendiliğinden kaydedilir.">
             <Choice value={profile.recordingMode || ''} onChange={(v) => save({ recordingMode: v })} options={MODES} />
+          </Row>
+          <Row title="Klip kısayolu" text="Bu oyunda ana klip kısayolunun yerine geçer; genel kısayol bu oyun kaydedilirken çalışmaz. Diğer oyunlarda bu tuş hiçbir şey yapmaz.">
+            <div className="flex flex-col items-end gap-1">
+              <Choice value={profile.clipHotkey || ''} onChange={(v) => save({ clipHotkey: v })} options={[['', `Genel (${opt.clipHotkey || 'F8'})`], ...GAME_HOTKEYS.map((k) => [k, k])]} />
+              {profile.clipHotkey && globalKeys.includes(profile.clipHotkey) && profile.clipHotkey !== opt.clipHotkey && <span className="text-[10px] text-amber-400">Bu tuş başka bir genel kısayolda kullanılıyor; o öncelikli.</span>}
+              {takenBy && <span className="text-[10px] text-slate-400">{takenBy.game} da aynı tuşu kullanıyor (her biri kendi oyununda çalışır).</span>}
+            </div>
+          </Row>
+          <Row title="Maç yakalama" text="Resmi maç verisi olan oyunlarda: olay anında klip, maç sonunda vurgular ya da maçın tamamı tek video (olaylar işaretli).">
+            <Choice value={profile.matchMode || ''} onChange={(v) => save({ matchMode: v })} options={[['', 'Varsayılan'], ['normal', 'Olay anında klip'], ['events', 'Maç sonunda vurgular'], ['full', 'Tüm maç (Full Match)']]} />
           </Row>
           <Row title="Klip süresi" text="Ana klip kısayolu bu oyunda bu uzunlukta kaydeder.">
             <Choice value={profile.clipSeconds || 0} onChange={(v) => save({ clipSeconds: Number(v) })} options={LENGTHS} />
@@ -218,7 +252,10 @@ export function GameProfilesPanel({ opt, setOpt }) {
                   }}
                 />
               </label>
-              {!muted && events.map((kind) => (
+              {!muted && inCatalog && (
+                <p className="max-w-[260px] text-right text-[11px] text-slate-400">Bu oyunun olayları (2K, 3K, Headshot…) ve olay başına süreler: <b className="text-slate-300">Otomatik klip</b> sayfasında.</p>
+              )}
+              {!muted && !inCatalog && events.map((kind) => (
                 <label key={kind} className="flex items-center justify-end gap-2 text-xs text-slate-300">
                   {EVENT_LABELS[kind]}
                   <Toggle checked={isOn(kind)} onChange={(on) => toggleEvent(kind, on)} />

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Dosyayı Windows Geri Dönüşüm Kutusu'na taşır; başarısız olursa kalıcı siler.
-pub(super) fn send_to_recycle_bin(path: &str) {
+pub(crate) fn send_to_recycle_bin(path: &str) {
     let script = format!(
         "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{}','OnlyErrorDialogs','SendToRecycleBin')",
         path.replace('\'', "''")

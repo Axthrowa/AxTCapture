@@ -13,7 +13,11 @@ use crate::models::{default_output_dir, MatchStats};
 pub struct GameEvent {
     pub game: String,
     pub map: String,
+    /// Genel olay türü: kill, death, assist, ace, clutch, goal… (eski ayarlar bununla çalışır)
     pub kind: String,
+    /// Medal düzeyinde ayrıntılı olay kimliği: "3k", "headshot", "baron_steal", "aerial_goal"…
+    /// Boşsa yalnızca `kind` kullanılır. Kimlikler `auto_events.rs` kataloğundadır.
+    pub subkind: String,
     pub title: String,
     pub detail: String,
     pub seconds: u32,
@@ -58,6 +62,10 @@ pub fn spawn(port: u16, on_event: impl Fn(GameEvent) + Send + Sync + 'static) {
     thread::spawn(move || serve_gsi(port, gsi));
     thread::spawn(move || poll_lol(lol));
     thread::spawn(move || watch_games(watch));
+    let wt = std::sync::Arc::clone(&on_event);
+    thread::spawn(move || crate::warthunder::run(wt));
+    let mc = std::sync::Arc::clone(&on_event);
+    thread::spawn(move || crate::minecraft::run(mc));
 }
 
 fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
@@ -68,7 +76,7 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
             if game.game != previous {
                 previous = game.game.clone();
             }
-            on_event(GameEvent {
+            on_event(GameEvent { subkind: String::new(),
                 game: game.game,
                 map: String::new(),
                 kind: "heartbeat".into(),
@@ -86,7 +94,7 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
             });
         } else if !previous.is_empty() {
             previous.clear();
-            on_event(GameEvent {
+            on_event(GameEvent { subkind: String::new(),
                 game: String::new(),
                 map: String::new(),
                 kind: "heartbeat".into(),
@@ -137,7 +145,7 @@ fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync
 }
 
 fn status(text: String) -> GameEvent {
-    GameEvent {
+    GameEvent { subkind: String::new(),
         game: String::new(),
         map: String::new(),
         kind: "status".into(),
@@ -301,15 +309,24 @@ impl Cs2Track {
             self.clutch_sent = false;
         }
         let mut picked: Option<(&str, String, String, u32)> = None;
+        // Ayrıntılı olay kimliği (Medal: 2K/3K/4K, Headshot, bıçak)
+        let mut sub = "";
         if round_kills >= 5 && !self.ace_sent && round_kills > self.round_kills {
             self.ace_sent = true;
             picked = Some(("ace", format!("ACE - {place}"), format!("{map} · raunt {round}"), 30));
         } else if kills > self.kills || round_kills > self.round_kills {
+            let knife = weapon.contains("knife") || weapon.contains("bayonet");
             let title = if round_kills >= 2 {
+                sub = match round_kills { 2 => "2k", 3 => "3k", _ => "4k" };
                 format!("{round_kills}K - {place}")
             } else if round_hs > self.round_hs {
+                sub = "headshot";
                 format!("Headshot - {place}")
+            } else if knife {
+                sub = "knife";
+                format!("Bıçak - {place}")
             } else {
+                sub = "kill";
                 format!("Kill - {place}")
             };
             picked = Some(("kill", title, format!("{weapon} · {map} · raunt {round}"), 20));
@@ -341,6 +358,7 @@ impl Cs2Track {
         if let Some((kind, title, detail, seconds)) = picked {
             let mut event = self.board(kind, &title, &detail, true);
             event.seconds = seconds;
+            event.subkind = if kind == "kill" { sub.to_string() } else { kind.to_string() };
             return Some(event);
         }
         Some(self.board("heartbeat", "", "", map_phase != "gameover"))
@@ -414,7 +432,7 @@ impl Cs2Track {
     }
 
     fn board(&self, kind: &str, title: &str, detail: &str, in_match: bool) -> GameEvent {
-        GameEvent {
+        GameEvent { subkind: String::new(),
             game: "Counter-Strike 2".into(),
             map: self.map.clone(),
             kind: kind.into(),
@@ -466,6 +484,8 @@ fn observe_cs2(payload: &Value, player: &Value, map: &str) {
 
 #[derive(Default)]
 struct DotaTrack {
+    /// Envanterde Aegis var mı (alındığı an olay olur)
+    aegis: bool,
     kills: u32,
     deaths: u32,
     assists: u32,
@@ -482,8 +502,16 @@ impl DotaTrack {
         let map = payload.pointer("/map/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let state = payload.pointer("/map/game_state").and_then(|v| v.as_str()).unwrap_or("");
         let in_match = state.contains("GAME_IN_PROGRESS") || state.contains("PRE_GAME");
+        let has_aegis = payload
+            .get("items")
+            .and_then(|v| v.as_object())
+            .is_some_and(|items| items.values().any(|i| i.get("name").and_then(|n| n.as_str()) == Some("item_aegis")));
+        let aegis_now = self.seen && has_aegis && !self.aegis;
+        self.aegis = has_aegis;
         let kind = if !self.seen {
             "heartbeat"
+        } else if aegis_now {
+            "objective"
         } else if kills > self.kills {
             "kill"
         } else if deaths > self.deaths {
@@ -502,13 +530,18 @@ impl DotaTrack {
             "kill" => ("Dota 2 öldürme", 18),
             "death" => ("Dota 2 ölüm", 16),
             "assist" => ("Dota 2 asist", 16),
+            "objective" => ("Aegis alındı - Dota 2", 18),
             _ => ("", 0),
         };
-        Some(self.event(kind, title, &self.map.clone(), seconds, in_match || kind != "heartbeat"))
+        let mut event = self.event(kind, title, &self.map.clone(), seconds, in_match || kind != "heartbeat");
+        if kind == "objective" {
+            event.subkind = "aegis_picked".into();
+        }
+        Some(event)
     }
 
     fn event(&self, kind: &str, title: &str, detail: &str, seconds: u32, in_match: bool) -> GameEvent {
-        GameEvent {
+        GameEvent { subkind: String::new(),
             game: "Dota 2".into(),
             map: self.map.clone(),
             kind: kind.into(),
@@ -544,6 +577,11 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
     let mut assists = 0u32;
     loop {
         thread::sleep(Duration::from_millis(700));
+        // LoL açık değilken yerel API'ye bağlanmayı deneme (başka oyun oynanırken boşa iş).
+        if !active && !crate::games::is_open("League of Legends") {
+            thread::sleep(Duration::from_secs(3));
+            continue;
+        }
         let response = client
             .get("https://127.0.0.1:2999/liveclientdata/allgamedata")
             .send();
@@ -551,7 +589,7 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
             if active {
                 active = false;
                 seen.clear();
-                on_event(GameEvent {
+                on_event(GameEvent { subkind: String::new(),
                     game: "League of Legends".into(),
                     map: String::new(),
                     kind: "heartbeat".into(),
@@ -624,46 +662,58 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 .map(|list| list.iter().any(|v| v.as_str().map(mine).unwrap_or(false)))
                 .unwrap_or(false);
             let built = if event_name == "ChampionKill" && mine(killer) {
-                Some(("kill", format!("LoL öldürme · {victim}"), 20))
+                Some(("kill", "kill", format!("LoL öldürme · {victim}"), 20))
             } else if event_name == "ChampionKill" && mine(victim) {
-                Some(("death", format!("LoL ölüm · {killer}"), 16))
+                Some(("death", "death", format!("LoL ölüm · {killer}"), 16))
             } else if event_name == "ChampionKill" && assisted {
-                Some(("assist", format!("LoL asist · {victim}"), 16))
+                Some(("assist", "assist", format!("LoL asist · {victim}"), 16))
             } else if event_name == "Multikill" && mine(killer) {
                 let streak = num(ev.get("KillStreak"));
-                let label = match streak {
-                    5.. => "LoL pentakill",
-                    4 => "LoL quadra",
-                    3 => "LoL triple",
-                    _ => "LoL çoklu öldürme",
+                let (label, sub) = match streak {
+                    5.. => ("LoL pentakill", "penta_kill"),
+                    4 => ("LoL quadra", "quadra_kill"),
+                    3 => ("LoL triple", "triple_kill"),
+                    _ => ("LoL double kill", "double_kill"),
                 };
                 let kind = if streak >= 5 { "ace" } else { "kill" };
-                Some((kind, label.to_string(), 28))
+                Some((kind, sub, label.to_string(), 28))
             } else if event_name == "Ace" {
                 let acing = ev.get("AcingTeam").and_then(|v| v.as_str()).unwrap_or("");
                 if !team.is_empty() && acing == team {
-                    Some(("ace", "LoL ace".into(), 24))
+                    Some(("ace", "ace", "LoL ace".into(), 24))
                 } else {
                     None
                 }
             } else if matches!(event_name, "DragonKill" | "BaronKill" | "HeraldKill" | "HordeKill") && (mine(killer) || assisted) {
-                let label = match event_name {
-                    "BaronKill" => "LoL baron",
-                    "HeraldKill" => "LoL Herald",
-                    "HordeKill" => "LoL Voidgrub",
-                    _ => "LoL ejder",
+                let (label, base) = match event_name {
+                    "BaronKill" => ("LoL baron", "baron"),
+                    "HeraldKill" => ("LoL Herald", "herald"),
+                    "HordeKill" => ("LoL Voidgrub", "voidgrub"),
+                    _ => ("LoL ejder", "dragon"),
                 };
                 let stolen = ev.get("Stolen").map(|v| v.as_bool() == Some(true) || v.as_str() == Some("True")).unwrap_or(false);
                 let title = if stolen { format!("{label} çalma") } else { label.to_string() };
-                Some(("objective", title, 18))
+                let sub = match (base, stolen) {
+                    ("baron", true) => "baron_steal",
+                    ("baron", false) => "baron_kill",
+                    ("herald", true) => "herald_steal",
+                    ("herald", false) => "herald_kill",
+                    ("voidgrub", true) => "voidgrub_steal",
+                    ("voidgrub", false) => "voidgrub_kill",
+                    (_, true) => "dragon_steal",
+                    _ => "dragon_kill",
+                };
+                Some(("objective", sub, title, 18))
             } else if matches!(event_name, "TurretKilled" | "InhibKilled") && (mine(killer) || assisted) {
-                let label = if event_name == "InhibKilled" { "LoL inhibitör yıkıldı" } else { "LoL kule yıkıldı" };
-                Some(("objective", label.into(), 16))
+                let (label, sub) = if event_name == "InhibKilled" { ("LoL inhibitör yıkıldı", "inhibitor") } else { ("LoL kule yıkıldı", "turret") };
+                Some(("objective", sub, label.into(), 16))
             } else {
                 None
             };
-            if let Some((kind, title, seconds)) = built {
-                on_event(lol_event(kind, &title, seconds, kills, deaths, assists, true));
+            if let Some((kind, sub, title, seconds)) = built {
+                let mut event = lol_event(kind, &title, seconds, kills, deaths, assists, true);
+                event.subkind = sub.to_string();
+                on_event(event);
                 emitted = true;
             }
         }
@@ -674,7 +724,7 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
 }
 
 fn lol_event(kind: &str, title: &str, seconds: u32, kills: u32, deaths: u32, assists: u32, in_match: bool) -> GameEvent {
-    GameEvent {
+    GameEvent { subkind: String::new(),
         game: "League of Legends".into(),
         map: "Summoner's Rift".into(),
         kind: kind.into(),
