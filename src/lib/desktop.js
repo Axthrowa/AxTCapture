@@ -82,11 +82,20 @@ export function eventIcon(clip) {
   return EVENT_ICON[clip.eventType] || '';
 }
 
+// Klibi kim aldı: oyun olayıyla otomatik, sesli komutla ya da kısayolla.
+export function clipSource(clip) {
+  if (!clip || clip.kind !== 'clip') return '';
+  if (clip.eventType === 'voice') return 'voice';
+  if (clip.eventType === 'manual' || clip.eventType === 'replay' || !clip.eventType) return 'manual';
+  return 'auto';
+}
+
 export function eventLabel(clip) {
   if (!clip) return '';
   if (clip.kind === 'session') return 'Uzun kayıt';
   if (clip.kind === 'screenshot') return 'Ekran görüntüsü';
-  if (['kill', 'ace', 'clutch', 'assist', 'death', 'headshot'].includes(clip.eventType)) return 'Otomatik klip';
+  if (clipSource(clip) === 'voice') return 'Sesli komut klibi';
+  if (clipSource(clip) === 'auto') return clip.detail === 'Otomatik düzenleme' ? 'Otomatik düzenleme' : 'Otomatik klip';
   if (clip.kind === 'trim' || clip.kind === 'edit') return 'Düzenleme';
   if (clip.kind === 'montage') return 'Montaj';
   return 'Klip';

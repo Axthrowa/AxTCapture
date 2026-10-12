@@ -8,6 +8,7 @@ mod capture;
 mod cleanup;
 mod cloud;
 mod compress;
+mod demo;
 mod devices;
 mod supercut;
 mod discord_rpc;
@@ -197,7 +198,7 @@ fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::Rep
 
 /// Otomatik klibe seçili düzenleme şablonunu uygular; düzenlenmiş kopya ayrı klip olur.
 fn auto_edit(clip: &Clip) {
-    if clip.kind != "clip" || clip.markers.is_empty() || matches!(clip.event_type.as_str(), "manual" | "replay" | "") {
+    if clip.kind != "clip" || clip.markers.is_empty() || matches!(clip.event_type.as_str(), "manual" | "voice" | "replay" | "") {
         return;
     }
     let id = clip.id.clone();
@@ -217,9 +218,40 @@ fn auto_edit(clip: &Clip) {
     });
 }
 
+/// Oyun açıkken ertelenen ağır işler (yeniden kodlama): oyun kapanınca sırayla yapılır.
+static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
+
+enum Deferred {
+    AutoEdit(Clip),
+    Av1(String),
+}
+
+/// Bir oyun açık mı? (Kare hızını düşürecek işler ertelenir.)
+fn playing() -> bool {
+    games::detect_game().is_some()
+}
+
+/// Oyun kapanınca ertelenen işleri yapar; arka plan döngüsünden çağrılır.
+fn run_deferred() {
+    if playing() {
+        return;
+    }
+    let jobs = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(|e| e.into_inner()));
+    for job in jobs {
+        match job {
+            Deferred::AutoEdit(clip) => auto_edit(&clip),
+            Deferred::Av1(path) => av1::transcode_later(path),
+        }
+    }
+}
+
 fn finish_clip(engine: &Engine, clip: &Clip) {
     if clip.detail != "Otomatik düzenleme" {
-        auto_edit(clip);
+        if playing() {
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::AutoEdit(clip.clone()));
+        } else {
+            auto_edit(clip);
+        }
     }
     // Puanlama klibin tamamını çözer; oyun açıkken yapılmaz (kare hızını düşürür). Oyun kapanınca
     // arka plan döngüsü puansız klipleri kendiliğinden ölçer.
@@ -236,7 +268,11 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     }
     let settings = engine.settings();
     if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
-        av1::transcode_later(clip.path.clone());
+        if playing() {
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(clip.path.clone()));
+        } else {
+            av1::transcode_later(clip.path.clone());
+        }
     }
     share::queue_discord(&settings, &clip.path, &clip.title);
     if clip.kind != "screenshot" && !clip.uploaded {
@@ -291,7 +327,7 @@ pub(crate) fn voice_clip(heard: &str) {
         let _ = app.emit("notice", format!("Sesli komut: “{}”", heard.trim()));
         // Süre açıkça verilir: oyuna özel klip kısayolu olsa da sesli komut çalışır.
         let snap = app.state::<Engine>().snapshot();
-        run_action(app, Action::Clip(Some(snap.settings.for_game(&snap.live.game).clip_seconds)));
+        run_action(app, Action::Voice(snap.settings.for_game(&snap.live.game).clip_seconds));
     }
 }
 
@@ -349,6 +385,45 @@ fn open_gpu_settings() {
         command.creation_flags(0x08000000);
     }
     let _ = command.status();
+}
+
+/// Maça demo bağla: dosya seçtirir (CS2 replays klasöründen başlar), ayrıştırır, kaydeder.
+#[tauri::command]
+async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<models::MatchRecord>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let start = demo::replay_dirs().into_iter().next().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+        let script = format!(
+            r#"
+            Add-Type -AssemblyName System.Windows.Forms
+            $f = New-Object System.Windows.Forms.OpenFileDialog
+            $f.Title = 'AxT Capture - Maç demosunu seç'
+            $f.Filter = 'CS2 demo (*.dem)|*.dem'
+            $f.InitialDirectory = '{}'
+            if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($f.FileName) }}
+            "#,
+            start.replace('\'', "")
+        );
+        let mut command = std::process::Command::new("powershell");
+        command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command.output().map_err(|e| e.to_string())?;
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if path.is_empty() {
+            return Ok(None);
+        }
+        app.state::<Engine>().import_demo(&id, std::path::Path::new(&path)).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn attach_match_demos(app: tauri::AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(app.state::<Engine>().attach_demos())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -882,18 +957,30 @@ fn studio_stats(state: State<Engine>) -> stats::StudioStats {
 }
 
 #[tauri::command]
-fn make_montage(state: State<Engine>, ids: Vec<String>) -> Result<Clip, String> {
-    let snap = state.snapshot();
-    let chosen: Vec<_> = if ids.is_empty() {
-        snap.clips.iter().filter(|c| c.kind != "screenshot").cloned().take(8).collect()
-    } else {
-        snap.clips.iter().filter(|c| ids.contains(&c.id)).cloned().collect()
-    };
-    let dir = std::path::PathBuf::from(&snap.settings.output_dir).join("clips");
-    let _ = std::fs::create_dir_all(&dir);
-    let output = dir.join(format!("montage-{}.mp4", chrono::Local::now().timestamp()));
-    montage::build(&chosen, &output)?;
-    Ok(state.adopt_file(output.to_string_lossy().to_string(), "Oturum montajı".into(), "Montaj".into()))
+async fn make_montage(app: tauri::AppHandle, ids: Vec<String>, title: Option<String>) -> Result<Clip, String> {
+    // Montaj tüm klipleri yeniden kodlar (dakikalar sürebilir): arayüz donmasın.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Engine>();
+        let snap = state.snapshot();
+        let chosen: Vec<_> = if ids.is_empty() {
+            snap.clips.iter().filter(|c| c.kind != "screenshot").cloned().take(8).collect()
+        } else {
+            snap.clips.iter().filter(|c| ids.contains(&c.id)).cloned().collect()
+        };
+        let title = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Montaj".into());
+        // Tek oyunun klipleriyse montaj o oyunda listelenir.
+        let game = match chosen.first() {
+            Some(first) if chosen.iter().all(|c| c.game == first.game) => first.game.clone(),
+            _ => "Montaj".into(),
+        };
+        let dir = std::path::PathBuf::from(&snap.settings.output_dir).join("clips");
+        let _ = std::fs::create_dir_all(&dir);
+        let output = dir.join(format!("montage-{}.mp4", chrono::Local::now().timestamp()));
+        montage::build_titled(&chosen, &output, &title)?;
+        Ok(state.adopt_file(output.to_string_lossy().to_string(), title, game))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1061,6 +1148,8 @@ enum Action {
     Overlay,
     /// Klip al, yükle, linki panoya kopyala.
     Link,
+    /// Sesli komut duyuldu (süre).
+    Voice(u32),
 }
 
 fn run_action(app: &tauri::AppHandle, action: Action) {
@@ -1120,6 +1209,19 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
                     finish_clip(&engine, &clip);
                     let _ = app.emit("clip-saved", &clip);
                     (format!("Klip kaydedildi · {:.0} sn", clip.duration_secs), true)
+                }
+                Err(error) => (error, false),
+            }
+        }
+        Action::Voice(seconds) => {
+            if !quiet {
+                toast::show("Sesli komut: klip kaydediliyor…", true);
+            }
+            match engine.save_voice_clip(seconds, "") {
+                Ok(clip) => {
+                    finish_clip(&engine, &clip);
+                    let _ = app.emit("clip-saved", &clip);
+                    (format!("Sesli komutla klip kaydedildi · {:.0} sn", clip.duration_secs), true)
                 }
                 Err(error) => (error, false),
             }
@@ -1380,7 +1482,7 @@ pub fn run() {
                     let _ = update_app.emit("notice", format!("AxT Capture {version} hazır. Ayarlar → Güncellemeler'den kurabilirsin."));
                 }
             });
-            // Discord Rich Presence: oyun açıkken "AxT Capture · with CS2 · bu oturumda N klip".
+            // Discord Rich Presence: oyun açıkken "Counter-Strike 2 with AxT Capture" (Medal gibi).
             let presence_app = app.handle().clone();
             std::thread::spawn(move || {
                 affinity::pin_background();
@@ -1414,8 +1516,7 @@ pub fn run() {
                             .filter(|c| c.game == game && matches!(c.kind.as_str(), "clip" | "trim"))
                             .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).is_ok_and(|t| t >= opened))
                             .count();
-                        // Medal gibi: başlık uygulama adı ("AxT Capture"), altında "with Counter-Strike 2".
-                        rpc.set(&format!("with {game}"), &discord_rpc::clip_line(count), shown.1)
+                        rpc.set_game(&game, count, shown.1)
                     };
                     if result.is_err() {
                         // Discord kapandı ya da bağlantı koptu; sonraki turda yeniden bağlan.
@@ -1430,6 +1531,18 @@ pub fn run() {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     let engine = matches_app.state::<Engine>();
+                    // Oyun kapandı: ertelenen özetler ve yeniden kodlamalar.
+                    if !playing() {
+                        run_deferred();
+                        if engine.has_summaries() {
+                            for clip in engine.build_summaries() {
+                                let _ = matches_app.emit("clip-saved", &clip);
+                                let _ = matches_app.emit("notice", format!("Maç özetin hazır: {}", clip.title));
+                                toast::show("Maç özetin hazır", true);
+                            }
+                            let _ = matches_app.emit("library-changed", 0);
+                        }
+                    }
                     if !engine.has_match_jobs() {
                         continue;
                     }
@@ -1465,6 +1578,11 @@ pub fn run() {
                     let settings = engine.settings();
                     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
                     engine.expire_shares();
+                    // İndirilen CS2 demolarını maçlarla eşleştir (oyun kapalıyken; ayrıştırma önbelleklidir).
+                    if !open && engine.attach_demos() > 0 {
+                        let _ = watcher.emit("notice", "Maç demosu bulundu: tüm oyuncuların istatistikleri eklendi".to_string());
+                        let _ = watcher.emit("state", engine.snapshot());
+                    }
                     engine.trash_expire();
                     engine.fingerprint_backlog(5);
                     // Depolama sıkıştırma: gece ve oyun kapalıyken, dakikada en fazla bir klip.
@@ -1633,6 +1751,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            import_match_demo,
+            attach_match_demos,
             check_update,
             install_update,
             hide_overlay,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Skull, Crown, Flame, Handshake, Bookmark, HeartCrack, Crosshair, Zap } from 'lucide-react';
+import { Skull, Crown, Flame, Handshake, Bookmark, HeartCrack, Crosshair, Zap, Flag, Trophy } from 'lucide-react';
 
 // Zaman çizgisindeki olay simgeleri (Outplayed tarzı): her kill bir kuru kafa.
 const STYLES = {
@@ -11,6 +11,8 @@ const STYLES = {
   knock: { Icon: HeartCrack, bg: '#fdba74', fg: '#18181b', name: 'Yere yıkma' },
   death: { Icon: Skull, bg: '#ef4444', fg: '#ffffff', name: 'Ölüm' },
   bookmark: { Icon: Bookmark, bg: '#a3e635', fg: '#18181b', name: 'İşaret' },
+  matchend: { Icon: Flag, bg: '#e2e8f0', fg: '#18181b', name: 'Maç sonu' },
+  win: { Icon: Trophy, bg: '#facc15', fg: '#18181b', name: 'Galibiyet' },
 };
 const FALLBACK = { Icon: Zap, bg: '#a78bfa', fg: '#18181b', name: 'Olay' };
 

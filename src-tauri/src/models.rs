@@ -1097,6 +1097,22 @@ pub struct MatchRecord {
     pub ended_at: String,
     #[serde(default)]
     pub stats: MatchStats,
+    /// Maç sırasında oyun verisinden gelen kendi olayların (klip alınsın alınmasın).
+    #[serde(default)]
+    pub events: Vec<MatchEvent>,
+    /// Eşleşen maç demosu: iki takımın skor tablosu ve tüm kill akışı.
+    #[serde(default)]
+    pub demo: Option<crate::demo::DemoMatch>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MatchEvent {
+    /// Maçın başından saniye.
+    pub second: f64,
+    /// kill | death | assist | ace | clutch | matchend …
+    pub kind: String,
+    pub title: String,
 }
 
 /// Oyun API'sinin verdiği maç ayrıntıları (şimdilik CS2 GSI dolduruyor).

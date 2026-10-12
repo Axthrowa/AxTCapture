@@ -74,9 +74,18 @@ impl Engine {
                 source: event.source.clone(),
                 ended_at: String::new(),
                 stats: Default::default(),
+                events: Vec::new(),
+                demo: None,
             });
         }
         if let Some(record) = open.as_mut() {
+            // Zaman çizelgesi: klip ayarından bağımsız, oyunun bildirdiği her olay.
+            if event.kind != "heartbeat" && event.kind != "status" && !event.title.is_empty() && record.events.len() < 5000 {
+                let second = chrono::DateTime::parse_from_rfc3339(&record.started_at)
+                    .map(|t| (Local::now() - t.with_timezone(&Local)).num_milliseconds() as f64 / 1000.0)
+                    .unwrap_or(0.0);
+                record.events.push(crate::models::MatchEvent { second, kind: event.kind.clone(), title: event.title.clone() });
+            }
             record.kills = event.kills;
             record.deaths = event.deaths;
             record.assists = event.assists;
@@ -97,6 +106,81 @@ impl Engine {
         if let Some(record) = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             record.highlights += 1;
         }
+    }
+
+    /// CS2 replays klasörlerindeki demoları (önbellekli) demosu olmayan CS2 maçlarıyla eşleştirir.
+    /// Eşleşme: aynı harita ve demodaki kendi oyuncunun K/D sayısı maç kaydındakiyle aynı.
+    /// Dönen: eşleşen maç sayısı.
+    pub fn attach_demos(&self) -> usize {
+        let waiting = self
+            .matches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|r| r.demo.is_none() && r.game == "Counter-Strike 2" && r.kills + r.deaths > 0);
+        if !waiting {
+            return 0;
+        }
+        let cache = self.output_root().join("demos");
+        let ids = crate::demo::own_steam_ids();
+        let demos: Vec<crate::demo::DemoMatch> = crate::demo::replay_dirs()
+            .iter()
+            .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "dem"))
+            .filter_map(|p| crate::demo::cached(&cache, &p))
+            .collect();
+        let root = self.output_root();
+        let mut matches = self.matches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut attached = 0;
+        for record in matches.iter_mut().filter(|r| r.demo.is_none() && r.game == "Counter-Strike 2" && r.kills + r.deaths > 0) {
+            let found = demos.iter().find(|d| {
+                d.map == record.map
+                    && d.me(&ids).is_some_and(|me| me.kills == record.kills && me.deaths == record.deaths && me.assists == record.assists)
+            });
+            if let Some(demo) = found {
+                let mut demo = demo.clone();
+                demo.me = demo.me(&ids).map(|p| p.steam_id.clone()).unwrap_or_default();
+                record.demo = Some(demo);
+                attached += 1;
+            }
+        }
+        if attached > 0 {
+            save_matches(&root, &matches);
+        }
+        attached
+    }
+
+    /// Seçilen demoyu maça bağlar (eşleşme kontrolü yapılmaz; yanlış demo seçilirse kullanıcı görür).
+    pub fn import_demo(&self, id: &str, path: &Path) -> Result<MatchRecord, String> {
+        let mut demo = crate::demo::parse(path)?;
+        demo.me = demo.me(&crate::demo::own_steam_ids()).map(|p| p.steam_id.clone()).unwrap_or_default();
+        let root = self.output_root();
+        let mut matches = self.matches.lock().unwrap_or_else(|e| e.into_inner());
+        let record = matches.iter_mut().find(|r| r.id == id).ok_or("Maç bulunamadı.")?;
+        record.demo = Some(demo);
+        let saved = record.clone();
+        save_matches(&root, &matches);
+        Ok(saved)
+    }
+
+    /// Sırada bekleyen maç özetleri var mı?
+    pub fn has_summaries(&self) -> bool {
+        !self.summaries.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    /// Sıradaki maç özetlerini üretir (oyun kapalıyken çağrılır).
+    pub fn build_summaries(&self) -> Vec<Clip> {
+        let jobs = std::mem::take(&mut *self.summaries.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut made = Vec::new();
+        for (clips, title, game) in jobs {
+            let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let output = clips_dir(&settings, &self.output_root()).join(format!("summary-{}.mp4", new_id()));
+            if crate::montage::build_titled(&clips, &output, &title).is_ok() {
+                made.push(self.adopt_file(output.to_string_lossy().to_string(), title, game));
+            }
+        }
+        made
     }
 
     pub fn delete_match(&self, id: &str) -> Result<(), String> {
@@ -202,21 +286,20 @@ impl Engine {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .iter()
-                    .filter(|c| c.game == job.game && c.kind == "clip" && !matches!(c.event_type.as_str(), "manual" | "replay" | ""))
+                    .filter(|c| c.game == job.game && c.kind == "clip" && !matches!(c.event_type.as_str(), "manual" | "voice" | "replay" | ""))
+                    // Otomatik düzenlenmiş kopya aynı anı ikinci kez gösterir.
+                    .filter(|c| c.detail != "Otomatik düzenleme")
                     .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).map(SystemTime::from).is_ok_and(|t| t >= since))
                     .cloned()
                     .collect();
                 clips.sort_by(|a, b| a.created_at.cmp(&b.created_at));
             }
             if settings.match_summary && clips.len() >= 2 {
-                let dir = clips_dir(&settings, &self.output_root());
-                let output = dir.join(format!("summary-{}.mp4", new_id()));
-                if crate::montage::build(&clips, &output).is_ok() {
-                    let place = crate::people::pretty_map(&job.map);
-                    let title = if place.is_empty() { format!("Maç özeti · {}", job.game) } else { format!("Maç özeti · {place}") };
-                    let clip = self.adopt_file(output.to_string_lossy().to_string(), title, job.game.clone());
-                    made.push((clip, true));
-                }
+                // Özet tüm klipleri yeniden kodlar: oyun açıkken kare hızını düşürmesin diye sıraya alınır,
+                // oyun kapanınca `build_summaries` yapar.
+                let place = crate::people::pretty_map(&job.map);
+                let title = if place.is_empty() { format!("Maç özeti · {}", job.game) } else { format!("Maç özeti · {place}") };
+                self.summaries.lock().unwrap_or_else(|e| e.into_inner()).push((clips, title, job.game.clone()));
             }
         }
         if self.open_match.lock().unwrap_or_else(|e| e.into_inner()).is_none() {

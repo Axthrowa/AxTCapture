@@ -61,6 +61,8 @@ pub(super) fn group_title(group: &[(SystemTime, String, String)], map: &str) -> 
 
 pub(super) fn event_rank(kind: &str) -> u8 {
     match kind {
+        // Maç sonu en üstte: son kill klibiyle birleşirse klip "maç sonu" olarak kalır (montajın sonu).
+        "matchend" | "win" => 7,
         "ace" => 6,
         "clutch" => 5,
         "kill" | "headshot" | "goal" => 4,

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MatchTimeline, SupercutDialog } from './MatchExtras';
+import { MatchScoreboard, MatchTimeline, SupercutDialog } from './MatchExtras';
 import {
   Trash2,
   Trophy,
@@ -187,6 +187,7 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
             )}
           </div>
 
+          <MatchScoreboard match={selected} onChanged={onSupercutDone} notify={notify} />
           <MatchTimeline match={selected} clips={clips} onOpen={(e) => onOpenEvent?.(e)} onSupercut={() => setCutting(true)} />
           {cutting && <SupercutDialog match={selected} clips={clips} onClose={() => setCutting(false)} onDone={onSupercutDone} notify={notify} />}
         </>

@@ -103,7 +103,7 @@ pub(super) fn sound_for(settings: &UserSettings, clip: &Clip) -> bool {
     if clip.event_type == "bookmark" {
         return settings.sound_bookmark;
     }
-    if clip.event_type != "replay" && clip.event_type != "manual" && !clip.event_type.is_empty() {
+    if !matches!(clip.event_type.as_str(), "replay" | "manual" | "voice" | "") {
         return settings.sound_autoclip;
     }
     settings.clip_sound

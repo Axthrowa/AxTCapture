@@ -516,7 +516,11 @@ export default function App() {
           {activeTab === 'montage' && (
             <MontageView
               clips={clips}
-              onSelectClip={(clip) => openViewer(clips)(clip)}
+              onSelectClip={(clip) => {
+                // Yeni montaj listede henüz yoksa ekle; izleyici onu bulsun.
+                setClips((prev) => (prev.some((c) => c.id === clip.id) ? prev : [clip, ...prev]));
+                setViewer({ ids: [clip.id], index: 0 });
+              }}
             />
           )}
 

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { clipSource, desktop } from '../lib/desktop';
 
 const fmtDur = (v) => { const n = Math.max(0, Math.round(Number(v) || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
 import { 
@@ -10,7 +11,9 @@ import {
   Download, 
   Clock, 
   HardDrive,
-  Zap
+  Zap,
+  FolderOpen,
+  Flag
 } from 'lucide-react';
 
 export default function MontageView({ clips = [], onSelectClip }) {
@@ -20,7 +23,11 @@ export default function MontageView({ clips = [], onSelectClip }) {
   const [generatedMontage, setGeneratedMontage] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
 
-  const killClips = clips.filter(c => c.eventType === 'kill' || c.eventType === 'ace' || c.eventType === 'headshot');
+  // Otomatik ve sesli komut klipleri (kill, ace, clutch, maç sonu…); eskiden yeniye.
+  const killClips = clips
+    .filter((c) => c.kind === 'clip' && !c.missing && ['auto', 'voice'].includes(clipSource(c)) && c.eventType !== 'death')
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const isEnding = (c) => c.eventType === 'matchend' || c.eventType === 'win';
 
   const toggleSelect = (id) => {
     if (selectedIds.includes(id)) {
@@ -80,7 +87,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
           <span>Akıllı Espor Montajlayıcı</span>
         </h1>
         <p className="text-sm text-slate-400 mt-1">
-          Tüm vuruş ve kill anlarınızı tek tuşla sıfır render süresiyle birleştirerek YouTube Shorts ve TikTok formatında montaj videosu üretir.
+          Seçtiğin klipler zaman sırasına dizilir, her biri olay anlarının çevresine kırpılır ve kısa geçişlerle tek videoda birleşir. Maçın bittiği sahne (skor ekranı) her zaman en sonda olur.
         </p>
       </div>
 
@@ -108,14 +115,14 @@ export default function MontageView({ clips = [], onSelectClip }) {
                 Süre: {fmtDur(generatedMontage.duration)} • Dosya Boyutu: {(generatedMontage.fileSize / 1024 / 1024).toFixed(1)} MB
               </p>
             </div>
-            <a
-              href={generatedMontage.videoUrl}
-              download
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center space-x-2 shadow-lg shadow-indigo-600/30 transition"
+            {/* Video bağlantısı pencerenin tamamını videoya götürür (geri dönüş yok); dosya klasörde gösterilir. */}
+            <button
+              onClick={() => desktop.reveal(generatedMontage.path).catch(() => {})}
+              className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white transition hover:bg-indigo-500"
             >
-              <Download className="w-4 h-4" />
-              <span>Montajı İndir (.mp4)</span>
-            </a>
+              <FolderOpen className="w-4 h-4" />
+              Klasörde göster
+            </button>
           </div>
         </div>
       )}
@@ -203,7 +210,10 @@ export default function MontageView({ clips = [], onSelectClip }) {
                     )}
                   </div>
                   <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
-                    <span>{clip.game}</span>
+                    <span className="flex items-center gap-1">
+                      {isEnding(clip) && <Flag className="w-3 h-3 text-amber-300" title="Maç sonu: montajın sonuna konur" />}
+                      {clip.game}
+                    </span>
                     <span>{fmtDur(clip.duration)}</span>
                   </div>
                 </div>

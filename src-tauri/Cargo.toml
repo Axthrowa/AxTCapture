@@ -1,6 +1,6 @@
 [package]
 name = "axt-capture"
-version = "2.7.0"
+version = "2.7.1"
 description = "Oyun penceresi klip kaydı"
 authors = ["Axthrowa"]
 edition = "2021"
@@ -34,6 +34,7 @@ sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
 tauri-plugin-updater = "2"
+source2-demo = { version = "0.5.10", default-features = false, features = ["cs2"] }
 
 [profile.release]
 opt-level = 3

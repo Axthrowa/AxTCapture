@@ -313,7 +313,7 @@ impl Engine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|c| c.game == game && c.kind == "clip" && !matches!(c.event_type.as_str(), "manual" | "replay" | ""))
+            .filter(|c| c.game == game && c.kind == "clip" && !matches!(c.event_type.as_str(), "manual" | "voice" | "replay" | ""))
             .filter_map(|c| {
                 let end: SystemTime = chrono::DateTime::parse_from_rfc3339(&c.created_at).ok()?.into();
                 (end >= since).then(|| (end - Duration::from_secs_f64(c.duration_secs.max(0.0) + 4.0), end))

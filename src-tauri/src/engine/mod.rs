@@ -120,6 +120,8 @@ pub struct Engine {
     match_events: Mutex<Vec<(SystemTime, String, String)>>,
     /// Bitmiş, işlenmeyi bekleyen maçlar.
     match_jobs: Mutex<Vec<MatchJob>>,
+    /// Oyun kapanınca yapılacak maç özetleri: (klipler, başlık, oyun).
+    summaries: Mutex<Vec<(Vec<Clip>, String, String)>>,
     /// Dosyası bulunamayan kliplerin kimlikleri; `sync_library` günceller (anlık görüntü diske dokunmaz).
     missing: Mutex<Vec<String>>,
     /// Kütüphane eşitlemesinin durumu: klasörlerin son değişme zamanı ve bir önceki turda kayıp görülenler.
@@ -157,6 +159,7 @@ impl Engine {
             manual_hwnd: Mutex::new(0),
             match_events: Mutex::new(Vec::new()),
             match_jobs: Mutex::new(Vec::new()),
+            summaries: Mutex::new(Vec::new()),
             missing: Mutex::new(Vec::new()),
             library_sync: Mutex::new(library::SyncState::default()),
         }
@@ -367,6 +370,13 @@ impl Engine {
 
     pub fn save_clip(&self, seconds: u32) -> Result<Clip, String> {
         self.save_labeled(seconds, 0, String::new(), "manual".into(), String::new())
+    }
+
+    /// Sesli komutla alınan klip: kütüphanede "Sesli komut" olarak ayrılır.
+    pub fn save_voice_clip(&self, seconds: u32, heard: &str) -> Result<Clip, String> {
+        let game = self.live.lock().unwrap_or_else(|e| e.into_inner()).game.clone();
+        let title = if game.is_empty() { "Sesli komut".to_string() } else { format!("Sesli komut - {game}") };
+        self.save_labeled(seconds, 0, title, "voice".into(), heard.trim().to_string())
     }
 
     pub fn bookmark(&self, label: String) -> Result<(), String> {
@@ -1118,6 +1128,7 @@ mod live_tests {
             manual_hwnd: Mutex::new(0),
                 match_events: Mutex::new(Vec::new()),
                 match_jobs: Mutex::new(Vec::new()),
+            summaries: Mutex::new(Vec::new()),
                 missing: Mutex::new(Vec::new()),
                 library_sync: Mutex::new(library::SyncState::default()),
             }
@@ -1213,6 +1224,42 @@ mod live_tests {
 
     /// Kayıt hattının açılışta okuduğu ayarlar değişince hat yeniden kurulmalı; yoksa ayar
     /// uygulama yeniden açılana kadar etki etmez.
+    /// Gerçek CS2 replays klasörü (AXT_DEMO_ATTACH=1): de_nuke maç kaydı kendi K/D/A'sıyla demoya bağlanır.
+    #[test]
+    fn match_gets_its_demo_from_replays_folder() {
+        if std::env::var("AXT_DEMO_ATTACH").is_err() || crate::demo::replay_dirs().is_empty() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("axt-demo-attach-{}", new_id()));
+        let mut user = UserSettings::default();
+        user.output_dir = root.to_string_lossy().to_string();
+        let engine = Engine::for_test(user);
+        let record = |id: &str, k, d, a| MatchRecord {
+            id: id.into(),
+            game: "Counter-Strike 2".into(),
+            map: "de_nuke".into(),
+            started_at: Local::now().to_rfc3339(),
+            ended_at: Local::now().to_rfc3339(),
+            kills: k, deaths: d, assists: a, headshots: 0, aces: 0, clutches: 0, highlights: 0,
+            source: "cs2-gsi".into(),
+            stats: Default::default(),
+            events: Vec::new(),
+            demo: None,
+        };
+        engine.store_match(record("m-nuke", 20, 17, 7));
+        engine.store_match(record("m-baska", 3, 9, 1));
+        assert_eq!(engine.attach_demos(), 1);
+        let matches = engine.snapshot().matches;
+        let nuke = matches.iter().find(|m| m.id == "m-nuke").unwrap().demo.as_ref().expect("demo bağlanmalı");
+        assert_eq!((nuke.t_score + nuke.ct_score, nuke.players.len()), (24, 10));
+        let me = nuke.players.iter().find(|p| p.steam_id == nuke.me).expect("kendi oyuncun işaretlenmeli");
+        assert_eq!((me.kills, me.deaths, me.assists), (20, 17, 7));
+        assert!(matches.iter().find(|m| m.id == "m-baska").unwrap().demo.is_none());
+        // İkinci tarama önbellekten gelir ve yeni bir şey bağlamaz.
+        assert_eq!(engine.attach_demos(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn pipeline_settings_trigger_restart() {
         let base = UserSettings::default();
@@ -1474,6 +1521,8 @@ mod live_tests {
             kills: 2, deaths: 1, assists: 0, headshots: 0, aces: 0, clutches: 0, highlights: 1,
             source: "cs2-gsi".into(),
             stats: Default::default(),
+            events: Vec::new(),
+            demo: None,
         };
         engine.store_match(record);
         let cut = engine.supercut("m-test", &["kill".to_string()], 1.0, 1.0).expect("supercut");
@@ -1527,6 +1576,8 @@ mod live_tests {
             kills: 1, deaths: 0, assists: 0, headshots: 0, aces: 0, clutches: 0, highlights: 0,
             source: "cs2-gsi".into(),
             stats: Default::default(),
+            events: Vec::new(),
+            demo: None,
         });
         let parts = engine.split_session(&s.id).expect("bölme");
         for p in &parts {

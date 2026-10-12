@@ -691,7 +691,7 @@ impl Pipeline {
                     meter.report = user.voice_clipping || highlights;
                     if user.voice_command {
                         // Konuşma eşiği bağırma eşiğinden düşük: normal konuşulan komut da yakalanır.
-                        meter.voice = Some(crate::voice::VoiceListener::new(&user.voice_phrase, -42.0));
+                        meter.voice = Some(crate::voice::VoiceListener::new(&user.voice_phrase));
                     }
                     Some(meter)
                 }
@@ -1301,6 +1301,12 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
         for segment in segments {
             let normalized = segment.path.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
             writeln!(file, "file '{normalized}'").map_err(|e| e.to_string())?;
+            // Concat bir sonraki parçayı bu parçanın süresi kadar kaydırır. Kapsayıcı süresi ses izleri
+            // yüzünden görüntüden 20-40 ms uzun çıkar; o zaman her 2 sn'lik birleşimde 2-3 kare ve
+            // bir ses paketi boşluğu açılıyordu (kliplerde düzenli takılma). Görüntünün gerçek süresi verilir.
+            if let Some(end) = video_end(&segment.path) {
+                writeln!(file, "duration {end:.6}").map_err(|e| e.to_string())?;
+            }
         }
     }
     let joined = output.with_extension("join.mkv");
@@ -1334,6 +1340,26 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
         return Err("Klip dosyası yazılamadı.".into());
     }
     Ok(probe_duration(output).unwrap_or(0.0))
+}
+
+/// Parçadaki görüntünün bittiği an (son karenin zamanı + süresi). Yalnızca parçanın sonu okunur.
+fn video_end(path: &Path) -> Option<f64> {
+    let out = hidden("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "1.0%", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split(',');
+            let pts: f64 = parts.next()?.trim().parse().ok()?;
+            let dur: f64 = parts.next().and_then(|d| d.trim().parse().ok()).unwrap_or(0.0);
+            Some(pts + dur)
+        })
+        .reduce(f64::max)
+        .filter(|end| *end > 0.0)
 }
 
 pub fn probe_duration(path: &Path) -> Option<f64> {
@@ -1548,5 +1574,38 @@ mod peak_tests {
         let mut meter = PeakMeter::new(false, "Test", 0.0);
         meter.feed(&tone(0.9, 5));
         assert!(meter.last.is_none(), "ilk 5 sn ısınma");
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    /// Gerçek tampon parçaları (AXT_SEGMENTS klasörü) birleşince görüntüde ve seste boşluk kalmaz.
+    #[test]
+    fn joined_segments_have_no_gaps() {
+        let Ok(dir) = std::env::var("AXT_SEGMENTS") else { return };
+        let mut segs: Vec<Segment> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "mkv"))
+            .map(|path| Segment { generation: 1, index: 0, path })
+            .collect();
+        segs.sort_by(|a, b| a.path.cmp(&b.path));
+        let out = std::env::temp_dir().join(format!("axt-join-{}.mp4", std::process::id()));
+        export(&segs, &out, None).unwrap();
+        let gaps = |stream: &str, limit: f64| -> (usize, f64) {
+            let o = hidden("ffprobe").args(["-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+            let mut t: Vec<f64> = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split(',').next()?.trim().parse().ok()).collect();
+            t.sort_by(f64::total_cmp);
+            let d: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
+            (d.iter().filter(|x| **x > limit).count(), d.iter().cloned().fold(0.0, f64::max))
+        };
+        let (video, vmax) = gaps("v:0", 0.025);
+        let (audio, amax) = gaps("a:0", 0.030);
+        println!("görüntü boşluğu {video} (en büyük {:.0} ms), ses boşluğu {audio} (en büyük {:.0} ms)", vmax * 1000.0, amax * 1000.0);
+        let _ = fs::remove_file(&out);
+        assert_eq!((video, audio), (0, 0));
     }
 }

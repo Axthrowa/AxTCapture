@@ -191,7 +191,11 @@ const RESULTS = { win: "Zafer", loss: "Mağlubiyet", draw: "Berabere" };
 
 // Kayıtlı maç → sayfa satırı. Oran ve rating, round sayısı biliniyorsa hesaplanır.
 function matchView(match) {
-  const stats = match.stats || {};
+  // Maç demosu bağlıysa kendi satırın resmi verilerle (takas dahil KAST, gerçek hasar) kullanılır.
+  const demoMe = match.demo?.me ? (match.demo.players || []).find((p) => p.steamId === match.demo.me) : null;
+  const stats = demoMe
+    ? { ...(match.stats || {}), rounds: match.demo.rounds, damage: demoMe.damage, kastRounds: demoMe.kastRounds, multiKills: demoMe.multiKills }
+    : match.stats || {};
   const rounds = stats.rounds || 0;
   const per = (n) => (rounds ? n / rounds : null);
   const kpr = per(match.kills);
@@ -231,6 +235,8 @@ function matchView(match) {
     enemyScore: stats.enemyScore || 0,
     multiKills: stats.multiKills || [0, 0, 0, 0, 0],
     result: RESULTS[stats.result] || (live ? "Devam ediyor" : null),
+    events: match.events || [],
+    demo: match.demo || null,
   };
 }
 
@@ -464,7 +470,7 @@ async function handle(url, init) {
     return json({ success: true, clip });
   }
   if (path === "/api/montage") {
-    const clip = mapClip(await invoke("make_montage", { ids: body.clipIds || [] }));
+    const clip = mapClip(await invoke("make_montage", { ids: body.clipIds || [], title: body.title || null }));
     return json({ success: true, montage: clip, clip });
   }
   if (path === "/api/cs2/install-cfg") {

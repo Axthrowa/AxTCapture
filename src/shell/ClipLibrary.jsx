@@ -1,9 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Star, Copy, HardDrive, Users, Hash, Gamepad2, MapPin, FolderOpen, Check, LayoutGrid, List, ArrowDownUp,
-  Trash2, FolderPlus, Sparkles, Download, X, CheckSquare, Square, Clapperboard, FileX2, Film,
+  Trash2, FolderPlus, Sparkles, Download, X, CheckSquare, Square, Clapperboard, FileX2, Film, Zap, Mic,
 } from 'lucide-react';
-import { desktop, eventIcon, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+import { clipSource, desktop, eventIcon, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+
+// Klibi kim aldı: oyun olayı (otomatik) ya da sesli komut. Kısayolla alınanlarda rozet yok.
+function SourceBadge({ clip, className = '' }) {
+  const source = clipSource(clip);
+  if (source === 'auto') {
+    return (
+      <span title="Oyun olayıyla otomatik alındı" className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-lime-400 text-[10px] font-bold text-black ${className}`}>
+        <Zap className="w-3 h-3 fill-black" /> OTOMATİK
+      </span>
+    );
+  }
+  if (source === 'voice') {
+    return (
+      <span title="Sesli komutla alındı" className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-400 text-[10px] font-bold text-black ${className}`}>
+        <Mic className="w-3 h-3" /> SESLİ KOMUT
+      </span>
+    );
+  }
+  return null;
+}
 import { releaseVideo } from './eventMarkers';
 
 const SORTS = [
@@ -138,6 +158,7 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
         {clip.kind === 'session' && (
           <span className="absolute top-2 left-10 px-1.5 py-0.5 rounded-md bg-red-500/80 text-[10px] font-bold text-white">UZUN KAYIT</span>
         )}
+        <SourceBadge clip={clip} className="absolute bottom-2 left-2" />
         <SelectBox
           selected={selected}
           onToggle={onSelect}
@@ -200,9 +221,10 @@ function ClipRow({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-semibold text-white truncate">
-          {icon && <span className="mr-1">{icon}</span>}
-          {clip.title}
+        <p className="text-[13px] font-semibold text-white truncate flex items-center gap-1.5">
+          {icon && <span>{icon}</span>}
+          <span className="truncate">{clip.title}</span>
+          <SourceBadge clip={clip} className="shrink-0" />
         </p>
         <p className="text-[11px] text-white/45 truncate">
           {clip.game}

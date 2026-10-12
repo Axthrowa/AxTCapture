@@ -233,6 +233,8 @@ struct Cs2Track {
     r_assist: bool,
     r_died: bool,
     r_closed: bool,
+    /// Maç sonu olayı gönderildi (skor ekranı bir kez kliplenir).
+    ended: bool,
 }
 
 impl Cs2Track {
@@ -264,6 +266,9 @@ impl Cs2Track {
                 self.r_died = true;
             }
             self.round_tick(payload, &map_phase);
+            if let Some(event) = self.match_end(&map_phase, &map) {
+                return Some(event);
+            }
             return Some(self.board("heartbeat", "", "", map_phase != "gameover"));
         }
         let state = player.get("state").cloned().unwrap_or(Value::Null);
@@ -355,6 +360,11 @@ impl Cs2Track {
         }
         self.remember(kills, deaths, assists, round_kills, round_hs, health, round, &phase, &map);
         self.round_tick(payload, &map_phase);
+        if picked.is_none() {
+            if let Some(event) = self.match_end(&map_phase, &map) {
+                return Some(event);
+            }
+        }
         if let Some((kind, title, detail, seconds)) = picked {
             let mut event = self.board(kind, &title, &detail, true);
             event.seconds = seconds;
@@ -362,6 +372,26 @@ impl Cs2Track {
             return Some(event);
         }
         Some(self.board("heartbeat", "", "", map_phase != "gameover"))
+    }
+
+    /// Maç bitti (skor ekranı): bir kez "matchend" olayı. Klip son raundu ve skor ekranını kapsar;
+    /// montajcı bu klibi en sona koyar. Maç kaydı bir sonraki karede (in_match=false) kapanır.
+    fn match_end(&mut self, map_phase: &str, map: &str) -> Option<GameEvent> {
+        if map_phase != "gameover" || self.ended || !self.seen {
+            return None;
+        }
+        self.ended = true;
+        let place = crate::people::pretty_map(map);
+        let place = if place.is_empty() { "CS2".to_string() } else { place };
+        let result = match self.stats.result.as_str() {
+            "win" => "Zafer",
+            "loss" => "Mağlubiyet",
+            _ => "Berabere",
+        };
+        let title = format!("Maç sonu · {result} {}-{} · {place}", self.stats.team_score, self.stats.enemy_score);
+        let mut event = self.board("matchend", &title, map, true);
+        event.subkind = "matchend".into();
+        Some(event)
     }
 
     /// Round sonu ve maç sonu: kendi round verilerimizi işler, skoru ve sonucu günceller.
@@ -849,7 +879,7 @@ fn gsi_cfg(title: &str, uri: &str, data: &str) -> String {
     )
 }
 
-fn steam_libraries() -> Vec<PathBuf> {
+pub(crate) fn steam_libraries() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from(r"C:\Program Files (x86)\Steam"),
         PathBuf::from(r"C:\Program Files\Steam"),
@@ -928,9 +958,14 @@ mod tests {
         t.push(&frame("me", "live", "live", 1, 0, (2, 1, 0, 0, 0, 40)));
         t.push(&frame("mate", "live", "live", 1, 0, (9, 0, 0, 3, 100, 300)));
         t.push(&frame("mate", "live", "over", 1, 1, (9, 0, 0, 3, 100, 300)));
-        // Maç sonu.
+        // Maç sonu: önce skor ekranı klibi (maç hâlâ açık), sonraki karede maç kapanır.
+        let scene = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).unwrap();
+        assert_eq!(scene.kind, "matchend");
+        assert!(scene.in_match);
+        assert_eq!(scene.title, "Maç sonu · Berabere 1-1 · Mirage");
         let end = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).unwrap();
         assert!(!end.in_match);
+        assert_eq!(end.kind, "heartbeat", "maç sonu bir kez kliplenir");
         let stats = end.stats.unwrap();
         assert_eq!((stats.rounds, stats.damage, stats.kast_rounds), (2, 190, 1));
         assert_eq!(stats.multi_kills, [0, 1, 0, 0, 0]);

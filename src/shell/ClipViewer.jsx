@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import logo from '../assets/logo.png';
 import {
+  Mic,
   X, ChevronLeft, ChevronRight, Play, Pause, Volume2, VolumeX, Maximize, Scissors, FolderOpen, Star,
   Zap, AtSign, Plus, Hash, Monitor, Trash2, Clapperboard, Check, Smartphone,
 } from 'lucide-react';
-import { call, desktop, eventLabel, fileUrl, formatBytes, formatClock, longDate } from '../lib/desktop';
+import { call, clipSource, desktop, eventLabel, fileUrl, formatBytes, formatClock, longDate } from '../lib/desktop';
 import ShareMenu from './ShareMenu';
 import { useTrackMixer } from './trackMixer';
 import { MarkerIcon, laneMarkers, markerStyle, releaseVideo } from './eventMarkers';
@@ -502,7 +503,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                 <span>{longDate(clip.createdAt)}</span>
                 {!isShot && (<><span className="text-white/20">|</span><span>{formatClock(duration)}</span></>)}
                 <span className="text-white/20">|</span>
-                <span className="flex items-center gap-1 text-white/80"><Zap className="w-3.5 h-3.5 text-lime-400 fill-lime-400" />{eventLabel(clip)}</span>
+                <span className="flex items-center gap-1 text-white/80">{clipSource(clip) === 'voice' ? <Mic className="w-3.5 h-3.5 text-sky-400" /> : <Zap className="w-3.5 h-3.5 text-lime-400 fill-lime-400" />}{eventLabel(clip)}</span>
                 <span className="text-white/20">|</span>
                 <button onClick={() => desktop.favorite(clip.id).then(merge).catch(() => {})} title="Favori">
                   <Star className={`w-4 h-4 ${clip.favorite ? 'text-yellow-300 fill-yellow-300' : 'text-white/60 hover:text-white'}`} />

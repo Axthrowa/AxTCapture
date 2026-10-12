@@ -77,6 +77,7 @@ pub const GAMES: &[GameDef] = &[
             ev("death", "Ölüm", "death", true),
             ev("assist", "Asist", "assist", true),
             evt("clutch", "Clutch (raundu tek başına kazanma)", "clutch", true, 30, 6),
+            evt("matchend", "Maç sonu (son raunt + skor ekranı)", "matchend", true, 12, 8),
         ],
     },
     GameDef {
