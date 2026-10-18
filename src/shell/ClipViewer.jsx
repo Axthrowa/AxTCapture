@@ -180,11 +180,18 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
           </div>
         ))}
         {(clip.markers || []).map((m, i) => (
-          <span
+          <button
             key={i}
-            className="absolute inset-y-0 w-0.5 -ml-px pointer-events-none"
-            style={{ left: pct(m.seconds), background: markerStyle(m).bg, opacity: 0.85 }}
-          />
+            title={`${formatClock(m.seconds)} · ${m.label || markerStyle(m).name}`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onSeek(Math.max(0, m.seconds - 2));
+            }}
+            className="absolute bottom-1 -translate-x-1/2 z-10 hover:scale-110"
+            style={{ left: pct(m.seconds) }}
+          >
+            <MarkerIcon marker={m} size={18} dim={time + 0.1 < m.seconds} />
+          </button>
         ))}
         <div className="absolute -top-3 -bottom-1 w-0.5 -ml-px bg-lime-400 pointer-events-none" style={{ left: pct(time) }}>
           <span className="absolute -top-1 -left-[5px] w-3 h-3 rounded-sm bg-lime-400" />

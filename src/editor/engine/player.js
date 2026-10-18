@@ -4,6 +4,7 @@ import { peaksFor } from '../assets';
 import { createGL, composeFrame } from './compose';
 import { Sources } from './media';
 import { projectDuration, sourceTime, itemEnd, hasTimedSource } from '../model';
+import { liveItem } from './keyframes';
 
 export class Player {
   constructor(canvas, { onTime, onState, onError, onRender } = {}) {
@@ -147,7 +148,8 @@ export class Player {
       const activeAudio = t >= item.start && t < itemEnd(item);
       // ses kazancı
       const silenced = item.disabled || item.muted || track?.muted || (anySolo && !(track?.solo && track.kind === 'audio'));
-      let vol = silenced ? 0 : (item.volume ?? 1) * (track?.volume ?? 1);
+      const heard = item.keyframes?.volume?.length ? liveItem(item, t - item.start) : item;
+      let vol = silenced ? 0 : (heard.volume ?? 1) * (track?.volume ?? 1);
       if (activeAudio) {
         const local = t - item.start;
         if (item.fadeIn > 0 && local < item.fadeIn) vol *= local / item.fadeIn;

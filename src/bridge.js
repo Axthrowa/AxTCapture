@@ -36,7 +36,8 @@ function mapClip(clip) {
 // Arayüzden Rust'a adı değişmeden geçen ayarlar.
 const PASSTHROUGH = [
   "gameProfiles", "audioMode", "audioApps", "gameVolume", "desktopVolume", "discordVolume", "micVolume",
-  "webcamMode", "webcamDevice", "webcamX", "webcamY", "webcamSize", "webcamRadius",
+  "webcamMode", "webcamDevice", "webcamX", "webcamY", "webcamSize", "webcamRadius", "webcamOnlyWhenVisible",
+  "showDashboard", "eventFallbackSession",
   "fallbackDir", "minFreeGb", "linkedDirs", "captureWithoutGame", "screenTriggers", "autoHighlight",
   "shareTarget", "s3Endpoint", "s3Region", "s3Bucket", "s3AccessKey", "s3PublicBase", "shareHttpUrl",
   "sharePrivacy", "shareExpiryDays", "autoUpload", "hudDetect", "pubgReplay",

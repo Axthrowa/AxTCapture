@@ -21,7 +21,7 @@ import {
 import {
   insertItem, removeItems, fitAudioToVideo, rippleDelete, closeGaps, applyReverse, undoReverse, reverseSegment, addMarker, removeMarker, jumpTarget, pasteStyle, splitAt, trimStartTo, trimEndTo, duplicateItems, insertFreeze, detachAudio, patchItem,
   removeEmptyTracks, speedSegment, pasteItems, layoutBlurBackground, layoutFill, layoutSplit,
-  linkedIds, unlinkItems, relinkItems,
+  cohortIds, groupItems, ungroupItems, unlinkItems, relinkItems,
 } from './actions';
 import { EFFECT_MAP, defaultParams } from './engine/effects';
 import { renderSfx, renderMusic, musicBeats, MUSIC } from './engine/sfx';
@@ -655,10 +655,10 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       return;
     }
     if (!selectedIds.length) return;
-    commit((p) => removeEmptyTracks(removeItems(p, linkedIds(p, selectedIds))));
+    commit((p) => removeEmptyTracks(removeItems(p, cohortIds(p, selectedIds))));
     setSelection({ type: 'none' });
   };
-  const targetsAtPlayhead = () => (selectedIds.length ? linkedIds(projectRef.current, selectedIds) : projectRef.current.items.filter((i) => timeRef.current > i.start && timeRef.current < itemEnd(i)).map((i) => i.id));
+  const targetsAtPlayhead = () => (selectedIds.length ? cohortIds(projectRef.current, selectedIds) : projectRef.current.items.filter((i) => timeRef.current > i.start && timeRef.current < itemEnd(i)).map((i) => i.id));
   const doTrimStart = () => commit((p) => targetsAtPlayhead().reduce((acc, id) => trimStartTo(acc, id, timeRef.current), p));
   const doTrimEnd = () => commit((p) => targetsAtPlayhead().reduce((acc, id) => trimEndTo(acc, id, timeRef.current), p));
   const duplicate = (ids) => {
@@ -714,7 +714,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   // ---------- pano ----------
   const copySelection = (cut = false) => {
     const p = projectRef.current;
-    const ids = linkedIds(p, selectedIds);
+    const ids = cohortIds(p, selectedIds);
     const items = p.items.filter((i) => ids.includes(i.id));
     if (!items.length) return;
     clipboardRef.current = items.map((i) => structuredClone(i));
@@ -818,6 +818,8 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       else if (e.key === ',' || e.key === '.') { const t = jumpTarget(projectRef.current, timeRef.current, e.key === '.' ? 1 : -1); if (t != null) seek(t); }
       else if (e.key.toLowerCase() === 'g' && !ctrl && !e.shiftKey) doCloseGaps();
       else if (e.key.toLowerCase() === 'm' && !ctrl && selectedIds.length) { commit((p) => selectedIds.reduce((acc, id) => patchItem(acc, id, (it) => ({ muted: !it.muted })), p)); }
+      else if (ctrl && e.shiftKey && k === 'g') { e.preventDefault(); if (selectedIds.length) commit((p) => ungroupItems(p, selectedIds)); }
+      else if (ctrl && k === 'g') { e.preventDefault(); if (selectedIds.length >= 2) { commit((p) => groupItems(p, selectedIds)); notify('Gruplandı'); } }
       else if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); editorApi.saveProject(projectRef.current).then(() => notify('Proje kaydedildi')).catch((x) => notify(String(x))); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey) { e.preventDefault(); doRipple(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); doDelete(); }
@@ -1060,7 +1062,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         <div className="w-px h-5 bg-white/10 mx-1" />
         <IconButton icon={AudioWaveform} title="Ses dalgalarını göster" active={showWave} onClick={() => setShowWave((v) => !v)} />
         <IconButton icon={Magnet} title="Mıknatıs (yapıştırma) — Alt ile sürüklerken geçici kapanır" active={snapping} onClick={() => setSnapping((v) => !v)} />
-        <IconButton icon={Link2} title="Bağlı seçim: video ve sesi birlikte taşı (kapalıyken tek tek)" active={linkSel} onClick={() => setLinkSel((v) => !v)} />
+        <IconButton icon={Link2} title="Bağlı seçim: grup, video ve ses birlikte taşınır (kapalıyken tek tek)" active={linkSel} onClick={() => setLinkSel((v) => !v)} />
         <div className="w-px h-5 bg-white/10 mx-1" />
         <IconButton icon={LogIn} title="Giriş noktası (I)" active={inOut?.a != null} onClick={() => setInOut((r) => ({ a: timeRef.current, b: r?.b != null && r.b > timeRef.current ? r.b : null }))} />
         <IconButton icon={LogOut} title="Çıkış noktası (O)" active={inOut?.b != null} onClick={() => setInOut((r) => ({ a: r?.a != null && r.a < timeRef.current ? r.a : 0, b: timeRef.current }))} />

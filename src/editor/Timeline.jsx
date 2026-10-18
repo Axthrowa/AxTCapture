@@ -3,11 +3,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Volume2, VolumeX, Film, Type, Shapes, Sparkles, Music, Image as ImageIcon, Lock, Unlock, Plus, Mic, Headphones, Gamepad2, Monitor, AppWindow, Link2, MousePointer2, ArrowRightToLine, BetweenHorizontalStart, FoldHorizontal, Gauge, Scissors, UnfoldHorizontal, MoveHorizontal, Hand, Ban } from 'lucide-react';
 import { itemEnd, fmtTime, sourceTime } from './model';
 import { hasRamp } from './engine/ramp';
-import { clampTrim, moveItem, patchItem, linkedIds, eventTimes, removeMarker, setSpeed, unlinkItems, relinkItems, removeEmptyTracks } from './actions';
+import { clampTrim, moveItem, patchItem, cohortIds, eventTimes, removeMarker, setSpeed, unlinkItems, relinkItems, groupItems, ungroupItems, removeEmptyTracks } from './actions';
 import { TOOLS, LABEL_COLORS, rippleTrim, rollEdit, rateStretch, slipItem, slideItem, razor, selectForward, gapAt, toggleEnabled, insertTrack, deleteTrack } from './timelineTools';
 import { useWaveform, useFilmstrip, WAVE_RATE, STRIP_FRAMES } from './assets';
+import { MarkerIcon, markerStyle } from '../shell/eventMarkers';
 
-const RULER_H = 28;
+const RULER_H = 40;
 const HEAD_W = 156;
 const ROW_H = { video: 42, audio: 36 };
 
@@ -159,7 +160,7 @@ function AudioEnvelope({ item, zoom, height, onEnvelope }) {
   );
 }
 
-function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, showWave, onSelectTransition, transitionSelected, ghost, onEnvelope, cursor, onContextMenu }) {
+function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, showWave, onSelectTransition, transitionSelected, ghost, onEnvelope, cursor, onContextMenu, onSeek }) {
   const left = item.start * zoom;
   const width = Math.max(4, item.duration * zoom);
   const Icon = (item.type === 'audio' && SOURCE_ICON[item.sourceKind]) || TYPE_ICON[item.type] || Film;
@@ -198,6 +199,7 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
         {item.duck > 0 && <span className="text-[9px] px-1 rounded bg-black/40 text-white shrink-0">kısma</span>}
         {item.freeze && <span className="text-[9px] px-1 rounded bg-black/40 text-white shrink-0">❄</span>}
         {item.linkGroup && <Link2 className="w-3 h-3 text-white/70 shrink-0" title="Bağlı" />}
+        {item.bundleId && <span className="text-[9px] font-black text-[#c6f432] shrink-0" title="Grup">G</span>}
         {item.muted && !item.audioSplit && <VolumeX className="w-3 h-3 text-white/80 shrink-0" />}
       </div>
       {item.fadeIn > 0 && <div className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-black/50 to-transparent pointer-events-none" style={{ width: item.fadeIn * zoom }} />}
@@ -217,6 +219,22 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
       {allKeyframeTimes(item).map((t) => (
         <span key={t} title="Anahtar kare" className="absolute bottom-0.5 w-2 h-2 -ml-1 rotate-45 bg-amber-300 ring-1 ring-black/60 pointer-events-none" style={{ left: t * zoom }} />
       ))}
+      {(item.type === 'video' ? item.media?.events || [] : []).map((ev, i) => {
+        const local = (ev.seconds - (item.in || 0)) / (item.speed || 1);
+        if (local < -0.05 || local > item.duration + 0.05) return null;
+        const marker = { kind: ev.kind, label: ev.label };
+        return (
+          <button
+            key={`ev${i}`}
+            title={`${markerStyle(marker).name} · ${fmtTime(item.start + local)}`}
+            onPointerDown={(e) => { e.stopPropagation(); onSeek?.(item.start + Math.max(0, local)); }}
+            className="absolute bottom-0.5 -translate-x-1/2 z-10"
+            style={{ left: local * zoom }}
+          >
+            <MarkerIcon marker={marker} size={14} />
+          </button>
+        );
+      })}
       {tr?.type && (
         <button
           title="Geçiş"
@@ -236,8 +254,6 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
     </div>
   );
 }
-
-const EVENT_COLOR = { kill: '#c6f432', death: '#f87171', assist: '#38bdf8', highlight: '#fbbf24', goal: '#c6f432', win: '#c6f432' };
 
 function Ruler({ zoom, duration, width, onSeekStart, markers = [], events = [], onMarkerRemove, onJump, inOut }) {
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
@@ -260,15 +276,20 @@ function Ruler({ zoom, duration, width, onSeekStart, markers = [], events = [], 
         <div className="absolute bottom-0 h-2 bg-[#c6f432]/45 border-x-2 border-[#c6f432] pointer-events-none" title="Giriş / çıkış aralığı" style={{ left: inOut.a * zoom, width: Math.max(2, ((inOut.b ?? duration) - inOut.a) * zoom) }} />
       )}
       {ticks}
-      {events.map((ev, i) => (
-        <button
-          key={`e${i}`}
-          title={`${ev.label || ev.kind} · ${fmtTime(ev.t)}`}
-          onPointerDown={(e) => { e.stopPropagation(); onJump(ev.t); }}
-          className="absolute top-1 -ml-[4px] w-2 h-2 rounded-full ring-1 ring-black/60"
-          style={{ left: ev.t * zoom, background: EVENT_COLOR[ev.kind] || '#e5e7eb' }}
-        />
-      ))}
+      {events.map((ev, i) => {
+        const marker = { kind: ev.kind, label: ev.label };
+        return (
+          <button
+            key={`e${i}`}
+            title={`${ev.label || markerStyle(marker).name} · ${fmtTime(ev.t)}`}
+            onPointerDown={(e) => { e.stopPropagation(); onJump(ev.t); }}
+            className="absolute top-0.5 -translate-x-1/2 z-10"
+            style={{ left: ev.t * zoom }}
+          >
+            <MarkerIcon marker={marker} size={16} />
+          </button>
+        );
+      })}
       {markers.map((m) => (
         <button
           key={m.id}
@@ -547,7 +568,7 @@ export default function Timeline({
     if (lockedTrack(item)) return;
     // Bağlı öğeler (video + ayrı ses izleri) birlikte hareket eder; Alt ya da bağlı seçim kapalıyken tek başına
     const single = ids.length === 1;
-    const moving = (e.altKey || !linkSel ? ids : linkedIds(project, ids)).filter((id) => !lockedTrack(project.items.find((i) => i.id === id)));
+    const moving = (e.altKey || !linkSel ? ids : cohortIds(project, ids)).filter((id) => !lockedTrack(project.items.find((i) => i.id === id)));
     const x0 = e.clientX;
     const y0 = e.clientY;
     const originals = new Map(moving.map((id) => [id, project.items.find((i) => i.id === id)]));
@@ -758,6 +779,7 @@ export default function Timeline({
   const events = useMemo(() => eventTimes(project), [project]);
   const selectedIds = selection.type === 'items' ? selection.ids : [];
   const linkedSel = new Set(project.items.filter((i) => selectedIds.includes(i.id) && i.linkGroup).map((i) => i.linkGroup));
+  const bundleSel = new Set(project.items.filter((i) => selectedIds.includes(i.id) && i.bundleId).map((i) => i.bundleId));
   const cursor = TOOL_CURSOR[tool] || '';
   const gapRow = selection.type === 'gap' ? rows.find((r) => r.track.id === selection.trackId) : null;
 
@@ -803,6 +825,11 @@ export default function Timeline({
           <MenuItem onClick={runMenu(() => commit((p) => unlinkItems(p, ids)))}>Bağlantıyı kaldır</MenuItem>
         ) : (
           <MenuItem disabled={ids.length < 2} onClick={runMenu(() => commit((p) => relinkItems(p, ids)))}>Bağla</MenuItem>
+        )}
+        {items.some((i) => i.bundleId) ? (
+          <MenuItem hint="Ctrl+Shift+G" onClick={runMenu(() => commit((p) => ungroupItems(p, ids)))}>Grubu çöz</MenuItem>
+        ) : (
+          <MenuItem hint="Ctrl+G" disabled={ids.length < 2} onClick={runMenu(() => commit((p) => groupItems(p, ids)))}>Grupla</MenuItem>
         )}
         <Sep />
         <div className="px-3 pt-1 pb-1.5">
@@ -924,7 +951,7 @@ export default function Timeline({
                         zoom={zoom}
                         height={h}
                         selected={selectedIds.includes(i.id)}
-                        linked={!!i.linkGroup && linkedSel.has(i.linkGroup)}
+                        linked={(!!i.linkGroup && linkedSel.has(i.linkGroup)) || (!!i.bundleId && bundleSel.has(i.bundleId))}
                         transitionSelected={selection.type === 'transition' && selection.itemId === i.id ? (selection.edge || 'in') : null}
                         onPointerDown={onItemPointerDown}
                         onContextMenu={openItemMenu}
@@ -933,6 +960,7 @@ export default function Timeline({
                         showWave={showWave}
                         ghost={!!p}
                         cursor={cursor}
+                        onSeek={onSeek}
                       />
                     );
                   })}

@@ -2,6 +2,7 @@
 import { GL, COMMON, VERT_ITEM } from './gl';
 import { SHADERS, applyEffects } from './effects';
 import { GRADE_FRAG, gradeUniforms, isNeutralColor } from './filters';
+import { LUT_FRAG } from './lut';
 import { transitionShaders, easeProgress } from './transitions';
 import { animState } from './animations';
 import { itemEnd } from '../model';
@@ -71,6 +72,7 @@ export function createGL(canvas, opts) {
   for (const [name, body] of Object.entries(SHADERS)) gl.register(name, COMMON + body);
   for (const [name, body] of Object.entries(transitionShaders())) gl.register(name, COMMON + body);
   gl.register('grade', COMMON + GRADE_FRAG);
+  gl.register('lut3d', COMMON + LUT_FRAG);
   gl.register('item', COMMON.replace('in vec2 vUv;', 'in vec2 vUv;') + ITEM_FRAG, VERT_ITEM);
   gl.register('blendmode', COMMON + BLEND_FRAG);
   return gl;
@@ -218,7 +220,7 @@ function maskUniforms(m) {
 
 function itemCtx(item, t, gl, unit) {
   const local = Math.max(0, Math.min(item.duration, t - item.start));
-  return { scale: unit, time: t, local, progress: local / Math.max(item.duration, 1e-3), duration: item.duration, width: gl.width, height: gl.height };
+  return { scale: unit, time: t, local, progress: local / Math.max(item.duration, 1e-3), duration: item.duration, width: gl.width, height: gl.height, itemId: item.id };
 }
 
 export function renderLayer(gl, baseItem, t, sources, unit, clampTime) {
@@ -250,6 +252,11 @@ export function renderLayer(gl, baseItem, t, sources, unit, clampTime) {
     gl.release(layer);
     layer = g;
   }
+  if (item.color?.lut?.size) {
+    const g = gl.passLut(layer, item.color.lut, item.color.lutAmount ?? 1);
+    gl.release(layer);
+    layer = g;
+  }
   if (item.effects?.length) {
     const r = applyEffects(gl, layer, item.effects, ctx, true);
     layer = r.tex;
@@ -273,6 +280,12 @@ function applyAdjustment(gl, baseItem, t, accum, unit, opaque = true) {
   const color = { ...(item.color || {}), opacity: 1 };
   if (!isNeutralColor(color) || (item.filter?.name && item.filter.name !== 'normal') || st.hue) {
     cur = gl.pass('grade', gradeUniforms(color, item.filter, 1, st.hue), [cur]);
+    owned = true;
+  }
+  if (item.color?.lut?.size) {
+    const next = gl.passLut(cur, item.color.lut, item.color.lutAmount ?? 1);
+    if (owned) gl.release(cur);
+    cur = next;
     owned = true;
   }
   if (item.effects?.length) {

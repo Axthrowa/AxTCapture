@@ -5,6 +5,18 @@ use serde::{Deserialize, Serialize};
 pub struct Bookmark {
     pub label: String,
     pub seconds: f64,
+    /// Zaman çubuğundaki simge: kill, death, assist, bookmark…
+    #[serde(default = "default_bookmark_kind")]
+    pub kind: String,
+}
+
+fn default_bookmark_kind() -> String {
+    "bookmark".into()
+}
+
+/// Eski yer imlerinde tür yoksa zaman çubuğu onları yer imi olarak çizer.
+pub(crate) fn marker_kind(kind: &str) -> String {
+    if kind.is_empty() { "bookmark".into() } else { kind.to_string() }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -333,6 +345,15 @@ pub struct UserSettings {
     pub webcam_size: u32,
     #[serde(default = "webcam_round")]
     pub webcam_radius: u32,
+    /// Açıksa kamera görüntüye gömülmez; ayrı iz olarak kaydedilir (düzenleyicide gösterilir).
+    #[serde(default)]
+    pub webcam_only_when_visible: bool,
+    /// Oyun içi panonun (Alt+X) genel anahtarı. Oyun profili bunu kapatabilir.
+    #[serde(default = "yes")]
+    pub show_dashboard: bool,
+    /// Maç vurgusu / tüm maç modunda olay kaynağı susarsa uzun kayda geç.
+    #[serde(default = "yes")]
+    pub event_fallback_session: bool,
     /// Birincil diskte bu kadar GB'tan az yer kalınca klipler yedek klasöre yazılır.
     #[serde(default)]
     pub fallback_dir: String,
@@ -537,6 +558,9 @@ pub struct GameProfile {
     /// FAZ M1 · "" (genel ayar) | "normal" | "events" (maç sonunda vurgular) | "full" (tüm maç tek video)
     #[serde(default)]
     pub match_mode: String,
+    /// None: genel ayar. Oyun içi panoyu bu oyunda göster.
+    #[serde(default)]
+    pub show_dashboard: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -605,6 +629,9 @@ impl UserSettings {
         }
         if p.post_roll_seconds > 0 {
             out.post_roll_seconds = p.post_roll_seconds;
+        }
+        if let Some(v) = p.show_dashboard {
+            out.show_dashboard = v;
         }
         out
     }
@@ -962,6 +989,9 @@ impl Default for UserSettings {
             webcam_y: webcam_corner(),
             webcam_size: webcam_width(),
             webcam_radius: webcam_round(),
+            webcam_only_when_visible: false,
+            show_dashboard: true,
+            event_fallback_session: true,
             fallback_dir: String::new(),
             min_free_gb: min_free(),
             linked_dirs: Vec::new(),

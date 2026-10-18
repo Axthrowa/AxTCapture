@@ -17,8 +17,12 @@ const STYLES = {
 const FALLBACK = { Icon: Zap, bg: '#a78bfa', fg: '#18181b', name: 'Olay' };
 
 export function markerStyle(marker) {
-  if (marker.kind === 'kill' && /headshot/i.test(marker.label || '')) return STYLES.headshot;
-  return STYLES[marker.kind] || FALLBACK;
+  const label = marker.label || '';
+  if (marker.kind === 'kill' && /headshot/i.test(label)) return STYLES.headshot;
+  if (STYLES[marker.kind]) return STYLES[marker.kind];
+  if (/ölüm|death|wasted|you died/i.test(label)) return STYLES.death;
+  if (/asist|assist/i.test(label)) return STYLES.assist;
+  return FALLBACK;
 }
 
 export function MarkerIcon({ marker, size = 20, dim = false, className = '' }) {

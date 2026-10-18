@@ -83,6 +83,11 @@ export const SHADERS2 = {
       vec4 c = texture(uTex, vUv + off);
       vec3 o = c.rgb + vec3(cr) * 0.75 * uAmount - vec3(crack) * 0.15;
       outColor = vec4(o, c.a); }`,
+  echotrail: `uniform float uMix; uniform float uShift;
+    void main(){ vec4 c = texture(uTex, vUv);
+      vec2 o = vec2(uShift / max(uRes.x, 1.0), uShift * 0.4 / max(uRes.y, 1.0));
+      vec4 p = texture(uTex2, vUv + o);
+      outColor = vec4(clamp(c.rgb + p.rgb * uMix, 0.0, 1.0), max(c.a, p.a * uMix)); }`,
   hitflash: `uniform float uK; uniform vec3 uColor; uniform vec2 uCenter; uniform float uRadial;
     void main(){ vec4 c = texture(uTex, vUv);
       float d = distance(vUv * vec2(uRes.x / uRes.y, 1.0), pt(uCenter) * vec2(uRes.x / uRes.y, 1.0));
@@ -131,6 +136,28 @@ export const EFFECTS2 = [
     apply: (gl, tex, p, ctx) => {
       const g = p.grow > 0 ? easeOut(ctx.local / p.grow) : 1;
       return gl.pass('glasscrack', { uCenter: [p.cx, p.cy], uAmount: p.amount * g, uSeed: p.seed }, [tex]);
+    } },
+  { id: 'stutter', name: 'Kare atlatma', isNew: true, cat: 'camera',
+    params: [P('fps', 'Gösterilen FPS', 2, 24, 1, 8)],
+    apply: (gl, tex, p, ctx) => {
+      const step = 1 / Math.max(2, p.fps || 8);
+      const slot = Math.floor((ctx.local || 0) / step);
+      const key = `stutter:${ctx.itemId || 'x'}`;
+      if (gl.holdSlot(key) !== slot || !gl.recall(key)) {
+        gl.remember(key, tex);
+        gl.setHoldSlot(key, slot);
+      }
+      const held = gl.recall(key);
+      return held ? gl.pass('copy', {}, [held]) : tex;
+    } },
+  { id: 'echoTrail', name: 'Hayalet iz', isNew: true, cat: 'stylize',
+    params: [P('mix', 'İz gücü', 0, 1, 0.01, 0.45), P('shift', 'Kayma (px)', 0, 24, 0.5, 4)],
+    apply: (gl, tex, p, ctx) => {
+      const key = `echo:${ctx.itemId || 'x'}`;
+      const prev = gl.recall(key);
+      const mixed = prev ? gl.pass('echotrail', { uMix: p.mix, uShift: p.shift * (ctx.scale || 1) }, [tex, prev]) : tex;
+      gl.remember(key, mixed);
+      return mixed;
     } },
   { id: 'hitFlash', name: 'Vuruş flaşı', isNew: true, cat: 'light',
     params: [C('color', 'Renk', '#ffffff'), P('amount', 'Güç', 0, 2, 0.01, 0.9), P('decay', 'Sönme (sn)', 0.03, 1.5, 0.01, 0.18), P('radial', 'Merkezden', 0, 1, 0.01, 0.4), P('cx', 'Merkez X', 0, 1, 0.01, 0.5), P('cy', 'Merkez Y', 0, 1, 0.01, 0.5), P('delay', 'Gecikme (sn)', 0, 5, 0.05, 0)],

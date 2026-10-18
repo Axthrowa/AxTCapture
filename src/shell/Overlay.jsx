@@ -109,6 +109,16 @@ export default function Overlay() {
   const [tab, setTab] = useState(() => {
     try { return localStorage.getItem('axt.overlay.tab') || 'clips'; } catch { return 'clips'; }
   });
+  const [dashOn, setDashOn] = useState(true);
+  useEffect(() => {
+    call('snapshot').then((snap) => {
+      const game = snap?.live?.game || '';
+      const profile = (snap?.settings?.gameProfiles || []).find((p) => p.game && p.game.toLowerCase() === game.toLowerCase());
+      const show = profile?.showDashboard != null ? !!profile.showDashboard : snap?.settings?.showDashboard !== false;
+      setDashOn(show);
+      if (!show) setTab('clips');
+    }).catch(() => {});
+  }, []);
   const pickTab = (t) => {
     setTab(t);
     try { localStorage.setItem('axt.overlay.tab', t); } catch {}
@@ -207,7 +217,7 @@ export default function Overlay() {
             <div className="flex items-center gap-2 text-white font-bold text-sm">
               <img src={logo} alt="" className="w-5 h-5 rounded" /> AxT Capture
               <div className="ml-3 flex rounded-lg bg-white/5 p-0.5">
-                {[['dash', 'Pano'], ['clips', 'Son klipler']].map(([id, l]) => (
+                {[['dash', 'Pano'], ['clips', 'Son klipler']].filter(([id]) => id !== 'dash' || dashOn).map(([id, l]) => (
                   <button key={id} onClick={() => pickTab(id)} className={`h-7 px-3 rounded-md text-[12px] font-semibold ${tab === id ? 'bg-white/15 text-white' : 'text-white/50 hover:text-white'}`}>{l}</button>
                 ))}
               </div>

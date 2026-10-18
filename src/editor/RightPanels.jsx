@@ -293,6 +293,8 @@ function LinkedAudioSection({ item, commit, ctx }) {
 
 function AudioPanel({ item, commit, ctx }) {
   const { set } = useItemOps(item, commit);
+  const local = Math.max(0, Math.min(item.duration, (ctx?.time ?? 0) - item.start));
+  const vol = evalProp(item, 'volume', local);
   if (item.type === 'video' && item.audioSplit) {
     return (
       <div className="space-y-3">
@@ -308,7 +310,16 @@ function AudioPanel({ item, commit, ctx }) {
       )}
       <Section title="Ses düzeyi">
         <Toggle label="Sessize al" value={!!item.muted} onChange={(v) => set({ muted: v })} />
-        <Slider label="Seviye" value={Math.round((item.volume ?? 1) * 100)} min={0} max={200} step={1} def={100} suffix="%" onChange={(v) => set({ volume: v / 100 }, 'vol')} />
+        <div className="flex items-end gap-1">
+          <div className="flex-1 min-w-0">
+            <Slider label="Seviye" value={Math.round(vol * 100)} min={0} max={200} step={1} def={100} suffix="%"
+              onChange={(v) => commit((p) => patchItem(p, item.id, (it) => setAnimatable(it, 'volume', v / 100, local)), { key: `vol-${item.id}` })} />
+          </div>
+          <div className="pb-1.5">
+            <Diamond on={!!keyframeAt(item, 'volume', local)} active={hasKeyframes(item, 'volume')} title="Ses zarfına anahtar kare"
+              onClick={() => commit((p) => patchItem(p, item.id, (it) => toggleKeyframe(it, 'volume', local)))} />
+          </div>
+        </div>
       </Section>
       <Section title="Geçişler">
         <Slider label="Yavaşça aç (sn)" value={item.fadeIn || 0} min={0} max={Math.min(10, item.duration)} step={0.05} def={0} onChange={(v) => set({ fadeIn: v }, 'fi')} />
@@ -329,7 +340,7 @@ function AudioPanel({ item, commit, ctx }) {
 // ---------- Filtreler ----------
 const FAV_KEY = 'axt.editor.filterFavs';
 const readFavs = () => { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch (e) { return []; } };
-function FiltersPanel({ item, commit }) {
+function FiltersPanel({ item, commit, ctx }) {
   const { set, setNested } = useItemOps(item, commit);
   const current = item.filter?.name || 'normal';
   const [cat, setCat] = useState('all');
@@ -355,8 +366,8 @@ function FiltersPanel({ item, commit }) {
       </div>
       <div className="grid grid-cols-2 gap-2">
         {list.map((f) => (
-          <div key={f.id} className="relative group/fav">
-            <Tile label={f.name} image={thumb('filter', f.id)} active={current === f.id} onClick={() => set({ filter: { name: f.id, intensity: item.filter?.intensity ?? 1 } })} />
+          <div key={f.id} className="relative group/fav" onMouseEnter={() => f.id !== 'normal' && ctx?.setVfxPreview?.({ target: item.id, filter: f.id })} onMouseLeave={() => ctx?.setVfxPreview?.(null)}>
+            <Tile label={f.name} image={thumb('filter', f.id)} active={current === f.id} onClick={() => { ctx?.setVfxPreview?.(null); set({ filter: { name: f.id, intensity: item.filter?.intensity ?? 1 } }); }} />
             {f.id !== 'normal' && (
               <button
                 title={favs.includes(f.id) ? 'Favorilerden çıkar' : 'Favorilere ekle'}
@@ -782,7 +793,7 @@ export default function RightPanel({ tab, item, selection, project, commit, ctx,
         {item && def.id === 'general' && <GeneralPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'audio' && <AudioPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'color' && <ColorPanel item={item} commit={commit} ctx={ctx} />}
-        {item && def.id === 'filters' && <FiltersPanel item={item} commit={commit} />}
+        {item && def.id === 'filters' && <FiltersPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'effects' && <EffectsPanel item={item} commit={commit} ctx={ctx} />}
         {item && def.id === 'animation' && <AnimationPanel item={item} commit={commit} />}
         {item && def.id === 'text' && <TextPanel item={item} commit={commit} focusRef={textFocusRef} />}

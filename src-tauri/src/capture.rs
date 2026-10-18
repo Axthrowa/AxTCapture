@@ -356,10 +356,14 @@ impl PeakMeter {
             }
             jump
         };
-        let cooled = self.last.map_or(true, |t| t.elapsed() > Duration::from_secs(10));
+        let cooled = self.last.map_or(true, |t| t.elapsed() > Duration::from_secs(if self.mic { 10 } else { 20 }));
         if fire && warm && cooled {
             self.last = Some(Instant::now());
             self.hot = 0;
+            // Süregelen gürültü (çatışma, müzik) tabanı yükseltir; aynı yükseliş tekrar yer imi açmaz.
+            if !self.mic {
+                self.baseline = db;
+            }
             crate::telemetry::report(crate::telemetry::GameEvent { subkind: String::new(),
                 game: self.game.clone(),
                 map: String::new(),
@@ -376,6 +380,9 @@ impl PeakMeter {
                 hwnd: 0,
                 stats: None,
             });
+        } else if fire && !self.mic {
+            // Bekleme bitmeden süren yüksek ses tabana yazılır; süre dolunca aynı seviye yeniden tetiklemez.
+            self.baseline = self.baseline * 0.5 + db * 0.5;
         }
     }
 }
@@ -480,8 +487,13 @@ struct Webcam {
 }
 
 fn webcam_plan(user: &UserSettings, out_w: u32, out_h: u32) -> Option<Webcam> {
-    let overlay = matches!(user.webcam_mode.as_str(), "overlay" | "both");
-    let track = matches!(user.webcam_mode.as_str(), "track" | "both");
+    let mut overlay = matches!(user.webcam_mode.as_str(), "overlay" | "both");
+    let mut track = matches!(user.webcam_mode.as_str(), "track" | "both");
+    // "Yalnızca görünürken": görüntüye gömme. Kamera ayrı izde kalır; klipte istenen aralıkta gösterilir.
+    if user.webcam_only_when_visible && overlay {
+        overlay = false;
+        track = true;
+    }
     if (!overlay && !track) || user.webcam_device.trim().is_empty() {
         return None;
     }
@@ -1567,6 +1579,19 @@ mod peak_tests {
         assert!(meter.last.is_none());
         meter.feed(&tone(0.3, 1)); // ~-10 dB ani sıçrama
         assert!(meter.last.is_some());
+    }
+
+    #[test]
+    fn sustained_game_audio_bookmarks_once() {
+        let mut meter = PeakMeter::new(false, "Test", 0.0);
+        meter.started = Instant::now() - Duration::from_secs(6);
+        meter.feed(&tone(0.01, 40));
+        meter.feed(&tone(0.3, 1));
+        assert!(meter.last.is_some());
+        meter.last = Some(Instant::now() - Duration::from_secs(30));
+        let armed = meter.last;
+        meter.feed(&tone(0.3, 30));
+        assert_eq!(meter.last, armed, "süregelen yüksek ses yeni yer imi açmamalı");
     }
 
     #[test]

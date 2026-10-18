@@ -4,7 +4,7 @@
 import { itemEnd, sourceTime, maxDuration, uid } from './model';
 import { hasRamp } from './engine/ramp';
 import { shiftKeyframes } from './engine/keyframes';
-import { patchItem, linkedIds, splitItem, clampTrim, rippleDelete } from './actions';
+import { patchItem, cohortIds, splitItem, clampTrim, rippleDelete } from './actions';
 
 export const TOOLS = [
   { id: 'select', key: 'v', label: 'Seçim aracı', hint: 'Taşı, kırp, seç' },
@@ -43,7 +43,7 @@ function leftTrimPatch(it, newStart) {
 export function rippleTrim(p, id, side, value) {
   const it = p.items.find((i) => i.id === id);
   if (!it || locked(p, it.trackId) || hasRamp(it)) return p;
-  const ids = linkedIds(p, [id]).filter((x) => !locked(p, p.items.find((i) => i.id === x)?.trackId));
+  const ids = cohortIds(p, [id]).filter((x) => !locked(p, p.items.find((i) => i.id === x)?.trackId));
   const group = p.items.filter((i) => ids.includes(i.id));
   let delta; // süre farkı (+ uzar, - kısalır)
   if (side === 'left') {
@@ -109,7 +109,7 @@ export function rateStretch(p, id, newDuration) {
   const dur = Math.max(srcLen / 8, Math.min(srcLen / 0.1, Math.min(maxD, newDuration)));
   const speed = Math.round((srcLen / dur) * 1000) / 1000;
   let out = p;
-  for (const x of linkedIds(p, [id])) {
+  for (const x of cohortIds(p, [id])) {
     const peer = out.items.find((i) => i.id === x);
     if (!peer || !isTimed(peer) || Math.abs(peer.start - it.start) > 0.02) continue;
     out = patchItem(out, x, { speed, duration: (peer.duration * (peer.speed || 1)) / speed });
@@ -122,7 +122,7 @@ export function slipItem(p, id, deltaSeconds) {
   const it = p.items.find((i) => i.id === id);
   if (!it || !isTimed(it) || locked(p, it.trackId)) return p;
   let out = p;
-  for (const x of linkedIds(p, [id])) {
+  for (const x of cohortIds(p, [id])) {
     const peer = out.items.find((i) => i.id === x);
     if (!peer || !isTimed(peer)) continue;
     const total = peer.media?.duration || Infinity;
@@ -155,7 +155,7 @@ function slideBounds(p, it) {
 export function slideItem(p, id, delta) {
   const it = p.items.find((i) => i.id === id);
   if (!it || locked(p, it.trackId)) return p;
-  const group = linkedIds(p, [id]).map((x) => p.items.find((i) => i.id === x)).filter((i) => i && !locked(p, i.trackId));
+  const group = cohortIds(p, [id]).map((x) => p.items.find((i) => i.id === x)).filter((i) => i && !locked(p, i.trackId));
   const bounds = group.map((g) => [g, slideBounds(p, g)]);
   const lo = Math.max(...bounds.map(([, b]) => b.lo));
   const hi = Math.min(...bounds.map(([, b]) => b.hi));
@@ -174,7 +174,7 @@ export function slideItem(p, id, delta) {
 export function razor(p, id, t, allTracks = false) {
   const ids = allTracks
     ? p.items.filter((i) => t > i.start + 0.02 && t < itemEnd(i) - 0.02 && !locked(p, i.trackId)).map((i) => i.id)
-    : linkedIds(p, [id]).filter((x) => !locked(p, p.items.find((i) => i.id === x)?.trackId));
+    : cohortIds(p, [id]).filter((x) => !locked(p, p.items.find((i) => i.id === x)?.trackId));
   let out = p;
   for (const x of ids) out = splitItem(out, x, t);
   return out;
@@ -204,7 +204,7 @@ export function closeGap(p, gap) {
   if (!gap || locked(p, gap.trackId)) return p;
   const len = gap.end - gap.start;
   const after = p.items.filter((i) => i.trackId === gap.trackId && i.start >= gap.end - 1e-4).map((i) => i.id);
-  const moving = new Set(linkedIds(p, after));
+  const moving = new Set(cohortIds(p, after));
   // Bağlı öğeler başka izde boşluğa çarpıyorsa kaydırma o kadar sınırlanır
   let shift = len;
   for (const i of p.items) {
@@ -255,7 +255,7 @@ export function extractRange(p, a, b, trackIds) {
 
 /** Etkinleştir / devre dışı bırak (Shift+E): devre dışı öğe görünmez ve duyulmaz ama zaman çizelgesinde kalır. */
 export function toggleEnabled(p, ids) {
-  const all = linkedIds(p, ids);
+  const all = cohortIds(p, ids);
   const anyEnabled = p.items.some((i) => all.includes(i.id) && !i.disabled);
   return { ...p, items: p.items.map((i) => (all.includes(i.id) ? { ...i, disabled: anyEnabled } : i)) };
 }

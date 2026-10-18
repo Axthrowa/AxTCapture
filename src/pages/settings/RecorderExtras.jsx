@@ -213,6 +213,9 @@ export function GameProfilesPanel({ opt, setOpt }) {
               {takenBy && <span className="text-[10px] text-slate-400">{takenBy.game} da aynı tuşu kullanıyor (her biri kendi oyununda çalışır).</span>}
             </div>
           </Row>
+          <Row title="Oyun içi pano" text="Bu oyunda Alt+X panosundaki Pano sekmesi. Boş bırakırsan genel ayar geçerli.">
+            <Choice value={profile.showDashboard == null ? '' : profile.showDashboard ? 'on' : 'off'} onChange={(v) => save({ showDashboard: v === '' ? null : v === 'on' })} options={[['', 'Varsayılan'], ['on', 'Göster'], ['off', 'Gizle']]} />
+          </Row>
           <Row title="Maç yakalama" text="Resmi maç verisi olan oyunlarda: olay anında klip, maç sonunda vurgular ya da maçın tamamı tek video (olaylar işaretli).">
             <Choice value={profile.matchMode || ''} onChange={(v) => save({ matchMode: v })} options={[['', 'Varsayılan'], ['normal', 'Olay anında klip'], ['events', 'Maç sonunda vurgular'], ['full', 'Tüm maç (Full Match)']]} />
           </Row>
@@ -384,6 +387,11 @@ export function WebcamPanel({ opt, setOpt }) {
       <Row title="Kamera" text="Bindir: kamera görüntüye yerleşir (CPU'da birleştirilir). Ayrı iz: kayıtta ikinci video izi olarak saklanır; editörde bölünmüş ekran için.">
         <Choice value={mode} onChange={(webcamMode) => setOpt({ webcamMode })} options={[['off', 'Kapalı'], ['overlay', 'Görüntüye bindir'], ['track', 'Ayrı iz olarak kaydet'], ['both', 'İkisi birden']]} />
       </Row>
+      {(mode === 'overlay' || mode === 'both') && (
+        <Row title="Yalnızca görünürken" text="Açıksa kamera oyunun görüntüsüne gömülmez; ayrı video izi olarak kaydedilir. Düzenleyicide istediğin saniyelerde gösterirsin.">
+          <Toggle checked={!!opt.webcamOnlyWhenVisible} onChange={(webcamOnlyWhenVisible) => setOpt({ webcamOnlyWhenVisible })} />
+        </Row>
+      )}
       {mode !== 'off' && (
         <>
           <Row title="Cihaz">

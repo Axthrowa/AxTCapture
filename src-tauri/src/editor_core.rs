@@ -438,6 +438,9 @@ pub struct AudioEntry {
     pub speed: f64,
     pub preserve_pitch: bool,
     pub volume: f64,
+    /// Anahtar kareli ses zarfı (öğe başından saniye, doğrusal). Boşsa `volume` sabiti kullanılır.
+    #[serde(default)]
+    pub volume_points: Vec<VolumePoint>,
     pub fade_in: f64,
     pub fade_out: f64,
     /// Ses efektleri (gürültü azaltma, EQ, ses değiştirici, normalleştirme).
@@ -471,6 +474,16 @@ pub struct AudioFx {
     pub pan: f64,
     /// Stereo'yu tek kanala indirip iki kulağa eşit ver.
     pub mono: bool,
+    /// Hedef entegre gürlük (LUFS). 0 = kapalı. Tek geçişli `loudnorm`.
+    #[serde(default)]
+    pub lufs: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumePoint {
+    pub t: f64,
+    pub v: f64,
 }
 
 /// Ses efekt zinciri (virgülle başlar; efekt yoksa boş).
@@ -513,7 +526,45 @@ pub fn fx_chain(fx: &AudioFx) -> String {
     if fx.normalize {
         parts.push("dynaudnorm=f=150:g=15".into());
     }
+    if fx.lufs < -0.5 {
+        let target = fx.lufs.clamp(-24.0, -8.0);
+        parts.push(format!("loudnorm=I={target:.1}:TP=-1.5:LRA=11"));
+    }
     if parts.is_empty() { String::new() } else { format!(",{}", parts.join(",")) }
+}
+
+/// Sabit seviye ya da anahtar karelerden parça parça doğrusal `volume` filtresi.
+/// Filtre grafiğindeki virgüller ifadede kaçışlıdır.
+pub fn volume_filter(e: &AudioEntry) -> String {
+    let points: Vec<&VolumePoint> = e.volume_points.iter().filter(|p| p.t.is_finite() && p.v.is_finite()).collect();
+    if points.len() >= 2 {
+        return format!(",volume='{}':eval=frame", volume_expr(&points));
+    }
+    if (e.volume - 1.0).abs() > 0.001 {
+        return format!(",volume={:.4}", e.volume.max(0.0));
+    }
+    String::new()
+}
+
+fn volume_expr(points: &[&VolumePoint]) -> String {
+    let mut pts: Vec<(f64, f64)> = points.iter().map(|p| (p.t.max(0.0), p.v.max(0.0))).collect();
+    pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
+    if pts.len() < 2 {
+        return format!("{:.4}", pts.first().map(|p| p.1).unwrap_or(1.0));
+    }
+    let lerp = |a: (f64, f64), b: (f64, f64)| {
+        let dt = (b.0 - a.0).max(1e-4);
+        format!("{:.4}+(t-{:.4})/{:.4}*({:.4}-{:.4})", a.1, a.0, dt, b.1, a.1)
+    };
+    let mut expr = format!("{:.4}", pts.last().unwrap().1);
+    for i in (0..pts.len() - 1).rev() {
+        expr = format!("if(lt(t\\,{:.4})\\,{}\\,{expr})", pts[i + 1].0, lerp(pts[i], pts[i + 1]));
+    }
+    if pts[0].0 > 0.001 {
+        expr = format!("if(lt(t\\,{:.4})\\,{:.4}\\,{expr})", pts[0].0, pts[0].1);
+    }
+    expr
 }
 
 fn tempo_chain(speed: f64) -> String {
@@ -562,9 +613,7 @@ fn audio_graph_named(entries: &[AudioEntry], total: f64, first_input: usize, pfx
         }
         f.push_str(&format!(",atrim=0:{:.4}", e.duration.max(0.01)));
         f.push_str(&fx_chain(&e.fx));
-        if (e.volume - 1.0).abs() > 0.001 {
-            f.push_str(&format!(",volume={:.4}", e.volume.max(0.0)));
-        }
+        f.push_str(&volume_filter(e));
         if e.fade_in > 0.001 {
             f.push_str(&format!(",afade=t=in:st=0:d={:.4}", e.fade_in.min(e.duration)));
         }
@@ -1041,6 +1090,7 @@ mod tests {
             speed: 1.0,
             preserve_pitch: true,
             volume: 1.0,
+            volume_points: Vec::new(),
             fade_in: 0.0,
             fade_out: 0.0,
             fx: AudioFx::default(),
@@ -1056,6 +1106,18 @@ mod tests {
         e.stream = 2;
         let (_, graph, _) = audio_graph(&[e], 3.0, 1);
         assert!(graph.starts_with("[1:a:2]"), "{graph}");
+    }
+
+    #[test]
+    fn volume_envelope_and_lufs_enter_the_filter() {
+        let mut e = entry("klip.mkv", 0.0, 0.0);
+        e.volume_points = vec![VolumePoint { t: 0.0, v: 1.0 }, VolumePoint { t: 1.0, v: 0.25 }];
+        e.fx.lufs = -14.0;
+        let filter = volume_filter(&e);
+        assert!(filter.contains("eval=frame"), "{filter}");
+        assert!(filter.contains("\\,"), "{filter}");
+        let chain = fx_chain(&e.fx);
+        assert!(chain.contains("loudnorm=I=-14.0"), "{chain}");
     }
 
     #[test]
@@ -1200,7 +1262,7 @@ mod live {
         // Çok izli dışa aktarma: karışık + Oyun + Mikrofon (Discord sessize alınmış gibi gönderilmez)
         let base = AudioEntry {
             path: path.clone(), start: 0.0, duration: 3.0, in_point: 0.0, speed: 1.0, preserve_pitch: true,
-            volume: 1.0, fade_in: 0.0, fade_out: 0.0, fx: AudioFx::default(), duck: 0.0, stream: 1, group: "Oyun".into(),
+            volume: 1.0, volume_points: Vec::new(), fade_in: 0.0, fade_out: 0.0, fx: AudioFx::default(), duck: 0.0, stream: 1, group: "Oyun".into(),
         };
         let mic_entry = AudioEntry { stream: 3, group: "Mikrofon".into(), ..base.clone() };
         let video = vec!["-i".to_string(), path.clone()];
@@ -1229,7 +1291,7 @@ mod live {
         run(c, "müzik").unwrap();
         let mut game = AudioEntry {
             path: sample.clone(), start: 0.0, duration: 5.0, in_point: 0.0, speed: 1.0, preserve_pitch: true,
-            volume: 1.0, fade_in: 0.0, fade_out: 0.5, fx: AudioFx::default(), duck: 0.0, stream: 0, group: String::new(),
+            volume: 1.0, volume_points: Vec::new(), fade_in: 0.0, fade_out: 0.5, fx: AudioFx::default(), duck: 0.0, stream: 0, group: String::new(),
         };
         game.fx = AudioFx { denoise: true, normalize: true, bass: 4.0, voice: "radio".into(), ..Default::default() };
         let tune = AudioEntry { path: music.to_string_lossy().to_string(), start: 0.5, duration: 4.5, in_point: 0.0, duck: 0.8, fx: AudioFx { voice: "echo".into(), ..Default::default() }, ..game.clone() };

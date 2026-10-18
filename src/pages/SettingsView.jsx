@@ -471,6 +471,9 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             <Row title="Oyun içi kaplama" text="Oyundan çıkmadan son kliplerini gör, oynat, sil ve linkini kopyala. Kenarlıksız pencere modunda çalışır; tam ekran (exclusive) modda görünmez.">
               <Select value={opt.overlayHotkey ?? 'Alt+X'} onChange={(overlayHotkey) => setOpt({ overlayHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>
+            <Row title="Oyun içi pano" text="Kaplamadaki Pano sekmesi: kayıt, süre, depolama ve kısayollar. Oyun ayarından tek tek kapatılabilir.">
+              <Check checked={opt.showDashboard !== false} onChange={(showDashboard) => setOpt({ showDashboard })} />
+            </Row>
             <Row title="Tek tuşla link" text="Klip alır, buluta yükler ve linki panoya kopyalar. Paylaşım ayarlarında bir yükleme hedefi seçili olmalı.">
               <Select value={opt.linkHotkey ?? 'Ctrl+F8'} onChange={(linkHotkey) => setOpt({ linkHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>

@@ -33,6 +33,35 @@ pub struct GameEvent {
 }
 
 static SINK: std::sync::OnceLock<std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>> = std::sync::OnceLock::new();
+static LAST_FEED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn note_feed(event: &GameEvent) {
+    if event.source == "pencere" || event.kind == "heartbeat" {
+        return;
+    }
+    LAST_FEED_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Oyun değişince sayaç sıfırlanır; pencere kalp atışı kaynak sayılmaz.
+pub fn reset_feed() {
+    LAST_FEED_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Resmi olay kaynağından (GSI, API, log, ekran) bu süredir veri gelmediyse doğru.
+pub fn feed_silent(for_how_long: Duration) -> bool {
+    let last = LAST_FEED_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last == 0 {
+        return true;
+    }
+    now_ms().saturating_sub(last) >= for_how_long.as_millis() as u64
+}
 
 /// Telemetri dışındaki algılayıcılar (ses, ekran) olaylarını aynı yoldan iletir.
 pub fn report(event: GameEvent) {
@@ -46,6 +75,7 @@ pub fn spawn(port: u16, on_event: impl Fn(GameEvent) + Send + Sync + 'static) {
     // Klip kaydı olay sonrası süre + dışa aktarma kadar sürer. Algılayıcı (GSI sunucusu, LoL yoklaması)
     // bu sırada beklerse art arda gelen öldürmeler kaçar; bu yüzden olaylar ayrı iş parçacığında işlenir.
     let on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync> = std::sync::Arc::new(move |event: GameEvent| {
+        note_feed(&event);
         if event.kind == "heartbeat" || event.kind == "status" {
             inner(event);
         } else {

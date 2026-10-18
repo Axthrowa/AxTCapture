@@ -4,6 +4,7 @@ import { createGL, composeFrame } from './compose';
 import { Sources } from './media';
 import { editorApi, fileUrl } from '../api';
 import { frameSize, projectDuration, itemEnd } from '../model';
+import { hasKeyframes } from './keyframes';
 
 function bitrateFor(w, h, fps, quality) {
   const base = (w * h * fps) / (1920 * 1080 * 60);
@@ -55,6 +56,9 @@ export function audioEntries(project) {
       group: item.type === 'audio' ? track?.name || 'Ses' : 'Video',
       preservePitch: item.preservePitch !== false,
       volume,
+      volumePoints: hasKeyframes(item, 'volume')
+        ? (item.keyframes.volume || []).map((k) => ({ t: k.t, v: Math.max(0, k.v) * (track?.volume ?? 1) }))
+        : [],
       fx: item.audioFx || {},
       duck: item.duck || 0,
     };

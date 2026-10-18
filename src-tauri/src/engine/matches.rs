@@ -420,7 +420,7 @@ impl Engine {
                 .bookmarks
                 .iter()
                 .filter(|bm| bm.seconds >= a && bm.seconds <= b)
-                .map(|bm| Marker { seconds: bm.seconds - a, kind: "bookmark".into(), label: bm.label.clone() })
+                .map(|bm| Marker { seconds: bm.seconds - a, kind: marker_kind(&bm.kind), label: bm.label.clone() })
                 .collect();
             let mut list = self.clips.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(stored) = list.iter_mut().find(|c| c.id == clip.id) {

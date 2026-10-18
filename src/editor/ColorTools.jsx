@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Wand2, Copy, ClipboardPaste, RotateCcw } from 'lucide-react';
 import { Section, Slider, Segmented } from './ui';
 import { DEFAULT_COLOR, HSL_BANDS, IDENTITY_CURVE } from './engine/filters';
+import { parseCube } from './engine/lut';
 import { patchItem } from './actions';
 import { renderStill } from './engine/exporter';
 
@@ -140,7 +141,7 @@ export function ColorPanel({ item, commit, ctx }) {
         <button className={btn} onClick={runAuto} disabled={busy || item.type === 'text' || item.type === 'shape'} title="Bu kareye göre beyaz dengesi ve seviyeleri ayarla"><Wand2 className="w-3 h-3" /> Otomatik</button>
         <button className={btn} onClick={() => { colorClipboard = structuredClone(c); ctx.notify?.('Renk ayarı kopyalandı'); }} title="Renk ayarını kopyala"><Copy className="w-3 h-3" /> Kopyala</button>
         <button className={btn} disabled={!colorClipboard} onClick={() => colorClipboard && setColor({ ...structuredClone(colorClipboard), opacity: c.opacity })} title="Kopyalanan renk ayarını yapıştır"><ClipboardPaste className="w-3 h-3" /> Yapıştır</button>
-        <button className={btn} onClick={() => setColor({ ...DEFAULT_COLOR, opacity: c.opacity, hsl: undefined, curves: undefined })} title="Tüm renk ayarlarını sıfırla"><RotateCcw className="w-3 h-3" /> Sıfırla</button>
+        <button className={btn} onClick={() => setColor({ ...DEFAULT_COLOR, opacity: c.opacity, hsl: undefined, curves: undefined, lut: null, lutAmount: 1 })} title="Tüm renk ayarlarını sıfırla"><RotateCcw className="w-3 h-3" /> Sıfırla</button>
       </div>
       <Section title="Işık">
         <Slider label="Pozlama" value={c.exposure} min={-2} max={2} step={0.01} def={0} onChange={s('exposure')} />
@@ -199,6 +200,33 @@ export function ColorPanel({ item, commit, ctx }) {
             }}
           />
         </div>
+      </Section>
+      <Section title="LUT (.cube)">
+        <div className="flex items-center gap-2">
+          <label className="h-8 px-2 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold flex items-center cursor-pointer">
+            İçe aktar
+            <input type="file" accept=".cube,text/plain" className="hidden" onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const lut = parseCube(await file.text());
+                commit((p) => patchItem(p, item.id, (it) => ({ color: { ...DEFAULT_COLOR, ...(it.color || {}), lut, lutAmount: it.color?.lutAmount ?? 1 } })));
+              } catch (err) {
+                ctx?.notify?.(String(err.message || err));
+              }
+            }} />
+          </label>
+          {c.lut?.size ? (
+            <button className="h-8 px-2 rounded-md bg-white/5 hover:bg-white/10 text-[11px]" onClick={() => setColor({ lut: null })}>Kaldır</button>
+          ) : <span className="text-[11px] text-white/40">3D .cube, 0–1 aralık</span>}
+        </div>
+        {c.lut?.size ? (
+          <>
+            <div className="text-[11px] text-white/55 truncate">{c.lut.title || 'LUT'} · {c.lut.size}³</div>
+            <Slider label="Yoğunluk" value={c.lutAmount ?? 1} min={0} max={1} step={0.01} def={1} onChange={(v) => setColor({ lutAmount: v })} />
+          </>
+        ) : null}
       </Section>
       <Section title="Kanallar">
         <Slider label="Kırmızı" value={c.r} min={0} max={2} step={0.01} def={1} onChange={s('r')} />

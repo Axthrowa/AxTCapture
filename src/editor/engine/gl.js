@@ -81,6 +81,10 @@ export class GL {
     this.programs = new Map();
     this.sources = new Map();
     this.pool = [];
+    this.held = new Map();
+    this.holdSlot = new Map();
+    this.lutCache = new Map();
+    this._lut = null;
     this.width = canvas.width;
     this.height = canvas.height;
     // Bağlam kuşağı: GPU sıfırlanınca (sürücü, başka uygulama, uyku) bağlam kaybolur; geri gelince
@@ -105,6 +109,9 @@ export class GL {
       this.gen += 1;
       this.programs.clear();
       this.pool = [];
+      this.held = new Map();
+      this.holdSlot = new Map();
+      this.lutCache = new Map();
       this.initState();
       this.lost = false;
       this.onRestore?.();
@@ -138,6 +145,9 @@ export class GL {
       this.height = h;
       for (const t of this.pool) this.destroyTarget(t);
       this.pool = [];
+      for (const t of this.held.values()) this.destroyTarget(t);
+      this.held = new Map();
+      this.holdSlot = new Map();
     }
   }
 
@@ -287,6 +297,11 @@ export class GL {
       if (!u) continue;
       this.setUniform(u, all[key]);
     }
+    if (this._lut && locs.uLut) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_3D, this._lut);
+      gl.uniform1i(locs.uLut.loc, 3);
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -338,6 +353,77 @@ export class GL {
     return cur;
   }
 
+  remember(key, source) {
+    if (!source?.tex || this.isLost()) return;
+    let held = this.held.get(key);
+    if (!held || held.w !== this.width || held.h !== this.height) {
+      if (held) this.destroyTarget(held);
+      held = this.createTarget();
+      this.held.set(key, held);
+    }
+    this.run('copy', {}, [source], held);
+  }
+
+  recall(key) {
+    return this.held.get(key) || null;
+  }
+
+  holdSlot(key) {
+    return this.holdSlot.get(key);
+  }
+
+  setHoldSlot(key, slot) {
+    this.holdSlot.set(key, slot);
+  }
+
+  ensureLut(lut) {
+    if (!lut?.size || !lut.data) return null;
+    const key = `${lut.size}:${lut.data.length}:${String(lut.data).slice(0, 32)}`;
+    const hit = this.lutCache.get(key);
+    if (hit && hit.gen === this.gen) return hit.tex;
+    let bytes;
+    try {
+      const bin = atob(lut.data);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } catch (e) {
+      return null;
+    }
+    const count = lut.size ** 3;
+    if (bytes.byteLength < count * 12) return null;
+    const floats = new Float32Array(bytes.buffer, bytes.byteOffset, count * 3);
+    const rgba = new Uint8Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      rgba[i * 4] = Math.max(0, Math.min(255, Math.round(floats[i * 3] * 255)));
+      rgba[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(floats[i * 3 + 1] * 255)));
+      rgba[i * 4 + 2] = Math.max(0, Math.min(255, Math.round(floats[i * 3 + 2] * 255)));
+      rgba[i * 4 + 3] = 255;
+    }
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA, lut.size, lut.size, lut.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    if (hit?.tex) gl.deleteTexture(hit.tex);
+    this.lutCache.set(key, { tex, gen: this.gen });
+    return tex;
+  }
+
+  passLut(input, lut, amount = 1) {
+    const tex = this.ensureLut(lut);
+    if (!tex) return this.pass('copy', {}, [input]);
+    this._lut = tex;
+    const out = this.pass('lut3d', { uAmount: amount, uLutSize: lut.size }, [input]);
+    this._lut = null;
+    return out;
+  }
+
   readPixels() {
     const gl = this.gl;
     const out = new Uint8Array(this.width * this.height * 4);
@@ -350,6 +436,10 @@ export class GL {
     this.disposed = true;
     for (const t of this.pool) this.destroyTarget(t);
     this.pool = [];
+    for (const t of this.held.values()) this.destroyTarget(t);
+    this.held.clear();
+    for (const hit of this.lutCache.values()) this.gl.deleteTexture(hit.tex);
+    this.lutCache.clear();
     // GPU belleğini hemen bırak; aynı canvas yeniden kullanılırsa yeni GL onu geri ister.
     const ext = this.canvas.__loseExt || this.gl.getExtension('WEBGL_lose_context');
     this.canvas.__loseExt = ext;

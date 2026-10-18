@@ -161,6 +161,8 @@ pub(super) fn capture_worker(
     let mut restart_requested = false;
     let mut last_target_check = Instant::now();
     let mut game = String::from("Masaüstü");
+    let mut saw_game_at = Instant::now();
+    let mut fallback_done = false;
     let mut webcam_failed = false;
     let mut auto_session = false;
     let mut scanned: (u32, u32) = (0, 0);
@@ -208,9 +210,9 @@ pub(super) fn capture_worker(
                     let result = save_range(&capture::list_segments(&dir), &request, &game, &clips_dir(&user, &root));
                     let _ = request.reply.send(result);
                 }
-                Ok(Cmd::Bookmark(label)) => {
+                Ok(Cmd::Bookmark { label, kind }) => {
                     if let Some(state) = session.as_mut() {
-                        let mark = Bookmark { label, seconds: state.started.elapsed().as_secs_f64() };
+                        let mark = Bookmark { label, seconds: state.started.elapsed().as_secs_f64(), kind };
                         with_live(&live, |s| s.bookmarks.push(mark.clone()));
                         state.bookmarks.push(mark);
                         write_session_marker(&dir, state, &game);
@@ -372,6 +374,11 @@ pub(super) fn capture_worker(
                         }
                         auto_session = false;
                     }
+                    if target.game != game {
+                        saw_game_at = Instant::now();
+                        fallback_done = false;
+                        crate::telemetry::reset_feed();
+                    }
                     game = target.game.clone();
                     let message = format!(
                         "{} · anlık tekrar açık · {} · {}x{}",
@@ -399,6 +406,33 @@ pub(super) fn capture_worker(
                     retry_at = Instant::now() + Duration::from_secs(3);
                     with_live(&live, |s| s.message = error);
                 }
+            }
+        }
+
+        // Olay kaynağı (GSI / API / log / ekran) susarsa maç vurgusu ve tüm maç, uzun kayda düşer.
+        if pipeline.is_some()
+            && session.is_none()
+            && closing.is_none()
+            && !fallback_done
+            && user.event_fallback_session
+            && game != "Masaüstü"
+            && !game.is_empty()
+            && matches!(user.match_capture(&game), "events" | "full")
+            && saw_game_at.elapsed() > Duration::from_secs(180)
+            && crate::telemetry::feed_silent(Duration::from_secs(180))
+        {
+            fallback_done = true;
+            if let Some(generation) = pipeline.as_ref().map(|p| p.generation) {
+                let state = SessionState { start: (generation, 0), started: Instant::now(), bookmarks: Vec::new() };
+                write_session_marker(&dir, &state, &game);
+                session = Some(state);
+                auto_session = true;
+                let notice = format!("{game} · olay kaynağı kesildi, tüm oturum kaydına geçildi");
+                with_live(&live, |s| {
+                    s.mode = "session".into();
+                    s.session_seconds = 0;
+                    s.message = notice;
+                });
             }
         }
 
@@ -760,7 +794,7 @@ pub(super) fn finish_session(
                 markers: state
                     .bookmarks
                     .iter()
-                    .map(|b| Marker { seconds: b.seconds, kind: "bookmark".into(), label: b.label.clone() })
+                    .map(|b| Marker { seconds: b.seconds, kind: marker_kind(&b.kind), label: b.label.clone() })
                     .collect(),
                 bookmarks: state.bookmarks,
                 event_type: "session".into(),
@@ -845,7 +879,7 @@ pub(super) fn recover_session(dir: &Path, settings: &Mutex<UserSettings>, clips:
         markers: marker
             .bookmarks
             .iter()
-            .map(|b| Marker { seconds: b.seconds, kind: "bookmark".into(), label: b.label.clone() })
+            .map(|b| Marker { seconds: b.seconds, kind: marker_kind(&b.kind), label: b.label.clone() })
             .collect(),
         bookmarks: marker.bookmarks,
         event_type: "session".into(),

@@ -14,7 +14,7 @@ use crate::capture::{self, Segment, SEGMENT_SECONDS};
 use crate::games::resolve_target;
 use crate::models::{
     AppSnapshot, Bookmark, Caption, Clip, FeedItem, LiveState, Marker, MatchRecord,
-    Scoreboard, UserSettings, WindowInfo, default_output_dir,
+    Scoreboard, UserSettings, WindowInfo, default_output_dir, marker_kind,
 };
 use crate::telemetry::GameEvent;
 
@@ -82,7 +82,7 @@ enum Cmd {
     Stop,
     Save(SaveRequest),
     SaveRange(RangeRequest),
-    Bookmark(String),
+    Bookmark { label: String, kind: String },
     SessionStart,
     SessionStop,
     Restart,
@@ -380,10 +380,16 @@ impl Engine {
     }
 
     pub fn bookmark(&self, label: String) -> Result<(), String> {
+        self.bookmark_event(label, "bookmark".into())
+    }
+
+    /// Oturum zaman çubuğuna olay türüyle işaret bırakır (ölüm, asist, yer imi).
+    pub fn bookmark_event(&self, label: String, kind: String) -> Result<(), String> {
         if self.live.lock().unwrap_or_else(|e| e.into_inner()).mode != "session" {
             return Err("Yer imi için oturum kaydı açık olmalı.".into());
         }
-        self.send(Cmd::Bookmark(label))
+        let kind = if kind.is_empty() { "bookmark".into() } else { kind };
+        self.send(Cmd::Bookmark { label, kind })
     }
 
     pub fn screenshot(&self) -> Result<Clip, String> {
@@ -671,12 +677,21 @@ impl Engine {
         // Ses vurgusu: zaman çizgisinde "olası an" işareti; yalnızca sesli klip açıksa mikrofon klip üretir.
         if event.kind == "highlight" && !(event.source == "ses-mikrofon" && settings.voice_clipping) {
             if mode == "session" {
-                let _ = self.bookmark(event.title.clone());
+                let too_soon = self
+                    .last_clip
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get("ses-yer-imi")
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+                if !too_soon {
+                    let _ = self.bookmark_event(event.title.clone(), event.kind.clone());
+                    self.mark_clipped("ses-yer-imi");
+                }
             }
             return None;
         }
         if mode == "session" {
-            let _ = self.bookmark(event.title.clone());
+            let _ = self.bookmark_event(event.title.clone(), event.kind.clone());
         }
         // Tüm maçı kaydet: olay anında klip alınmaz, maç sonunda tampondan kesilir.
         let in_open_match = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.game == event.game);
@@ -1206,7 +1221,7 @@ mod live_tests {
                 .unwrap();
             assert!(status.success());
         }
-        let state = SessionState { start: (1, 1), started: Instant::now(), bookmarks: vec![Bookmark { label: "an".into(), seconds: 1.0 }] };
+        let state = SessionState { start: (1, 1), started: Instant::now(), bookmarks: vec![Bookmark { label: "Ölüm".into(), seconds: 1.0, kind: "death".into() }] };
         write_session_marker(&dir, &state, "Counter-Strike 2");
         let mut user = UserSettings::default();
         user.output_dir = root.to_string_lossy().to_string();
@@ -1216,6 +1231,7 @@ mod live_tests {
         assert_eq!(clip.title, "Counter-Strike 2 oturum (kurtarıldı)");
         assert!(clip.duration_secs > 5.0, "süre {}", clip.duration_secs);
         assert_eq!(clip.markers.len(), 1);
+        assert_eq!(clip.markers[0].kind, "death");
         assert!(!session_marker(&dir).exists());
         // İz silindiği için ikinci açılış bir şey kurtarmaz.
         assert!(recover_session(&dir, &settings, &clips, &root).is_none());
@@ -1564,7 +1580,7 @@ mod live_tests {
         s.duration_secs = capture::probe_duration(Path::new(&s.path)).unwrap_or(0.0);
         let end = Local::now();
         s.created_at = end.to_rfc3339();
-        s.bookmarks = vec![Bookmark { label: "yer imi".into(), seconds: 5.0 }];
+        s.bookmarks = vec![Bookmark { label: "Asist".into(), seconds: 5.0, kind: "assist".into() }];
         put(&engine, &s);
         let begin = end - chrono::Duration::milliseconds((s.duration_secs * 1000.0) as i64);
         engine.store_match(MatchRecord {
@@ -1586,6 +1602,7 @@ mod live_tests {
         assert_eq!(parts.len(), 1);
         assert!(parts[0].duration_secs > 5.0 && parts[0].duration_secs < 9.0, "≈7 sn beklenir");
         assert_eq!(parts[0].markers.len(), 1, "yer imi taşınmalı");
+        assert_eq!(parts[0].markers[0].kind, "assist");
 
         // 5) Yedekle → başka kütüphaneye geri yükle
         let file = root.join("yedek.axtbackup");

@@ -20,6 +20,30 @@ import {
   Scissors
 } from 'lucide-react';
 import { desktop } from '../lib/desktop';
+import { MarkerIcon, markerStyle } from '../shell/eventMarkers';
+
+function EventBar({ marks = [], duration = 0 }) {
+  const span = Math.max(duration || 0, ...marks.map((m) => Number(m.seconds) || 0), 1);
+  if (!marks.length) return null;
+  return (
+    <div className="relative h-8 rounded-lg bg-slate-950 border border-slate-800">
+      {marks.map((m, i) => {
+        const marker = { kind: m.kind || 'bookmark', label: m.label };
+        const left = Math.min(98, Math.max(2, ((Number(m.seconds) || 0) / span) * 100));
+        return (
+          <span
+            key={i}
+            title={`${markerStyle(marker).name}${m.label ? ` · ${m.label}` : ''} · ${Math.floor(m.seconds || 0)} sn`}
+            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${left}%` }}
+          >
+            <MarkerIcon marker={marker} size={16} />
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function FullSessionView({ activeGame }) {
   const [sessionStatus, setSessionStatus] = useState({ isRecording: false, durationSeconds: 0, bookmarks: [] });
@@ -382,10 +406,12 @@ export default function FullSessionView({ activeGame }) {
             <Bookmark className="w-3.5 h-3.5" />
             <span>Bu Oturumda Bırakılan İşaretçiler ({sessionStatus.bookmarks.length})</span>
           </h3>
+          <EventBar marks={sessionStatus.bookmarks} duration={elapsed || sessionStatus.durationSeconds} />
           <div className="flex flex-wrap gap-2">
             {sessionStatus.bookmarks.map((bm, i) => (
               <span key={i} className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">
-                📌 {bm.label}
+                <MarkerIcon marker={{ kind: bm.kind || 'bookmark', label: bm.label }} size={14} className="mr-1" />
+                {bm.label}
               </span>
             ))}
           </div>
@@ -447,6 +473,9 @@ export default function FullSessionView({ activeGame }) {
                         <span className="text-amber-400 font-semibold">{sess.bookmarks.length} İşaretçi</span>
                       </>
                     )}
+                  </div>
+                  <div className="mt-2 w-full max-w-xl">
+                    <EventBar marks={sess.markers?.length ? sess.markers : sess.bookmarks} duration={sess.duration} />
                   </div>
                   {splitNote[sess.id] && <p className="mt-1.5 text-[11px] text-lime-300/90">{splitNote[sess.id]}</p>}
                 </div>

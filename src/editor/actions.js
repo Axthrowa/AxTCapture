@@ -23,6 +23,30 @@ export function linkedIds(p, ids) {
   return [...out];
 }
 
+// Kullanıcı grubu (bundleId) + ses bağlantısı. Grup üyeleri birlikte taşınır, bölünür ve silinir.
+export function cohortIds(p, ids) {
+  const base = linkedIds(p, ids);
+  const bundles = new Set(p.items.filter((i) => base.includes(i.id) && i.bundleId).map((i) => i.bundleId));
+  if (!bundles.size) return base;
+  const out = new Set(base);
+  for (const i of p.items) if (i.bundleId && bundles.has(i.bundleId)) out.add(i.id);
+  return linkedIds(p, [...out]);
+}
+
+export function groupItems(p, ids) {
+  const list = [...new Set(ids || [])];
+  if (list.length < 2) return p;
+  const bundleId = uid('bg');
+  const set = new Set(list);
+  return { ...p, items: p.items.map((i) => (set.has(i.id) ? { ...i, bundleId } : i)) };
+}
+
+export function ungroupItems(p, ids) {
+  const bundles = new Set(p.items.filter((i) => (ids || []).includes(i.id) && i.bundleId).map((i) => i.bundleId));
+  if (!bundles.size) return p;
+  return { ...p, items: p.items.map((i) => (i.bundleId && bundles.has(i.bundleId) ? { ...i, bundleId: undefined } : i)) };
+}
+
 export const linkedPeers = (p, id) => {
   const it = p.items.find((i) => i.id === id);
   if (!it?.linkGroup) return [];
@@ -32,10 +56,18 @@ export const linkedPeers = (p, id) => {
 // Kopyalanan öğelere yeni bağ kimliği verir (kopya, özgünle bağlı kalmasın)
 export function regroup(items) {
   const map = new Map();
+  const bundles = new Map();
   return items.map((i) => {
-    if (!i.linkGroup) return i;
-    if (!map.has(i.linkGroup)) map.set(i.linkGroup, uid('lg'));
-    return { ...i, linkGroup: map.get(i.linkGroup) };
+    let next = i;
+    if (i.linkGroup) {
+      if (!map.has(i.linkGroup)) map.set(i.linkGroup, uid('lg'));
+      next = { ...next, linkGroup: map.get(i.linkGroup) };
+    }
+    if (i.bundleId) {
+      if (!bundles.has(i.bundleId)) bundles.set(i.bundleId, uid('bg'));
+      next = { ...next, bundleId: bundles.get(i.bundleId) };
+    }
+    return next;
   });
 }
 
@@ -100,7 +132,7 @@ export function splitItem(p, id, t) {
 
 export function splitAt(p, t, ids) {
   let out = p;
-  const targets = ids?.length ? linkedIds(p, ids) : p.items.filter((i) => t > i.start && t < itemEnd(i)).map((i) => i.id);
+  const targets = ids?.length ? cohortIds(p, ids) : p.items.filter((i) => t > i.start && t < itemEnd(i)).map((i) => i.id);
   for (const id of targets) out = splitItem(out, id, t);
   return out;
 }
@@ -124,23 +156,51 @@ export function trimEndTo(p, id, t) {
   return patchItem(p, id, { duration: t - it.start });
 }
 
+// Dalga formunun başındaki ve sonundaki sessizliği kırpar. peaks: saniyede `rate` örnek, 0..255.
+export function trimSilencePatch(item, peaks, rate = 50, threshold = 8) {
+  if (!item || !peaks?.length) return null;
+  const speed = item.speed > 0 ? item.speed : 1;
+  const start = Math.max(0, Math.floor((item.in || 0) * rate));
+  const count = Math.max(1, Math.floor(item.duration * speed * rate));
+  const end = Math.min(peaks.length, start + count);
+  if (end - start < 3) return null;
+  let a = start;
+  let b = end - 1;
+  while (a < b && peaks[a] < threshold) a += 1;
+  while (b > a && peaks[b] < threshold) b -= 1;
+  if (a <= start && b >= end - 1) return null;
+  const cutIn = (a - start) / rate / speed;
+  const cutOut = (end - 1 - b) / rate / speed;
+  const duration = Math.max(0.05, item.duration - cutIn - cutOut);
+  return {
+    in: (item.in || 0) + cutIn * speed,
+    duration,
+    fadeIn: Math.min(item.fadeIn || 0, duration / 2),
+    fadeOut: Math.min(item.fadeOut || 0, duration / 2),
+  };
+}
+
 export function duplicateItems(p, ids) {
   let out = p;
   const created = [];
-  const all = linkedIds(p, ids);
+  const all = cohortIds(p, ids);
   // Bağlı grup birlikte, grubun sonundan itibaren kopyalanır
+  const keyOf = (it) => (it?.linkGroup ? `l:${it.linkGroup}` : it?.bundleId ? `b:${it.bundleId}` : null);
   const groupEnd = new Map();
   for (const id of all) {
     const it = p.items.find((i) => i.id === id);
-    if (it?.linkGroup) groupEnd.set(it.linkGroup, Math.max(groupEnd.get(it.linkGroup) || 0, itemEnd(it)));
+    const key = keyOf(it);
+    if (key) groupEnd.set(key, Math.max(groupEnd.get(key) || 0, itemEnd(it)));
   }
   const groupStart = new Map();
   for (const id of all) {
     const it = p.items.find((i) => i.id === id);
-    if (it?.linkGroup) groupStart.set(it.linkGroup, Math.min(groupStart.get(it.linkGroup) ?? Infinity, it.start));
+    const key = keyOf(it);
+    if (key) groupStart.set(key, Math.min(groupStart.get(key) ?? Infinity, it.start));
   }
   const copies = regroup(all.map((id) => p.items.find((i) => i.id === id)).filter(Boolean).map((it) => {
-    const shift = it.linkGroup ? groupEnd.get(it.linkGroup) - groupStart.get(it.linkGroup) : it.duration;
+    const key = keyOf(it);
+    const shift = key ? groupEnd.get(key) - groupStart.get(key) : it.duration;
     return { ...structuredClone(it), id: uid(), start: it.start + shift, _src: it.trackId };
   }));
   for (const c of copies) {
@@ -324,7 +384,7 @@ function applyRampOne(p, id, shape) {
 // Seçili videoları zaman çizelgesindeki vuruş zamanlarında böler.
 export function splitAtTimes(p, ids, times) {
   let out = p;
-  ids = linkedIds(p, ids);
+  ids = cohortIds(p, ids);
   for (const t of [...times].sort((a, b) => b - a)) {
     // Sondan başa böldüğümüz için sol parça özgün kimliği korur.
     const targets = out.items.filter((i) => ids.includes(i.id) && t > i.start + 0.05 && t < itemEnd(i) - 0.05);
@@ -500,7 +560,7 @@ function mergeIntervals(list) {
 }
 
 export function rippleDelete(p, ids) {
-  const del = new Set(linkedIds(p, ids).filter((id) => !trackLocked(p, p.items.find((i) => i.id === id)?.trackId)));
+  const del = new Set(cohortIds(p, ids).filter((id) => !trackLocked(p, p.items.find((i) => i.id === id)?.trackId)));
   const removed = p.items.filter((i) => del.has(i.id));
   if (!removed.length) return p;
   const byTrack = new Map();

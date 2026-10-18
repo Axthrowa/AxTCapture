@@ -21,6 +21,8 @@ const GROUPS = [
     ['G', 'Boşlukları kapat (seçili izler ya da tümü)'],
     ['Ctrl + C / X / V', 'Kopyala / kes / yapıştır (oynatma kafasına)'],
     ['Ctrl + D', 'Çoğalt'],
+    ['Ctrl + G', 'Seçilenleri grupla'],
+    ['Ctrl + Shift + G', 'Grubu çöz'],
     ['Ctrl + A', 'Tümünü seç'],
     ['Ctrl + Shift + V', 'Efektleri kopyala / yapıştır (renk, filtre, efekt, animasyon)'],
     ['Ctrl / Shift + tıklama', 'Çoklu seçim'],

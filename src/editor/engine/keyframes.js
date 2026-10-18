@@ -10,6 +10,7 @@ export const KF_PROPS = {
   scale: { label: 'Ölçek', get: (it) => it.transform?.scale ?? 1 },
   rotation: { label: 'Döndürme', get: (it) => it.transform?.rotation ?? 0 },
   opacity: { label: 'Opaklık', get: (it) => it.color?.opacity ?? 1 },
+  volume: { label: 'Ses düzeyi', get: (it) => it.volume ?? 1 },
 };
 
 export const EASES = [
@@ -56,6 +57,7 @@ function writeBase(item, prop, v) {
     return { effects: (item.effects || []).map((e) => (e.uid === uid ? { ...e, params: { ...(e.params || {}), [key]: v } } : e)) };
   }
   if (prop === 'opacity') return { color: { ...(item.color || {}), opacity: v } };
+  if (prop === 'volume') return { volume: Math.max(0, v) };
   return { transform: { ...(item.transform || {}), [prop]: v } };
 }
 
@@ -90,6 +92,7 @@ export function liveItem(item, local) {
   for (const k of ['x', 'y', 'scale', 'rotation']) if (hasKeyframes(item, k)) transform[k] = evalProp(item, k, local);
   const color = { ...(item.color || {}) };
   if (hasKeyframes(item, 'opacity')) color.opacity = Math.max(0, Math.min(1, evalProp(item, 'opacity', local)));
+  const volume = hasKeyframes(item, 'volume') ? Math.max(0, evalProp(item, 'volume', local)) : item.volume;
   let { effects } = item;
   const fxKeys = Object.keys(item.keyframes).filter((k) => isFxProp(k) && item.keyframes[k]?.length);
   if (fxKeys.length && effects?.length) {
@@ -102,7 +105,7 @@ export function liveItem(item, local) {
       return params === e.params ? e : { ...e, params };
     });
   }
-  return { ...item, transform, color, effects };
+  return { ...item, transform, color, effects, volume };
 }
 
 export function keyframeAt(item, prop, local) {

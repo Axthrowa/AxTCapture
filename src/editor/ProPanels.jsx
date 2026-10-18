@@ -8,7 +8,7 @@ import { detectBeats } from './engine/beats';
 import { analyzeFocus, trackRegion } from './engine/vision';
 import { writeFxTrack } from './engine/keyframes';
 import { loadPeaks, WAVE_RATE } from './assets';
-import { patchItem, applyRamp, splitAtTimes } from './actions';
+import { patchItem, applyRamp, splitAtTimes, trimSilencePatch, cohortIds } from './actions';
 import { sourceTime, itemEnd, ASPECTS } from './model';
 
 const btn = 'h-8 rounded-md bg-black/30 border border-white/10 hover:border-white/30 text-[11px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40';
@@ -132,6 +132,28 @@ export function AudioExtras({ item, commit, ctx }) {
       <Section title="Ses efektleri">
         <Toggle label="Gürültü azalt" value={!!fx.denoise} onChange={(v) => setFx({ denoise: v })} />
         <Toggle label="Sesi dengele (normalleştir)" value={!!fx.normalize} onChange={(v) => setFx({ normalize: v })} />
+        <Toggle label="LUFS hedefi" value={!!fx.lufs} onChange={(v) => setFx({ lufs: v ? (fx.lufs || -14) : 0 })} />
+        {!!fx.lufs && <Slider label="Hedef" value={fx.lufs} min={-24} max={-8} step={1} def={-14} suffix=" LUFS" onChange={(v) => setFx({ lufs: v }, 'lufs')} />}
+        <button
+          className={`${btn} w-full`}
+          disabled={!item.media?.path}
+          onClick={async () => {
+            try {
+              const peaks = await loadPeaks(item.media.path, item.stream || 0);
+              const patch = trimSilencePatch(item, peaks, WAVE_RATE);
+              if (!patch) { ctx.notify('Kırpılacak sessizlik yok.'); return; }
+              commit((p) => {
+                const ids = cohortIds(p, [item.id]);
+                return ids.reduce((acc, id) => patchItem(acc, id, id === item.id ? patch : { duration: patch.duration }), p);
+              });
+              ctx.notify('Sessiz baş ve son kırpıldı');
+            } catch (e) {
+              ctx.notify(String(e.message || e));
+            }
+          }}
+        >
+          Sessizliği kırp
+        </button>
         <Slider label="Bas" value={fx.bass || 0} min={-15} max={15} step={0.5} def={0} suffix=" dB" onChange={(v) => setFx({ bass: v }, 'b')} />
         <Slider label="Orta" value={fx.mid || 0} min={-15} max={15} step={0.5} def={0} suffix=" dB" onChange={(v) => setFx({ mid: v }, 'm')} />
         <Slider label="Tiz" value={fx.treble || 0} min={-15} max={15} step={0.5} def={0} suffix=" dB" onChange={(v) => setFx({ treble: v }, 't')} />

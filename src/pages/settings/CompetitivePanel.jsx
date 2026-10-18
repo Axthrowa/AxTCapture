@@ -126,6 +126,10 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
             );
           })}
           <p className="text-[11px] text-slate-500">CS2, Dota 2, LoL ve Rocket League gibi resmi maç verisi olan oyunlarda geçerli; diskte 12 GB'tan fazla boş yer gerekir. Oyun başına değiştirmek için: Oyun Ayarları → Maç yakalama.</p>
+          <label className="flex items-start gap-2 text-xs text-slate-300">
+            <input type="checkbox" className="mt-0.5" checked={opt.eventFallbackSession !== false} onChange={(e) => setOpt({ eventFallbackSession: e.target.checked })} />
+            <span>Olay kaynağı 3 dakika susarsa (maç vurgusu veya tüm maç) uzun kayda geç ve haber ver. Pencere algısı kaynak sayılmaz.</span>
+          </label>
         </div>
         <label className="flex items-start gap-2 text-xs text-slate-300">
           <input type="checkbox" className="mt-0.5" checked={opt.matchSummary !== false} onChange={(e) => setOpt({ matchSummary: e.target.checked })} />
