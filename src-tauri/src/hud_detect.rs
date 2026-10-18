@@ -121,7 +121,7 @@ fn kill_counter(frame: &[u8]) -> bool {
 /// Mavi asist yazısı, kırmızı sayacın yerinde mi?
 fn assist_mark(frame: &[u8]) -> bool {
     let (y0, y1) = COUNT_ROWS;
-    let (mut count, mut sum, mut min_x, mut max_x) = (0usize, 0usize, W, 0usize);
+    let (mut count, mut sum, mut min_x, mut max_x, mut min_y, mut max_y) = (0usize, 0usize, W, 0usize, y1, y0);
     for y in y0..y1 {
         for x in 0..W {
             let i = (y * W + x) * 3;
@@ -131,14 +131,19 @@ fn assist_mark(frame: &[u8]) -> bool {
                 sum += x;
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
             }
         }
     }
-    if count < 150 {
+    if count < 150 || max_x < min_x || max_y < min_y {
         return false;
     }
     let center = sum as f32 / count as f32;
-    (center - W as f32 / 2.0).abs() <= 40.0 && max_x - min_x <= 220
+    let span = (max_x - min_x + 1) * (max_y - min_y + 1);
+    // Dolu mavi düğme (lobi) yazı değildir; yazıda boşluk kalır.
+    let text = count * 100 / span <= 80;
+    text && (center - W as f32 / 2.0).abs() <= 40.0 && max_x - min_x <= 220
 }
 
 fn overlap(a: &[bool], b: &[bool]) -> f32 {
@@ -169,7 +174,8 @@ fn step(state: &mut HudState, frame: &[u8], now: Instant) -> Vec<HudEvent> {
     };
     // Sayaç yeni çıktıysa ya da sayaç ekrandayken yeni öldürme mesajı geldiyse: öldürme.
     let new_kill = counter && (!state.counter || new_message);
-    let new_assist = assist && (!state.assist || new_message) && !new_kill;
+    // Mavi yazı tek başına yetmez: lobi arayüzü de mavidir. Yeni öldürme mesajı da olmalı.
+    let new_assist = assist && new_message && !new_kill;
     if new_kill {
         let continues = state.last_kill.is_some_and(|t| now.duration_since(t).as_secs() <= STREAK_GAP);
         state.streak = if continues { state.streak + 1 } else { 1 };
@@ -337,6 +343,32 @@ mod tests {
         let events = step(&mut state, &frame, t);
         assert_eq!(events, vec![HudEvent { kind: "assist", title: "PUBG asist".into() }]);
         assert!(step(&mut state, &frame, t).is_empty());
+    }
+
+    #[test]
+    fn blue_without_message_is_not_an_assist() {
+        let mut state = HudState::default();
+        let t = Instant::now();
+        let mut frame = blank();
+        draw_assist(&mut frame);
+        assert!(step(&mut state, &frame, t).is_empty());
+        assert!(step(&mut state, &frame, t).is_empty());
+    }
+
+    #[test]
+    fn solid_blue_button_is_not_an_assist() {
+        let mut state = HudState::default();
+        let t = Instant::now();
+        let mut frame = blank();
+        draw_message(&mut frame, 140, 500);
+        for y in 28..42 {
+            for x in 270..370 {
+                let i = (y * W + x) * 3;
+                frame[i..i + 3].copy_from_slice(&[80, 160, 240]);
+            }
+        }
+        let events = step(&mut state, &frame, t);
+        assert!(events.iter().all(|e| e.kind != "assist"));
     }
 }
 

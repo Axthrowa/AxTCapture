@@ -477,6 +477,7 @@ pub(super) fn capture_worker(
                     let fired = Arc::clone(&fired);
                     let hud = Arc::clone(&hud);
                     let game_name = game.clone();
+                    let hud_assists = user.pubg_hud_assist;
                     thread::spawn(move || {
                         // Yerleşik HUD algılayıcısı (PUBG öldürme/yere yıkma).
                         if builtin {
@@ -484,6 +485,9 @@ pub(super) fn capture_worker(
                             let found = crate::hud_detect::scan_segment(&segment.path, &game_name, &mut state).unwrap_or_default();
                             drop(state);
                             for event in found {
+                                if event.kind == "assist" && !hud_assists {
+                                    continue;
+                                }
                                 crate::telemetry::report(GameEvent {
                                     subkind: if event.kind == "kill" { String::new() } else { event.kind.to_string() },
                                     game: game_name.clone(),
