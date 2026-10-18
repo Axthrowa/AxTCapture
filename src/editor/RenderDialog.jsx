@@ -9,6 +9,9 @@ import { editorApi } from './api';
 // Platform hazırları: çözünürlük, FPS, biçim, hedef boyut (MB)
 const PRESETS = [
   { id: 'custom', label: 'Özel' },
+  { id: 'youtube', label: 'YouTube 1080p', res: 1080, fps: 60, format: 'mp4', targetMb: 0, quality: 'high' },
+  { id: 'youtube4k', label: 'YouTube 4K', res: 2160, fps: 60, format: 'mp4', targetMb: 0, quality: 'max' },
+  { id: 'master', label: 'Ana kopya 4K', res: 2160, fps: 60, format: 'mp4', targetMb: 0, quality: 'max' },
   { id: 'tiktok', label: 'TikTok', res: 1080, fps: 60, format: 'mp4', targetMb: 0, portrait: true },
   { id: 'shorts', label: 'YouTube Shorts', res: 1080, fps: 60, format: 'mp4', targetMb: 0, portrait: true },
   { id: 'reels', label: 'Instagram Reels', res: 1080, fps: 30, format: 'mp4', targetMb: 0, portrait: true },
@@ -111,6 +114,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
                   if (pr.fps) setFps(pr.fps);
                   if (pr.format) setFormat(pr.format);
                   if (pr.targetMb !== undefined) setTargetMb(pr.targetMb);
+                  if (pr.quality) setQuality(pr.quality);
                 }}
                 className="w-full h-9 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none"
               >

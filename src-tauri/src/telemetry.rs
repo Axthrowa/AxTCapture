@@ -263,6 +263,8 @@ struct Cs2Track {
     r_assist: bool,
     r_died: bool,
     r_closed: bool,
+    /// Aynı pakette kill ile gelen asist bir sonraki boş karede bildirilir.
+    held_assist: bool,
     /// Maç sonu olayı gönderildi (skor ekranı bir kez kliplenir).
     ended: bool,
 }
@@ -369,6 +371,12 @@ impl Cs2Track {
             picked = Some(("assist", format!("Asist - {place}"), format!("{map} · raunt {round}"), 16));
         } else if health == 0 && self.health > 0 {
             picked = Some(("death", format!("Ölüm - {place}"), format!("{map} · raunt {round}"), 16));
+        }
+        if picked.is_none() && self.held_assist {
+            self.held_assist = false;
+            picked = Some(("assist", format!("Asist - {place}"), format!("{map} · raunt {round}"), 16));
+        } else if self.seen && assists > self.assists && !matches!(picked, Some(("assist", _, _, _))) {
+            self.held_assist = true;
         }
         if let (Some(allies), Some(enemies)) = (alive(payload, team, true), alive(payload, team, false)) {
             if phase == "live" && health > 0 && allies <= 1 && enemies >= 1 {
@@ -550,6 +558,8 @@ struct DotaTrack {
     deaths: u32,
     assists: u32,
     seen: bool,
+    /// Kill ile aynı pakette artan asist, bir sonraki boş karede bildirilir.
+    held_assist: bool,
     map: String,
 }
 
@@ -568,7 +578,7 @@ impl DotaTrack {
             .is_some_and(|items| items.values().any(|i| i.get("name").and_then(|n| n.as_str()) == Some("item_aegis")));
         let aegis_now = self.seen && has_aegis && !self.aegis;
         self.aegis = has_aegis;
-        let kind = if !self.seen {
+        let mut kind = if !self.seen {
             "heartbeat"
         } else if aegis_now {
             "objective"
@@ -581,6 +591,12 @@ impl DotaTrack {
         } else {
             "heartbeat"
         };
+        if kind == "heartbeat" && self.held_assist {
+            kind = "assist";
+            self.held_assist = false;
+        } else if self.seen && assists > self.assists && kind != "assist" {
+            self.held_assist = true;
+        }
         self.kills = kills;
         self.deaths = deaths;
         self.assists = assists;
@@ -958,6 +974,8 @@ mod tests {
         assert_eq!((spectated.kills, spectated.assists), (0, 0));
         assert_eq!(track.push(&cs2("me", 1, 0)).unwrap().kind, "kill");
         assert_eq!(track.push(&cs2("me", 1, 1)).unwrap().kind, "assist");
+        assert_eq!(track.push(&cs2("me", 2, 2)).unwrap().kind, "kill");
+        assert_eq!(track.push(&cs2("me", 2, 2)).unwrap().kind, "assist");
     }
 
     /// Bir GSI karesi: kim izleniyor, round evresi, skor ve kendi sayılarımız.

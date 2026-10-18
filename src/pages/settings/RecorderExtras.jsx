@@ -84,7 +84,7 @@ export function eventsFor(game) {
 }
 
 const MODES = [['', 'Varsayılan'], ['clips', 'Anlık tekrar (klip)'], ['session', 'Uzun kayıt (oyun açıkken)'], ['off', 'Bu oyunu kaydetme']];
-const LENGTHS = [[0, 'Varsayılan'], [15, '15 sn'], [30, '30 sn'], [60, '1 dk'], [120, '2 dk'], [300, '5 dk']];
+const LENGTHS = [[0, 'Varsayılan'], [15, '15 sn'], [30, '30 sn'], [60, '1 dk'], [120, '2 dk'], [300, '5 dk'], [600, '10 dk']];
 const RESOLUTIONS = [['', 'Varsayılan'], ['640x360', '360p'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['2560x1440', '1440p'], ['3840x2160', '2160p']];
 const FPS = [[0, 'Varsayılan'], [24, '24'], [30, '30'], [60, '60'], [120, '120'], [144, '144']];
 const GAME_HOTKEYS = ['F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'Alt+F8', 'Alt+F9', 'Alt+F10', 'Alt+F12', 'Ctrl+F8', 'Ctrl+F9', 'Ctrl+F10', 'Shift+F8', 'Shift+F9', 'Shift+F10', 'Alt+C', 'Alt+X', 'Alt+Z', 'Alt+S', 'Alt+B'];

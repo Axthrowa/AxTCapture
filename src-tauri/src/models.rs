@@ -589,6 +589,7 @@ impl UserSettings {
             "standard" => 28,
             "balanced" => 28,
             "high" => 26,
+            "uhd" => 23,
             _ => self.cq,
         }
     }
