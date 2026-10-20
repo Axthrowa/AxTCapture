@@ -18,6 +18,13 @@ pub(crate) fn send_to_recycle_bin(path: &str) {
     }
 }
 
+/// Önce geçici dosyaya yazar, sonra yerine taşır: yazma yarıda kesilirse eski dosya sağlam kalır.
+pub(super) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
 pub(super) fn ignored_file(root: &Path) -> PathBuf {
     root.join("ignored.json")
 }
@@ -28,7 +35,7 @@ pub(super) fn load_ignored(root: &Path) -> Vec<String> {
 
 pub(super) fn save_ignored(root: &Path, list: &[String]) {
     if let Ok(text) = serde_json::to_string_pretty(list) {
-        let _ = fs::write(ignored_file(root), text);
+        let _ = write_atomic(&ignored_file(root), &text);
     }
 }
 
@@ -60,7 +67,8 @@ pub(super) fn collect_videos(base: &Path, dir: &Path, depth: u32, out: &mut Vec<
     }
 }
 
-pub(super) fn new_id_unique() -> String {
+/// Zaman + sayaç: iki thread aynı milisaniyede klip kaydederse kimlik ve dosya adı çakışmasın.
+pub(super) fn new_id() -> String {
     use std::sync::atomic::AtomicU64;
     static SEQ: AtomicU64 = AtomicU64::new(0);
     format!("{}{:03}", Local::now().timestamp_millis(), SEQ.fetch_add(1, Ordering::Relaxed) % 1000)
@@ -143,10 +151,6 @@ pub(super) fn ffmpeg_available() -> bool {
     })
 }
 
-pub(super) fn new_id() -> String {
-    format!("{}", Local::now().timestamp_millis())
-}
-
 pub(super) fn clips_file(root: &Path) -> PathBuf {
     root.join("clips.json")
 }
@@ -179,7 +183,7 @@ pub(crate) fn load_settings() -> UserSettings {
 pub(super) fn save_settings_file(settings: &UserSettings) {
     if let Ok(text) = serde_json::to_string_pretty(settings) {
         let _ = fs::create_dir_all(default_output_dir());
-        let _ = fs::write(settings_path(), text);
+        let _ = write_atomic(&settings_path(), &text);
     }
 }
 
@@ -196,13 +200,13 @@ pub(super) fn load_matches(root: &Path) -> Vec<MatchRecord> {
 
 pub(super) fn save_matches(root: &Path, matches: &[MatchRecord]) {
     if let Ok(text) = serde_json::to_string_pretty(matches) {
-        let _ = fs::write(matches_file(root), text);
+        let _ = write_atomic(&matches_file(root), &text);
     }
 }
 
 pub(super) fn save_clips(root: &Path, clips: &[Clip]) {
     if let Ok(text) = serde_json::to_string_pretty(clips) {
-        let _ = fs::write(clips_file(root), text);
+        let _ = write_atomic(&clips_file(root), &text);
     }
 }
 

@@ -2,6 +2,7 @@
 //! FAZ K8: favoriler ve albümdeki klipler korunur, çok izli MKV'ler de sayılır, ayar açıksa
 //! dosyalar Geri Dönüşüm Kutusu'na gider; küçük resim de videoyla birlikte kaldırılır.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -40,30 +41,30 @@ struct Meta {
     protected: bool,
 }
 
-fn library(root: &Path) -> Vec<(String, Meta)> {
-    let Ok(raw) = fs::read_to_string(root.join("clips.json")) else { return Vec::new() };
-    let Ok(clips) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else { return Vec::new() };
-    clips
+/// Kütüphanedeki klipler. Dosya var ama okunamıyorsa `None`: hangi klibin korunduğu bilinmez.
+fn library(root: &Path) -> Option<HashMap<String, Meta>> {
+    let Ok(raw) = fs::read_to_string(root.join("clips.json")) else { return Some(HashMap::new()) };
+    let clips = serde_json::from_str::<Vec<serde_json::Value>>(&raw).ok()?;
+    let list = clips
         .iter()
         .filter_map(|clip| {
-            let path = clip.get("path")?.as_str()?.to_string();
+            let path = clip.get("path")?.as_str()?.to_lowercase();
             let session = clip.get("kind").and_then(|k| k.as_str()) == Some("session");
             let favorite = clip.get("favorite").and_then(|f| f.as_bool()).unwrap_or(false);
             let in_album = clip.get("albums").and_then(|a| a.as_array()).is_some_and(|a| !a.is_empty());
             Some((path, Meta { session, protected: favorite || in_album }))
         })
-        .collect()
+        .collect();
+    Some(list)
 }
 
 pub fn run(root: &Path, settings: &UserSettings) {
     if !settings.cleanup_enabled {
         return;
     }
-    let lib = library(root);
-    let meta = |path: &Path| {
-        let needle = path.to_string_lossy();
-        lib.iter().find(|(p, _)| p.eq_ignore_ascii_case(&needle)).map(|(_, m)| m)
-    };
+    // Bozuk kütüphanede favoriler korunamaz; hiçbir şey silinmez.
+    let Some(lib) = library(root) else { return };
+    let meta = |path: &Path| lib.get(&path.to_string_lossy().to_lowercase());
     let mut files = Vec::new();
     if let Ok(entries) = fs::read_dir(root.join("clips")) {
         for entry in entries.flatten() {
@@ -115,5 +116,26 @@ mod tests {
         assert_eq!(out, vec![PathBuf::from("old"), PathBuf::from("a")]);
         // sınır yok, yaş yok → hiçbir şey
         assert!(pick_deletions(files, 1000, 0, 0).is_empty());
+    }
+
+    #[test]
+    fn corrupt_library_deletes_nothing() {
+        let root = std::env::temp_dir().join(format!("axt-cleanup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("clips")).unwrap();
+        let video = root.join("clips").join("favori.mp4");
+        fs::write(&video, b"x").unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(90 * 86400);
+        fs::File::options().write(true).open(&video).unwrap().set_modified(old).unwrap();
+        let settings = UserSettings { cleanup_enabled: true, cleanup_days: 30, use_recycle_bin: false, only_delete_sessions: false, ..Default::default() };
+
+        fs::write(root.join("clips.json"), r#"[{"path": "yarım"#).unwrap();
+        run(&root, &settings);
+        assert!(video.exists(), "bozuk kütüphanede dosya silinmemeli");
+
+        fs::write(root.join("clips.json"), "[]").unwrap();
+        run(&root, &settings);
+        assert!(!video.exists(), "sağlam kütüphanede eski dosya silinmeli");
+        let _ = fs::remove_dir_all(&root);
     }
 }

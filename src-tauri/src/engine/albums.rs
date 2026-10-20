@@ -38,7 +38,7 @@ fn load(root: &Path) -> Vec<AlbumMeta> {
 
 fn save(root: &Path, list: &[AlbumMeta]) -> Result<(), String> {
     let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    fs::write(albums_file(root), text).map_err(|e| e.to_string())
+    super::store::write_atomic(&albums_file(root), &text).map_err(|e| e.to_string())
 }
 
 fn now() -> String {

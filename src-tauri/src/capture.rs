@@ -1307,16 +1307,26 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
     if let Some(parent) = output.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    // Parça başına bir ffprobe (1 saatlik oturumda 1800 tane); 8'erli paralel çalışır.
+    let ends: Vec<Option<f64>> = segments
+        .chunks(8)
+        .flat_map(|group| {
+            std::thread::scope(|s| {
+                let probes: Vec<_> = group.iter().map(|seg| s.spawn(|| video_end(&seg.path))).collect();
+                probes.into_iter().map(|p| p.join().ok().flatten()).collect::<Vec<_>>()
+            })
+        })
+        .collect();
     let list = output.with_extension("concat.txt");
     {
         let mut file = File::create(&list).map_err(|e| e.to_string())?;
-        for segment in segments {
+        for (segment, end) in segments.iter().zip(ends) {
             let normalized = segment.path.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
             writeln!(file, "file '{normalized}'").map_err(|e| e.to_string())?;
             // Concat bir sonraki parçayı bu parçanın süresi kadar kaydırır. Kapsayıcı süresi ses izleri
             // yüzünden görüntüden 20-40 ms uzun çıkar; o zaman her 2 sn'lik birleşimde 2-3 kare ve
             // bir ses paketi boşluğu açılıyordu (kliplerde düzenli takılma). Görüntünün gerçek süresi verilir.
-            if let Some(end) = video_end(&segment.path) {
+            if let Some(end) = end {
                 writeln!(file, "duration {end:.6}").map_err(|e| e.to_string())?;
             }
         }

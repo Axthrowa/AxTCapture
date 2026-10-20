@@ -30,7 +30,7 @@ pub(super) fn load_trash(root: &Path) -> Vec<TrashEntry> {
 
 fn save_trash(root: &Path, list: &[TrashEntry]) {
     if let Ok(text) = serde_json::to_string_pretty(list) {
-        let _ = fs::write(trash_file(root), text);
+        let _ = super::store::write_atomic(&trash_file(root), &text);
     }
 }
 

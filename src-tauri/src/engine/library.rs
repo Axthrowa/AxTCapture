@@ -652,7 +652,7 @@ impl Engine {
             if age < 20 {
                 continue;
             }
-            let id = format!("ext{}", new_id_unique());
+            let id = format!("ext{}", new_id());
             let duration = capture::probe_duration(&path).unwrap_or(0.0);
             let thumb = thumbs.join(format!("{id}.jpg"));
             let made = hidden_command("ffmpeg")
