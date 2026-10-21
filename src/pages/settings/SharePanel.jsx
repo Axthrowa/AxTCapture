@@ -110,7 +110,7 @@ export default function SharePanel({ opt, setOpt }) {
           </Row>
         </>
       )}
-      <Row title="Discord webhook" text="Klip görüntüleyicideki “Discord'a gönder” ve otomatik gönderim bu kanala yapılır (25 MB sınırı).">
+      <Row title="Discord webhook" text="Klip görüntüleyicideki “Discord'a gönder” ve otomatik gönderim bu kanala yapılır (sunucuya göre 10-25 MB sınırı).">
         <Input value={opt.discordWebhook} onChange={(discordWebhook) => setOpt({ discordWebhook })} placeholder="https://discord.com/api/webhooks/…" />
       </Row>
       <Row

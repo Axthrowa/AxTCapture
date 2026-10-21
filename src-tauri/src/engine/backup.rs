@@ -100,7 +100,7 @@ impl Engine {
         let mut albums = read_json(&root.join("albums.json")).as_array().cloned().unwrap_or_default();
         let added_albums = merge_by(&mut albums, bundle["albums"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), "name", true);
         if added_albums > 0 {
-            let _ = fs::write(root.join("albums.json"), serde_json::to_string_pretty(&albums).unwrap_or_default());
+            let _ = super::store::write_atomic(&root.join("albums.json"), &serde_json::to_string_pretty(&albums).unwrap_or_default());
         }
         // Maçlar
         let incoming: Vec<MatchRecord> = serde_json::from_value(bundle["matches"].clone()).unwrap_or_default();

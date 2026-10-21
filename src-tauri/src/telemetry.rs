@@ -213,6 +213,10 @@ fn read_request(mut stream: std::net::TcpStream) -> Result<(String, Vec<u8>), ()
         }
     }
     let header = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    // Oyunlar Origin göndermez; tarayıcı her siteler arası istekte gönderir. Web sayfaları sahte olay yollayamasın.
+    if header.lines().any(|line| line.to_ascii_lowercase().starts_with("origin:")) {
+        return Err(());
+    }
     let path = header
         .split_whitespace()
         .nth(1)
@@ -949,6 +953,21 @@ pub(crate) fn steam_libraries() -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gsi_rejects_browser_requests() {
+        let send = |extra: &str| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let request = format!("POST /gsi HTTP/1.1\r\nHost: x\r\n{extra}Content-Length: 2\r\n\r\n{{}}");
+            let client = std::thread::spawn(move || std::net::TcpStream::connect(addr).unwrap().write_all(request.as_bytes()).unwrap());
+            let (stream, _) = listener.accept().unwrap();
+            client.join().unwrap();
+            read_request(stream)
+        };
+        assert_eq!(send("").unwrap().1, b"{}");
+        assert!(send("Origin: https://kotu.example\r\n").is_err());
+    }
 
     fn cs2(player: &str, kills: u32, assists: u32) -> Value {
         json!({

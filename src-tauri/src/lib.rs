@@ -222,12 +222,18 @@ fn auto_edit(clip: &Clip) {
 static HEAVY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Klibi arka planda AV1'e çevirir; süre ve boyut doğrulanmazsa dosyaya dokunulmaz.
-fn transcode_later(path: String) {
+/// `compress_clip` kütüphanedeki boyutu, parmak izini ve "sıkıştırıldı" işaretini de günceller.
+fn transcode_later(id: String) {
     std::thread::spawn(move || {
         affinity::pin_background();
         let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
-        if compress::pick_encoder().0 == "av1" {
-            let _ = compress::recompress(std::path::Path::new(&path));
+        if compress::pick_encoder().0 != "av1" {
+            return;
+        }
+        if let Some(host) = HOST.get() {
+            if host.state::<Engine>().compress_clip(&id).is_ok() {
+                let _ = host.emit("library-changed", 0);
+            }
         }
     });
 }
@@ -240,28 +246,23 @@ enum Deferred {
     Av1(String),
 }
 
-/// Bir oyun açık mı? (Kare hızını düşürecek işler ertelenir.)
-fn playing() -> bool {
-    games::detect_game().is_some()
-}
-
 /// Oyun kapanınca ertelenen işleri yapar; arka plan döngüsünden çağrılır.
 fn run_deferred() {
-    if playing() {
+    if share::games_open() {
         return;
     }
     let jobs = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(|e| e.into_inner()));
     for job in jobs {
         match job {
             Deferred::AutoEdit(clip) => auto_edit(&clip),
-            Deferred::Av1(path) => transcode_later(path),
+            Deferred::Av1(id) => transcode_later(id),
         }
     }
 }
 
 fn finish_clip(engine: &Engine, clip: &Clip) {
     if clip.detail != "Otomatik düzenleme" {
-        if playing() {
+        if share::games_open() {
             DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::AutoEdit(clip.clone()));
         } else {
             auto_edit(clip);
@@ -269,7 +270,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     }
     // Puanlama klibin tamamını çözer; oyun açıkken yapılmaz (kare hızını düşürür). Oyun kapanınca
     // arka plan döngüsü puansız klipleri kendiliğinden ölçer.
-    if matches!(clip.kind.as_str(), "clip" | "trim") && games::detect_game().is_none() {
+    if matches!(clip.kind.as_str(), "clip" | "trim") && !share::games_open() {
         let id = clip.id.clone();
         std::thread::spawn(move || {
             affinity::pin_background();
@@ -282,10 +283,10 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     }
     let settings = engine.settings();
     if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
-        if playing() {
-            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(clip.path.clone()));
+        if share::games_open() {
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(clip.id.clone()));
         } else {
-            transcode_later(clip.path.clone());
+            transcode_later(clip.id.clone());
         }
     }
     share::queue_discord(&settings, &clip.path, &clip.title);
@@ -432,7 +433,11 @@ async fn attach_match_demos(app: tauri::AppHandle) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn pick_folder() -> Result<Option<String>, String> {
+async fn pick_folder() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(pick_folder_blocking).await.map_err(|e| e.to_string())?
+}
+
+fn pick_folder_blocking() -> Result<Option<String>, String> {
     let script = r#"
         [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
         Add-Type -AssemblyName System.Windows.Forms
@@ -911,8 +916,9 @@ fn toggle_favorite(state: State<Engine>, id: String) -> Result<Clip, String> {
 }
 
 #[tauri::command]
-fn export_edit(
-    state: State<Engine>,
+#[allow(clippy::too_many_arguments)]
+async fn export_edit(
+    app: tauri::AppHandle,
     id: String,
     start: f64,
     end: f64,
@@ -921,7 +927,10 @@ fn export_edit(
     zoom: f64,
     captions: Vec<models::Caption>,
 ) -> Result<Clip, String> {
-    state.export_edit(id, start, end, speed, vertical, zoom, captions)
+    // Yeniden kodlama saniyeler sürer: ana thread'de çalışırsa pencere donar.
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().export_edit(id, start, end, speed, vertical, zoom, captions))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1513,7 +1522,7 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     let engine = matches_app.state::<Engine>();
                     // Oyun kapandı: ertelenen özetler ve yeniden kodlamalar.
-                    if !playing() {
+                    if !share::games_open() {
                         run_deferred();
                         if engine.has_summaries() {
                             for clip in engine.build_summaries() {

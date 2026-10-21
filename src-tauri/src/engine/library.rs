@@ -164,6 +164,21 @@ impl Engine {
     }
 
     /// Süresi dolan paylaşımları depolamadan siler.
+    /// Kalıcı silinen klibin paylaşılmış kopyasını depolamadan da kaldırır (arka planda).
+    pub(super) fn drop_share(&self, clip: &Clip) {
+        if clip.share_key.is_empty() {
+            return;
+        }
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let key = clip.share_key.clone();
+        thread::spawn(move || {
+            let _ = crate::cloud::s3_delete(&settings, &key);
+            for companion in crate::cloud::companion_keys(&key) {
+                let _ = crate::cloud::s3_delete(&settings, &companion);
+            }
+        });
+    }
+
     pub fn expire_shares(&self) -> usize {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let now = chrono::Utc::now();
@@ -254,9 +269,7 @@ impl Engine {
         }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let new_clip_id = new_id();
-        let output = PathBuf::from(&settings.output_dir)
-            .join("clips")
-            .join(format!("{new_clip_id}.mp4"));
+        let output = clips_dir(&settings, &self.output_root()).join(format!("{new_clip_id}.mp4"));
     let status = hidden_command("ffmpeg")
         .args([
             "-y",
@@ -333,6 +346,7 @@ impl Engine {
                     ignored.push(clip.path.clone());
                 }
                 save_ignored(&root, &ignored);
+                self.drop_share(&clip);
                 let _ = fs::remove_file(&clip.thumbnail_path);
                 save_clips(&root, &clips);
                 return Ok(());
@@ -346,6 +360,7 @@ impl Engine {
                 save_clips(&self.output_root(), &clips);
                 return Ok(());
             }
+            self.drop_share(&clip);
             if recycle {
                 let path = clip.path.clone();
                 thread::spawn(move || send_to_recycle_bin(&path));
@@ -411,18 +426,8 @@ impl Engine {
             .filter(|c| chrono::DateTime::parse_from_rfc3339(&c.created_at).is_ok_and(|t| t < cutoff))
             .find(|c| Path::new(&c.path).exists())
             .cloned()?;
-        let result = crate::compress::recompress(Path::new(&candidate.path));
-        let root = self.output_root();
-        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
-        let stored = clips.iter_mut().find(|c| c.id == candidate.id)?;
-        // Başarısız olsa da işaretle: aynı dosya her gece yeniden denenmesin.
-        stored.compressed = true;
-        if result.is_ok() {
-            stored.size_bytes = fs::metadata(&stored.path).map(|m| m.len()).unwrap_or(stored.size_bytes);
-            stored.fingerprint = super::relink::fingerprint(Path::new(&stored.path)).unwrap_or_default();
-        }
-        save_clips(&root, &clips);
-        result.ok().map(|saved| (candidate.title, saved))
+        // Başarısız olsa da işaretlenir (compress_clip): aynı dosya her gece yeniden denenmesin.
+        self.compress_clip(&candidate.id).ok().map(|saved| (candidate.title, saved))
     }
 
     /// Toplu sıkıştırma adayları: (kimlik, başlık, boyut). Sıkıştırılmamış, bu bilgisayardaki videolar.

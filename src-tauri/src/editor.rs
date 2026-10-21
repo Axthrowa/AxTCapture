@@ -238,7 +238,7 @@ pub async fn editor_render_begin(app: AppHandle, spec: RenderSpec) -> Result<Str
 }
 
 #[tauri::command]
-pub fn editor_render_chunk(request: Request<'_>) -> Result<(), String> {
+pub async fn editor_render_chunk(request: Request<'_>) -> Result<(), String> {
     let token = header(&request, "x-token").ok_or("Oturum anahtarı yok.")?;
     let data = raw_body(&request)?;
     let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());

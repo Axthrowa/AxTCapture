@@ -66,7 +66,12 @@ pub fn run(root: &Path, settings: &UserSettings) {
     let Some(lib) = library(root) else { return };
     let meta = |path: &Path| lib.get(&path.to_string_lossy().to_lowercase());
     let mut files = Vec::new();
-    if let Ok(entries) = fs::read_dir(root.join("clips")) {
+    // Yer azalınca klipler yedek klasöre yazılır; sınır ikisini birlikte kapsar.
+    let mut dirs = vec![root.join("clips")];
+    if !settings.fallback_dir.trim().is_empty() {
+        dirs.push(PathBuf::from(settings.fallback_dir.trim()).join("clips"));
+    }
+    for entries in dirs.iter().filter_map(|dir| fs::read_dir(dir).ok()) {
         for entry in entries.flatten() {
             let path = entry.path();
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -127,7 +132,19 @@ mod tests {
         fs::write(&video, b"x").unwrap();
         let old = SystemTime::now() - std::time::Duration::from_secs(90 * 86400);
         fs::File::options().write(true).open(&video).unwrap().set_modified(old).unwrap();
-        let settings = UserSettings { cleanup_enabled: true, cleanup_days: 30, use_recycle_bin: false, only_delete_sessions: false, ..Default::default() };
+        let spare = root.join("yedek");
+        fs::create_dir_all(spare.join("clips")).unwrap();
+        let spare_video = spare.join("clips").join("eski.mp4");
+        fs::write(&spare_video, b"x").unwrap();
+        fs::File::options().write(true).open(&spare_video).unwrap().set_modified(old).unwrap();
+        let settings = UserSettings {
+            cleanup_enabled: true,
+            cleanup_days: 30,
+            use_recycle_bin: false,
+            only_delete_sessions: false,
+            fallback_dir: spare.to_string_lossy().to_string(),
+            ..Default::default()
+        };
 
         fs::write(root.join("clips.json"), r#"[{"path": "yarım"#).unwrap();
         run(&root, &settings);
@@ -136,6 +153,7 @@ mod tests {
         fs::write(root.join("clips.json"), "[]").unwrap();
         run(&root, &settings);
         assert!(!video.exists(), "sağlam kütüphanede eski dosya silinmeli");
+        assert!(!spare_video.exists(), "yedek klasördeki eski dosya da silinmeli");
         let _ = fs::remove_dir_all(&root);
     }
 }

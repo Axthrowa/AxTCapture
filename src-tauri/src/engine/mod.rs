@@ -508,9 +508,7 @@ impl Engine {
         }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let new_id = new_id();
-        let output = PathBuf::from(&settings.output_dir)
-            .join("clips")
-            .join(format!("{new_id}.mp4"));
+        let output = clips_dir(&settings, &self.output_root()).join(format!("{new_id}.mp4"));
         let _ = fs::create_dir_all(output.parent().unwrap());
         let mut filters = Vec::new();
         if (speed - 1.0).abs() > 0.01 {
@@ -549,7 +547,13 @@ impl Engine {
             // Tüm ses izleri (oyun / Discord / mikrofon) korunur
             command.args(["-map", "0", "-c", "copy"]);
         } else {
-            command.args(["-vf", &filters.join(","), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-an"]);
+            command.args(["-map", "0:v:0", "-map", "0:a?", "-vf", &filters.join(","), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]);
+            // Ses de aynı hızda çalınır; hız değişmediyse olduğu gibi kopyalanır.
+            if (speed - 1.0).abs() > 0.01 {
+                command.args(["-af", &atempo_chain(speed), "-c:a", "aac"]);
+            } else {
+                command.args(["-c:a", "copy"]);
+            }
         }
         let status = command.arg(&output).status().map_err(|e| e.to_string())?;
         if !status.success() || !output.exists() {
@@ -1113,6 +1117,32 @@ fn after_save(settings: &UserSettings, clip: &Clip) {
         if let Some(dest) = Path::new(&clip.path).file_name().map(|name| dest_dir.join(name)) {
             let _ = fs::copy(&clip.path, dest);
         }
+    }
+}
+
+/// ffmpeg `atempo` tek adımda 0.5-2 arası çalışır; 0.25x gibi hızlar zincirlenir (0.5 × 0.5).
+fn atempo_chain(speed: f64) -> String {
+    let mut left = speed.clamp(0.0625, 16.0);
+    let mut steps = Vec::new();
+    while left < 0.5 {
+        steps.push("atempo=0.5".to_string());
+        left /= 0.5;
+    }
+    while left > 2.0 {
+        steps.push("atempo=2.0".to_string());
+        left /= 2.0;
+    }
+    steps.push(format!("atempo={left:.4}"));
+    steps.join(",")
+}
+
+#[cfg(test)]
+mod atempo_tests {
+    #[test]
+    fn chains_slow_and_fast_speeds() {
+        assert_eq!(super::atempo_chain(0.25), "atempo=0.5,atempo=0.5000");
+        assert_eq!(super::atempo_chain(1.5), "atempo=1.5000");
+        assert_eq!(super::atempo_chain(4.0), "atempo=2.0,atempo=2.0000");
     }
 }
 
