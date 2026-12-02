@@ -203,7 +203,9 @@ impl Engine {
         }
     }
 
-    pub fn save_settings(&self, next: UserSettings) -> Result<UserSettings, String> {
+    pub fn save_settings(&self, mut next: UserSettings) -> Result<UserSettings, String> {
+        // Eski yedekten geri yüklenen ayarlar düz sır içerebilir.
+        crate::cloud::migrate_secrets(&mut next, crate::cloud::store_secret);
         let root = PathBuf::from(&next.output_dir);
         fs::create_dir_all(root.join("clips")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("buffer")).map_err(|e| e.to_string())?;
@@ -1061,7 +1063,7 @@ fn store_clip(settings: &Mutex<UserSettings>, clips: &Mutex<Vec<Clip>>, root: &P
             clip.people_suggested = crate::people::suggest(
                 &clip.game,
                 crate::people::unix_of(&clip.created_at),
-                &settings.steam_api_key,
+                &crate::cloud::secret_or(crate::cloud::STEAM_API_KEY, &settings.steam_api_key),
                 true,
             );
         }

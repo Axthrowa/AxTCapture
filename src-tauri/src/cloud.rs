@@ -51,6 +51,41 @@ pub fn has_secret(name: &str) -> bool {
     !secret(name).is_empty()
 }
 
+/// FAZ G3 · Eskiden `settings.json`'da düz duran sırların keyring adları.
+pub const DISCORD_WEBHOOK: &str = "discord-webhook";
+pub const NIM_API_KEY: &str = "nim-api-key";
+pub const STEAM_API_KEY: &str = "steam-api-key";
+
+/// Keyring'deki değer; yoksa ayardaki değer (keyring'e yazılamadığı için bellekte kalmış olabilir).
+pub fn secret_or(name: &str, fallback: &str) -> String {
+    let value = secret(name);
+    if value.is_empty() { fallback.trim().to_string() } else { value }
+}
+
+/// Ayarlardaki düz sırları keyring'e taşır; taşınan alan boşaltılır. Dosya yeniden yazılmalıysa `true`.
+/// Keyring'e yazılamayan değer bellekte kalır (alanlar zaten diske/ön yüze yazılmaz).
+pub fn migrate_secrets(settings: &mut UserSettings, store: impl Fn(&str, &str) -> Result<(), String>) -> bool {
+    let mut moved = false;
+    for (name, field) in [
+        (DISCORD_WEBHOOK, &mut settings.discord_webhook),
+        (NIM_API_KEY, &mut settings.nim_api_key),
+        (STEAM_API_KEY, &mut settings.steam_api_key),
+    ] {
+        let value = field.trim().to_string();
+        if value.is_empty() {
+            continue;
+        }
+        match store(name, &value) {
+            Ok(()) => {
+                field.clear();
+                moved = true;
+            }
+            Err(e) => eprintln!("[secrets] {name} keyring'e yazılamadı: {e}"),
+        }
+    }
+    moved
+}
+
 /// Klibi ayarlardaki hedefe yükler.
 pub fn upload(settings: &UserSettings, path: &Path, privacy: &str, expiry_days: u32) -> Result<Uploaded, String> {
     let expires_at = if expiry_days > 0 {
@@ -461,6 +496,39 @@ pub fn copy_file_to_clipboard(path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    /// G3: düz sırlar keyring'e taşınır, dosyaya ve ön yüze (serileştirme) hiç yazılmaz.
+    #[test]
+    fn plain_secrets_move_to_keyring_and_never_serialize() {
+        // Eski dosya: tüm ayarlar + düz sırlar.
+        let mut raw = serde_json::to_value(UserSettings::default()).unwrap();
+        let map = raw.as_object_mut().unwrap();
+        map.insert("discordWebhook".into(), "https://discord.com/api/webhooks/1/x".into());
+        map.insert("nimApiKey".into(), "nvapi-1".into());
+        map.insert("steamApiKey".into(), " ABC ".into());
+        let old = raw.to_string();
+        let mut s: UserSettings = serde_json::from_str(&old).unwrap();
+        assert_eq!(s.discord_webhook, "https://discord.com/api/webhooks/1/x");
+        let stored = std::cell::RefCell::new(Vec::new());
+        assert!(migrate_secrets(&mut s, |n, v| {
+            stored.borrow_mut().push((n.to_string(), v.to_string()));
+            Ok(())
+        }));
+        assert_eq!(stored.borrow().len(), 3);
+        assert!(stored.borrow().contains(&(STEAM_API_KEY.to_string(), "ABC".to_string())));
+        assert!(s.discord_webhook.is_empty() && s.nim_api_key.is_empty() && s.steam_api_key.is_empty());
+        // İkinci açılış: taşınacak bir şey yok, dosya yeniden yazılmaz.
+        assert!(!migrate_secrets(&mut s, |_, _| Ok(())));
+
+        // Keyring'e yazılamazsa değer bellekte kalır ama yine de serileştirilmez.
+        let mut s: UserSettings = serde_json::from_str(&old).unwrap();
+        assert!(!migrate_secrets(&mut s, |_, _| Err("yok".into())));
+        assert_eq!(s.nim_api_key, "nvapi-1");
+        let text = serde_json::to_string(&s).unwrap();
+        for key in ["discordWebhook", "nimApiKey", "steamApiKey", "nvapi-1", "webhooks"] {
+            assert!(!text.contains(key), "{key} serileştirilmemeli");
+        }
+    }
 
     fn example() -> (Credentials<'static>, DateTime<Utc>) {
         (

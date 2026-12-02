@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::models::UserSettings;
 
 pub fn queue_discord(settings: &UserSettings, path: &str, title: &str) {
-    let hook = settings.discord_webhook.trim().to_string();
+    let hook = crate::cloud::secret_or(crate::cloud::DISCORD_WEBHOOK, &settings.discord_webhook);
     if hook.is_empty() {
         return;
     }
@@ -32,7 +32,7 @@ pub fn queue_discord(settings: &UserSettings, path: &str, title: &str) {
 
 /// Kullanıcı isteğiyle hemen gönder (Discord webhook dosya sınırı: 8 MB, Nitro olmayan sunucular).
 pub fn send_discord_now(settings: &UserSettings, path: &str, title: &str) -> Result<(), String> {
-    let hook = settings.discord_webhook.trim();
+    let hook = crate::cloud::secret_or(crate::cloud::DISCORD_WEBHOOK, &settings.discord_webhook);
     if hook.is_empty() {
         return Err("Discord webhook adresi ayarlanmadı.".into());
     }

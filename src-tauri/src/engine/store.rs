@@ -170,10 +170,15 @@ pub(super) fn settings_path() -> PathBuf {
 }
 
 pub(crate) fn load_settings() -> UserSettings {
-    fs::read_to_string(settings_path())
+    let mut settings = fs::read_to_string(settings_path())
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(UserSettings::default)
+        .unwrap_or_default();
+    // FAZ G3 · Eski dosyadaki düz sırlar keyring'e taşınır ve dosyadan silinir.
+    if crate::cloud::migrate_secrets(&mut settings, crate::cloud::store_secret) {
+        save_settings_file(&settings);
+    }
+    settings
 }
 
 pub(super) fn save_settings_file(settings: &UserSettings) {

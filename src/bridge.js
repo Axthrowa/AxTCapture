@@ -98,9 +98,7 @@ function electronConfig(settings = {}) {
       // (Önceden yayıncı modu açıkken "kapalı" gösterilip öyle kaydediliyordu: bildirimler kalıcı kapanıyordu.)
       notifyClips: settings.notifyOnClip !== false,
       mutedGames: settings.mutedGames || [],
-      discordWebhook: settings.discordWebhook || "",
       autoTagFriends: settings.autoTagFriends !== false,
-      steamApiKey: settings.steamApiKey || "",
       ...Object.fromEntries(PASSTHROUGH.filter((k) => settings[k] !== undefined).map((k) => [k, settings[k]])),
       clipHotkeys: Array.isArray(settings.clipHotkeys) ? settings.clipHotkeys : [],
       gameSwitchHotkey: settings.gameSwitchHotkey || "",
@@ -332,9 +330,7 @@ async function handle(url, init) {
         markHotkey: options.markHotkey || "F10",
         notifyOnClip: options.notifyClips !== false,
         mutedGames: Array.isArray(options.mutedGames) ? options.mutedGames : settings.mutedGames || [],
-        discordWebhook: options.discordWebhook ?? settings.discordWebhook ?? "",
         autoTagFriends: options.autoTagFriends !== false,
-        steamApiKey: options.steamApiKey ?? settings.steamApiKey ?? "",
         clipHotkeys: Array.isArray(options.clipHotkeys)
           ? options.clipHotkeys
               .filter((h) => h && h.hotkey)
