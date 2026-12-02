@@ -23,13 +23,11 @@ pub(super) fn ignored_file(root: &Path) -> PathBuf {
 }
 
 pub(super) fn load_ignored(root: &Path) -> Vec<String> {
-    fs::read_to_string(ignored_file(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    fs_atomic::read_json_or_recover(&ignored_file(root))
 }
 
 pub(super) fn save_ignored(root: &Path, list: &[String]) {
-    if let Ok(text) = serde_json::to_string_pretty(list) {
-        let _ = fs::write(ignored_file(root), text);
-    }
+    let _ = fs_atomic::write_json(&ignored_file(root), list);
 }
 
 /// Bağlı klasörde videoları bulur (3 seviye). Alt klasör adı oyun adı sayılır (ShadowPlay düzeni).
@@ -152,11 +150,7 @@ pub(super) fn clips_file(root: &Path) -> PathBuf {
 }
 
 pub(super) fn load_clips(root: &Path) -> Vec<Clip> {
-    let path = clips_file(root);
-    let mut clips: Vec<Clip> = fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let mut clips: Vec<Clip> = fs_atomic::read_json_or_recover(&clips_file(root));
     for clip in &mut clips {
         if clip.size_bytes == 0 {
             clip.size_bytes = fs::metadata(&clip.path).map(|m| m.len()).unwrap_or(0);
@@ -170,17 +164,11 @@ pub(super) fn settings_path() -> PathBuf {
 }
 
 pub(crate) fn load_settings() -> UserSettings {
-    fs::read_to_string(settings_path())
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(UserSettings::default)
+    fs_atomic::read_json_or_recover(&settings_path())
 }
 
-pub(super) fn save_settings_file(settings: &UserSettings) {
-    if let Ok(text) = serde_json::to_string_pretty(settings) {
-        let _ = fs::create_dir_all(default_output_dir());
-        let _ = fs::write(settings_path(), text);
-    }
+pub(super) fn save_settings_file(settings: &UserSettings) -> Result<(), String> {
+    fs_atomic::write_json(&settings_path(), settings)
 }
 
 pub(super) fn matches_file(root: &Path) -> PathBuf {
@@ -188,22 +176,15 @@ pub(super) fn matches_file(root: &Path) -> PathBuf {
 }
 
 pub(super) fn load_matches(root: &Path) -> Vec<MatchRecord> {
-    fs::read_to_string(matches_file(root))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    fs_atomic::read_json_or_recover(&matches_file(root))
 }
 
 pub(super) fn save_matches(root: &Path, matches: &[MatchRecord]) {
-    if let Ok(text) = serde_json::to_string_pretty(matches) {
-        let _ = fs::write(matches_file(root), text);
-    }
+    let _ = fs_atomic::write_json(&matches_file(root), matches);
 }
 
 pub(super) fn save_clips(root: &Path, clips: &[Clip]) {
-    if let Ok(text) = serde_json::to_string_pretty(clips) {
-        let _ = fs::write(clips_file(root), text);
-    }
+    let _ = fs_atomic::write_json(&clips_file(root), clips);
 }
 
 pub(super) fn clear_dir(dir: &Path) {

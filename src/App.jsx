@@ -101,6 +101,17 @@ export default function App() {
           fetch('/api/session/status').then(r => r.json())
         ]);
         if (statusRes.status) setStatus(statusRes.status);
+        // FAZ S1 · Bozuk kayıt dosyası: kurtarıldıysa bildir; kurtarılamadıysa üzerine yazmak için onay iste.
+        for (const note of statusRes.storage || []) {
+          if (note.kind !== 'blocked') { showNotification(note.message); continue; }
+          if (window.confirm(`${note.message}
+
+Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
+            desktop.storageAllowOverwrite(note.file)
+              .then(() => showNotification('Kayıt dosyası sıfırlandı; bozuk kopya saklandı.'))
+              .catch((err) => showNotification(String(err)));
+          }
+        }
         setIsSessionRecording(sessionRes.isRecording || false);
       } catch (e) {
         // sessiz: bir sonraki turda tekrar dener

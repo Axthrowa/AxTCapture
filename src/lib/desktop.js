@@ -19,6 +19,7 @@ export const desktop = {
   backupRestore: (withSettings = false) => call('backup_restore', { withSettings }),
   relinkMissing: (folder) => call('relink_missing', { folder }),
   syncLibrary: () => call('sync_library'),
+  storageAllowOverwrite: (file) => call('storage_allow_overwrite', { file }),
   pickFolder: () => call('pick_folder'),
   supercut: (matchId, kinds, pre, post) => call('supercut', { matchId, kinds, pre, post }),
   splitSession: (id) => call('split_session', { id }),

@@ -1177,6 +1177,8 @@ pub struct AppSnapshot {
     /// Dosyası diskte bulunmayan kliplerin kimlikleri (silinmiş/taşınmış; kütüphanede uyarı gösterilir).
     #[serde(default)]
     pub missing: Vec<String>,
+    /// FAZ S1 · Kurtarılan ya da kilitlenen kayıt dosyaları; yalnızca `status` yoklaması doldurur.
+    pub storage: Vec<crate::engine::fs_atomic::StorageNotice>,
 }
 
 #[cfg(test)]

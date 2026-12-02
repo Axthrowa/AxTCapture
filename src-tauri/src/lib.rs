@@ -60,6 +60,12 @@ fn status(state: State<Engine>) -> AppSnapshot {
     state.status()
 }
 
+/// FAZ S1 · Okunamayan kayıt dosyasının üzerine yazılmasına kullanıcı onay verdi.
+#[tauri::command]
+fn storage_allow_overwrite(file: String) -> Result<(), String> {
+    engine::fs_atomic::allow_overwrite(&file)
+}
+
 /// Klasörden silinen dosyaları kütüphaneden düşer (pencere öne gelince arayüz çağırır).
 #[tauri::command]
 async fn sync_library(app: tauri::AppHandle) -> bool {
@@ -1802,6 +1808,7 @@ pub fn run() {
             backup_restore,
             relink_missing,
             status,
+            storage_allow_overwrite,
             sync_library,
             supercut,
             split_session,

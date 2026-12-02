@@ -33,12 +33,11 @@ fn albums_file(root: &Path) -> PathBuf {
 }
 
 fn load(root: &Path) -> Vec<AlbumMeta> {
-    fs::read_to_string(albums_file(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    super::fs_atomic::read_json_or_recover(&albums_file(root))
 }
 
 fn save(root: &Path, list: &[AlbumMeta]) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    fs::write(albums_file(root), text).map_err(|e| e.to_string())
+    super::fs_atomic::write_json(&albums_file(root), list)
 }
 
 fn now() -> String {
