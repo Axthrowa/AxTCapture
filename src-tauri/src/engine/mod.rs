@@ -211,6 +211,7 @@ impl Engine {
         crate::games::set_extra(&next.extra_games);
         crate::warthunder::set_name(&next.war_thunder_name);
         crate::minecraft::set_name(&next.minecraft_name);
+        crate::asset_scope::allow_settings(&next);
         let previous = std::mem::replace(&mut *self.settings.lock().unwrap_or_else(|e| e.into_inner()), next.clone());
         save_settings_file(&next);
         // FAZ K1 · "Klip almayı aç" ana anahtarı: kapatılınca tampon durur (sürmekte olan uzun kayda dokunulmaz).
