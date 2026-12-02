@@ -1185,6 +1185,7 @@ mod live_tests {
 
         fs::remove_file(dir.join("silinen.mp4")).unwrap();
         fs::rename(dir.join("adi-degisen.mp4"), dir.join("yeni-ad.mp4")).unwrap();
+        engine.force_full_sync();
         engine.sync_library(false);
         assert_eq!(engine.clips.lock().unwrap().len(), 4, "ilk turda yalnızca şüpheli sayılır");
         assert!(engine.sync_library(false));
