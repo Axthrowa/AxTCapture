@@ -5,7 +5,7 @@ Tauri + Rust + React/Vite oyun klip aracı — Medal benzeri, her zaman açık a
 ## Nasıl çalışır
 
 - Uygulama açılınca **anlık tekrar** kendiliğinden başlar (üst çubuktaki yeşil `sn` göstergesi). Elle kapatılırsa oyun algılansa da kendiliğinden açılmaz.
-- Görüntü **Windows Graphics Capture** ile doğrudan GPU'dan alınır (ffmpeg `gfxcapture`), ölçekleme de GPU'da yapılır ve kare CPU'ya kopyalanmadan **NVENC / AMF** kodlayıcıya gider. Kodlayıcı açılamazsa otomatik olarak yazılım (x264) kodlayıcıya geçilir.
+- Görüntü **Windows Graphics Capture** ile doğrudan GPU'dan alınır (ffmpeg `gfxcapture`), ölçekleme de GPU'da yapılır ve kare CPU'ya kopyalanmadan **NVENC / AMF** kodlayıcıya gider. Kodlayıcı açılamazsa otomatik olarak yazılım kodlayıcıya geçilir (Windows'un H.264 kodlayıcısı `h264_mf`; kendi FFmpeg'inde libx264 varsa o).
 - Tek bir ffmpeg süreci 2 sn'lik mkv segmentleri yazar; klip almak segmentleri **yeniden kodlamadan** birleştirir (birkaç saniyede hazır).
 - Ses **WASAPI** ile alınır ve canlı olarak aynı ffmpeg sürecine aktarılır: oyunun kendi sesi (süreç bazlı), Discord, masaüstü ve mikrofon. İlk ses parçası hep karışıktır; "ayrı parçalar" açıksa her kaynak ayrıca eklenir.
 - **Tam oturum kaydı** tamponla birlikte çalışır: oturum sürerken de klip alınabilir, yer imleri oturuma işlenir.
@@ -64,7 +64,7 @@ powershell -File scripts\release.ps1 -BaseUrl "https://<dosyaların yükleneceğ
 
 Kısayollar (Ayarlar → Capture Hotkeys, `Alt+F10` gibi birleşimler de olur): F7 ekran görüntüsü, F8 klip, F9 oturum kaydı, F10 yer imi, Ctrl+F8 klip + link, Alt+X oyun içi kaplama.
 
-`ffmpeg` ve `ffprobe` PATH üzerinde olmalıdır (ffmpeg 8 veya üstü; `gfxcapture` filtresi gerekir). Kayıtlar varsayılan olarak `Videolar\AxTCapture` altına gider. Pencere kapatılınca uygulama tepside kalır.
+FFmpeg kurulumla gelir: sabit sürüm LGPL derlemesi (8.1, NVENC/AMF/QSV açık, libx264 yok) `<kurulum>\ffmpeg\` altına girer. Paketlemeden önce `scripts\fetch-ffmpeg.ps1` onu SHA-256 denetimiyle `src-tauri\binaries\ffmpeg\` altına indirir (`paketle.bat`, `release.ps1` ve `release.yml` bunu kendisi çağırır; derleme `--config src-tauri\tauri.ffmpeg.json` ile yapılır). Ayarlar → Depolama → "FFmpeg klasörü" ile kendi derlemen kullanılabilir; sıra: bu klasör → paketli → PATH. Geliştirme modunda (`npm run desktop`) PATH'teki ffmpeg 8+ kullanılır. Açılışta ffmpeg ya da `gfxcapture` bulunamazsa uygulama üstte uyarı gösterir. Kayıtlar varsayılan olarak `Videolar\AxTCapture` altına gider. Pencere kapatılınca uygulama tepside kalır.
 
 ## Test
 

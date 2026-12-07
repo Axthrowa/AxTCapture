@@ -340,6 +340,19 @@ export default function App() {
         <Rail activeTab={activeTab} onSelectTab={goTab} onStorage={() => setFreeUp(true)} />
 
         <main className="flex-1 overflow-y-auto bg-[#111113] relative pb-8 rounded-tl-xl">
+          {status?.ffmpeg && (!status.ffmpeg.version || !status.ffmpeg.gfxcapture) && (
+            <div className="sticky top-0 z-50 m-4 flex items-start gap-3 rounded-xl border border-red-500/40 bg-red-950/80 p-4 text-sm text-red-100 shadow-2xl">
+              <div className="min-w-0 flex-1">
+                <div className="font-bold">{status.ffmpeg.version ? 'FFmpeg oyun yakalamayı desteklemiyor' : 'FFmpeg bulunamadı'}</div>
+                <div className="mt-1 text-xs text-red-200/80">
+                  {status.ffmpeg.version
+                    ? `Kullanılan FFmpeg (${status.ffmpeg.path}) "gfxcapture" filtresi içermiyor; kayıt ve klip alınamaz. FFmpeg 8 veya üstü gerekir.`
+                    : "Kayıt, klip ve düzenleme FFmpeg olmadan çalışmaz. Uygulamayı yeniden kurmak paketli FFmpeg'i geri getirir; kendi FFmpeg'ini kullanıyorsan klasörünü ayarlardan seç."}
+                </div>
+              </div>
+              <button onClick={() => goTab('settings')} className="shrink-0 rounded-lg bg-red-500/30 px-3 py-1.5 text-xs font-bold hover:bg-red-500/50">Ayarlar</button>
+            </div>
+          )}
           {status?.message && (
             <div className="fixed bottom-0 left-14 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-white/5 bg-[#0c0c0d]/95 text-[11px] text-white/45 font-mono truncate">
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.mode === 'session' ? 'bg-red-400 animate-pulse' : status.isActive ? 'bg-lime-400' : 'bg-white/20'}`} />
