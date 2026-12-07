@@ -21,6 +21,14 @@ $root = Split-Path -Parent $PSScriptRoot
 $conf = Get-Content (Join-Path $root "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json
 $version = $conf.version
 if (-not (Test-Path $KeyPath)) { throw "İmza anahtarı bulunamadı: $KeyPath" }
+if (-not $Notes) {
+    # Notlar verilmediyse docs\SURUM_x.y.z.md, yoksa docs\SURUM_x.y.0.md'nin ilk başlığı.
+    $base = ($version -split '-')[0]
+    $minor = $base.Substring(0, $base.LastIndexOf('.'))
+    $file = @("SURUM_$version.md", "SURUM_$minor.0.md") | ForEach-Object { Join-Path $root "docs\$_" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $title = if ($file) { (Get-Content $file -Encoding UTF8 | Where-Object { $_ -match '^#' } | Select-Object -First 1) -replace '^#+\s*', '' }
+    $Notes = if ($title) { "$title. Ayrıntılar: docs/$(Split-Path -Leaf $file)" } else { "AxT Capture $version" }
+}
 
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $KeyPath -Raw
 # Parola: ortamda verilmişse (surum.bat sorar) o kullanılır, yoksa parolasız anahtar varsayılır.
