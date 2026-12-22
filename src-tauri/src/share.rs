@@ -49,7 +49,7 @@ pub(crate) fn post_clip(hook: &str, path: &str, content: String) -> Result<(), S
     let file = Path::new(path);
     let len = std::fs::metadata(file).map(|m| m.len()).map_err(|e| e.to_string())?;
     if len > DISCORD_LIMIT {
-        return Err("Dosya Discord sınırından büyük (25 MB). Kırpıp ya da bağlantı oluşturup paylaş.".into());
+        return Err("Dosya Discord sınırından büyük (25 MB). Paylaş menüsünden boyuta sığdır ya da bağlantı oluştur.".into());
     }
     let form = reqwest::blocking::multipart::Form::new()
         .text("content", content)
@@ -58,7 +58,7 @@ pub(crate) fn post_clip(hook: &str, path: &str, content: String) -> Result<(), S
     if response.status().is_success() {
         Ok(())
     } else if response.status().as_u16() == 413 {
-        Err("Dosya bu sunucunun sınırından büyük (takviyesiz sunucularda 10 MB). Discord (10 MB) ön ayarıyla dışa aktar.".into())
+        Err("Dosya bu sunucunun sınırından büyük (takviyesiz sunucularda 10 MB). Paylaş menüsünden 10 MB’a sığdırıp yapıştır.".into())
     } else {
         Err(format!("Discord reddetti: {}", response.status()))
     }

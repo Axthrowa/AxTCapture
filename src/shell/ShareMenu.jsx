@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Share2, Copy, Link2, Check, RefreshCw, Send, ClipboardCopy } from 'lucide-react';
+import { Share2, Copy, Link2, Check, RefreshCw, Send, ClipboardCopy, Minimize2 } from 'lucide-react';
 import { call } from '../lib/desktop';
 
 const PRIVACY = [['public', 'Herkese açık'], ['unlisted', 'Liste dışı'], ['private', 'Özel']];
+// Discord'un ücretsiz ve Nitro Basic sınırları
+const FIT_SIZES = [10, 50];
 const EXPIRY = [[14, '14 gün'], [7, '7 gün'], [30, '30 gün'], [0, 'Kalıcı']];
 
 function expiryText(clip) {
@@ -14,7 +16,7 @@ function expiryText(clip) {
   return days <= 0 ? 'Süresi doldu' : `${days} gün geçerli`;
 }
 
-/** Görüntüleyicideki "Paylaş" menüsü: panoya kopyala, bağlantı oluştur, Discord'a gönder. */
+/** Görüntüleyicideki "Paylaş" menüsü: panoya kopyala, boyuta sığdır, bağlantı oluştur, Discord'a gönder. */
 export default function ShareMenu({ clip, onChanged, onNotify }) {
   const [open, setOpen] = useState(false);
   const [privacy, setPrivacy] = useState('unlisted');
@@ -74,6 +76,24 @@ export default function ShareMenu({ clip, onChanged, onNotify }) {
           >
             <ClipboardCopy className="w-4 h-4 text-lime-400" /> {busy === 'copy' ? 'Kopyalanıyor…' : 'Dosyayı panoya kopyala'}
           </button>
+          <div className="flex items-center gap-2 px-2.5 py-1">
+            <Minimize2 className="w-4 h-4 text-lime-400" />
+            <span className="flex-1">{busy === 'fit' ? 'Küçültülüyor…' : 'Boyuta sığdır ve kopyala'}</span>
+            {FIT_SIZES.map((megabytes) => (
+              <button
+                key={megabytes}
+                disabled={busy === 'fit'}
+                title={`${megabytes} MB’ın altında bir kopya hazırlar; klibin kendisi değişmez`}
+                onClick={() => run('fit', async () => {
+                  await call('fit_clip', { id: clip.id, megabytes });
+                  onNotify?.(`${megabytes} MB’ın altındaki kopya panoda — Discord’a yapıştırabilirsin`);
+                })}
+                className="h-7 px-2 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-35 font-semibold"
+              >
+                {megabytes} MB
+              </button>
+            ))}
+          </div>
           <button
             onClick={() => run('discord', async () => {
               await call('send_to_discord', { id: clip.id });

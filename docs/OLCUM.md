@@ -135,5 +135,29 @@ sahne 5 Mbps ve üstünde hep 94'ün üstünde.
 - Hazır ayarların CQ'su kodeğe göre değiştirilmedi. AV1'in ölçeği zaten çevriliyor; H.264 ve HEVC aynı CQ'da
   en çok 0,6 VMAF ayrılıyor (Q1 tablosu). Hazır ayarların bit hızı sınırı üç kodekte de yetiyor.
 
+## Boyuta sığdırma (Q8)
+
+Üç PUBG klibi, 59–60 saniye, 64–81 MB. "Paylaş → Boyuta sığdır" çıktısı (RTX 5070):
+
+| Hedef | NVENC çıktısı | Süre | Yazılım (h264_mf) çıktısı | Süre |
+|---|---|---|---|---|
+| 10 MB | 8,2–9,2 MB, 720p30 | 4–5 sn | 9,2–10,0 MB, 720p30 | 3–6 sn |
+| 50 MB | 36–45 MB, 1080p | 7–14 sn | ölçülmedi | |
+
+Çözünürlük, piksel başına 0,04 bit kalacak biçimde seçilir. Aynı kliplerden 8 saniyenin VMAF'ı (1080p'ye
+büyütülerek; kalın olan seçilen):
+
+| Bit hızı | 1080p | 720p | 540p |
+|---|---|---|---|
+| 1,2 Mbps, 30 FPS | 46 / 97 / 64 | **65 / 88 / 68** | 65 / 76 / 64 |
+| 2,5 Mbps, 60 FPS | 64 / 97 / 74 | **73 / 88 / 73** | |
+| 5,2 Mbps, 60 FPS | **84 / 97 / 85** | 87 / 88 / 82 | |
+
+- Hareketli sahnede (ilk klip) düşük bit hızında 1080p'de kalmak 720p'den 19 puan kötü.
+- Durağan sahnede (ikinci klip) 1080p daha iyi olurdu; seçim içeriğe bakmaz, yalnızca bit hızına bakar.
+- Klipler yaklaşık 30 FPS olduğundan 60 FPS satırları kare hızı seçimini ölçmez.
+- `h264_mf` varsayılan kipinde istenen bit hızını %38–74 aştı; `pc_vbr` 2,4 ve 6 Mbps'de tuttu, 1 Mbps'de yine
+  aştı. Aşan çıktı daha düşük bit hızıyla ya da çözünürlükle yeniden kodlanır.
+
 AMD ve Intel (Q2) **ölçülmedi**: bu makinede o donanım yok. Yalnızca argümanların paketli ffmpeg'de geçerli
 olduğu denetlendi. "NVENC'in en çok %15 üstünde" ölçütü o kartlarda `olcum::kodlama` benzeri bir koşu ister.

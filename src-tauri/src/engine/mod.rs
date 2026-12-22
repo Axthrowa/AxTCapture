@@ -20,7 +20,7 @@ use crate::models::{
 use crate::telemetry::GameEvent;
 
 mod albums;
-mod cleanup;
+pub mod cleanup;
 mod trash;
 mod backup;
 mod relink;
