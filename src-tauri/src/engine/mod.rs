@@ -4,7 +4,7 @@ use std::process::Command;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -132,6 +132,7 @@ impl Engine {
     pub fn new() -> Self {
         let settings = load_settings();
         crate::games::set_extra(&settings.extra_games);
+        crate::ffmpeg::set_custom_dir(&settings.ffmpeg_dir);
         crate::warthunder::set_name(&settings.war_thunder_name);
         crate::minecraft::set_name(&settings.minecraft_name);
         let root = PathBuf::from(&settings.output_dir);
@@ -178,6 +179,7 @@ impl Engine {
             clips: Vec::new(),
             matches: Vec::new(),
             ffmpeg: ffmpeg_available(),
+            ffmpeg_probe: crate::ffmpeg::probe(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             missing: Vec::new(),
         }
@@ -198,6 +200,7 @@ impl Engine {
                 open.filter(|record| record.game != "Masaüstü").into_iter().chain(stored.iter().cloned()).collect()
             },
             ffmpeg: ffmpeg_available(),
+            ffmpeg_probe: crate::ffmpeg::probe(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             missing,
         }
@@ -209,6 +212,7 @@ impl Engine {
         fs::create_dir_all(root.join("buffer")).map_err(|e| e.to_string())?;
         fs::create_dir_all(root.join("shots")).map_err(|e| e.to_string())?;
         crate::games::set_extra(&next.extra_games);
+        crate::ffmpeg::set_custom_dir(&next.ffmpeg_dir);
         crate::warthunder::set_name(&next.war_thunder_name);
         crate::minecraft::set_name(&next.minecraft_name);
         let previous = std::mem::replace(&mut *self.settings.lock().unwrap_or_else(|e| e.into_inner()), next.clone());
@@ -549,7 +553,7 @@ impl Engine {
             // Tüm ses izleri (oyun / Discord / mikrofon) korunur
             command.args(["-map", "0", "-c", "copy"]);
         } else {
-            command.args(["-vf", &filters.join(","), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-an"]);
+            command.args(["-vf", &filters.join(",")]).args(crate::ffmpeg::h264_cpu(20, "veryfast")).arg("-an");
         }
         let status = command.arg(&output).status().map_err(|e| e.to_string())?;
         if !status.success() || !output.exists() {
@@ -1216,7 +1220,8 @@ mod live_tests {
         fs::create_dir_all(root.join("clips")).unwrap();
         for index in 1..=3 {
             let status = Command::new("ffmpeg")
-                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-t", "2", "-pix_fmt", "yuv420p"])
+                .args(crate::ffmpeg::h264_cpu(20, "veryfast"))
                 .arg(dir.join(format!("g0001_{index:06}.mkv")))
                 .status()
                 .unwrap();

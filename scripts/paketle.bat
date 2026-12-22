@@ -3,7 +3,12 @@ rem AxT Capture: imzasiz paket (kurulum + tasinabilir exe) olusturur ve masaustu
 cd /d "%~dp0.."
 set LOG=%~dp0paketle.log
 echo == paketle %DATE% %TIME% == > "%LOG%"
-call npx tauri build >> "%LOG%" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fetch-ffmpeg.ps1" >> "%LOG%" 2>&1
+if errorlevel 1 (
+  echo FFMPEG_EXIT=%ERRORLEVEL% >> "%LOG%"
+  exit /b 1
+)
+call npx tauri build --config src-tauri\tauri.ffmpeg.json >> "%LOG%" 2>&1
 echo BUILD_EXIT=%ERRORLEVEL% >> "%LOG%"
 rem Surum tek kaynaktan: package.json (degistirmek icin: node scripts\set-version.mjs x.y.z)
 set VER=

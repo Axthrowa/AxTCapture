@@ -55,6 +55,11 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      # Sabit sürüm ve SHA-256 ile LGPL FFmpeg; kurulumda <kurulum>\ffmpeg\ altına girer.
+      - name: Bundled FFmpeg
+        shell: pwsh
+        run: ./scripts/fetch-ffmpeg.ps1
+
       # İmza anahtarı yalnızca bu adımda ortama girer.
       - name: tauri build
         env:
@@ -62,7 +67,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           echo '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/release-config.json"
-          npx tauri build --config "$RUNNER_TEMP/release-config.json"
+          npx tauri build --config src-tauri/tauri.ffmpeg.json --config "$RUNNER_TEMP/release-config.json"
 
       # GitHub dosya adlarındaki boşlukları noktaya çevirir; adresler tutsun diye boşluksuz ad verilir.
       - name: Collect files

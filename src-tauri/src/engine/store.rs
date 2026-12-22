@@ -133,14 +133,7 @@ pub(super) fn escape_drawtext(text: &str) -> String {
 }
 
 pub(super) fn ffmpeg_available() -> bool {
-    static READY: OnceLock<bool> = OnceLock::new();
-    *READY.get_or_init(|| {
-        hidden_command("ffmpeg")
-            .arg("-version")
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    })
+    !crate::ffmpeg::probe().version.is_empty()
 }
 
 pub(super) fn new_id() -> String {

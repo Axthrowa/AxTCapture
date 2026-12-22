@@ -47,7 +47,10 @@ pub fn piece_args(a: f64, b: f64, encoder: &str) -> Vec<String> {
     v.push(format!("{:.3}", (b - a).max(0.1)));
     v.extend(["-c:v".to_string(), encoder.to_string()]);
     match encoder {
-        "libx264" => v.extend(["-preset", "veryfast", "-crf", "18"].iter().map(|s| s.to_string())),
+        "libx264" | "h264_mf" => {
+            v.truncate(v.len() - 2);
+            v.extend(crate::ffmpeg::cpu_args(encoder, 18, "veryfast"));
+        }
         "h264_nvenc" => v.extend(["-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"].iter().map(|s| s.to_string())),
         _ => v.extend(["-b:v", "20M"].iter().map(|s| s.to_string())),
     }

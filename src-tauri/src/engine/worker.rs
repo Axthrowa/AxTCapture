@@ -111,6 +111,7 @@ pub(super) fn encoder_label(encoder: &str) -> &'static str {
         "av1_qsv" => "QSV AV1",
         "hevc_qsv" => "QSV HEVC",
         "h264_qsv" => "QSV H.264",
+        "h264_mf" => "Windows H.264 (CPU)",
         _ => "x264 (CPU)",
     }
 }
@@ -284,8 +285,8 @@ pub(super) fn capture_worker(
                     webcam_failed = true;
                     failures = 0;
                     format!("Kamera açılamadı, kamerasız devam ediliyor. ({error})")
-                } else if failures >= 2 && encoder != "libx264" {
-                    fallback_encoder = Some("libx264");
+                } else if failures >= 2 && encoder != crate::ffmpeg::software_h264() {
+                    fallback_encoder = Some(crate::ffmpeg::software_h264());
                     failures = 0;
                     format!("{} açılamadı, yazılım kodlayıcıya geçildi. ({error})", encoder_label(encoder))
                 } else {

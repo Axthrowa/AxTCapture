@@ -41,7 +41,8 @@ $override = Join-Path $env:TEMP "axt-release-config.json"
 @{ bundle = $bundle } | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii $override
 Push-Location $root
 try {
-    npx tauri build --config $override
+    & (Join-Path $PSScriptRoot "fetch-ffmpeg.ps1")
+    npx tauri build --config src-tauri\tauri.ffmpeg.json --config $override
     if ($LASTEXITCODE -ne 0) { throw "Derleme başarısız." }
 } finally {
     Pop-Location
