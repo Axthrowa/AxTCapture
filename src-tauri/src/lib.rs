@@ -16,6 +16,7 @@ mod editor;
 mod editor_core;
 mod elevate;
 mod engine;
+mod ffmpeg;
 mod games;
 mod hdr;
 mod kick_listener;

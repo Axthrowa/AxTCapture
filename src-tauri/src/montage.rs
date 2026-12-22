@@ -76,7 +76,7 @@ fn has_audio(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn encoder_args() -> Vec<&'static str> {
+fn encoder_args() -> Vec<String> {
     let list = background("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
@@ -84,9 +84,9 @@ fn encoder_args() -> Vec<&'static str> {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     if list.contains("h264_nvenc") {
-        vec!["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "20", "-b:v", "0"]
+        ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "20", "-b:v", "0"].map(String::from).to_vec()
     } else {
-        vec!["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+        crate::ffmpeg::h264_cpu(20, "veryfast")
     }
 }
 
@@ -203,7 +203,7 @@ mod tests {
             if audio {
                 c.args(["-f", "lavfi", "-i", "sine=d=8", "-c:a", "aac"]);
             }
-            c.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"]).arg(&path);
+            c.args(crate::ffmpeg::h264_cpu(20, "veryfast")).args(["-pix_fmt", "yuv420p", "-shortest"]).arg(&path);
             c.status().ok()?.success().then(|| path.to_string_lossy().to_string())
         };
         let (Some(a), Some(b), Some(e)) = (make("a.mp4", "1280x720", "30", true), make("b.mp4", "1920x1080", "60", false), make("e.mp4", "1280x720", "60", true)) else {

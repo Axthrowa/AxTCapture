@@ -357,6 +357,9 @@ pub struct UserSettings {
     /// Birincil diskte bu kadar GB'tan az yer kalınca klipler yedek klasöre yazılır.
     #[serde(default)]
     pub fallback_dir: String,
+    /// Kendi ffmpeg'ini kullanmak isteyenler için ffmpeg.exe/ffprobe.exe klasörü; boşsa paketli olan.
+    #[serde(default)]
+    pub ffmpeg_dir: String,
     #[serde(default = "min_free")]
     pub min_free_gb: u32,
     /// Kütüphaneye bağlanan harici kayıt klasörleri (OBS, ShadowPlay…).
@@ -993,6 +996,7 @@ impl Default for UserSettings {
             show_dashboard: true,
             event_fallback_session: true,
             fallback_dir: String::new(),
+            ffmpeg_dir: String::new(),
             min_free_gb: min_free(),
             linked_dirs: Vec::new(),
             capture_without_game: true,
@@ -1173,6 +1177,8 @@ pub struct AppSnapshot {
     pub clips: Vec<Clip>,
     pub matches: Vec<MatchRecord>,
     pub ffmpeg: bool,
+    /// ffmpeg'in yeri, sürümü ve gfxcapture desteği (açılış denetimi, hata ekranı).
+    pub ffmpeg_probe: crate::ffmpeg::Probe,
     pub gsi: String,
     /// Dosyası diskte bulunmayan kliplerin kimlikleri (silinmiş/taşınmış; kütüphanede uyarı gösterilir).
     #[serde(default)]

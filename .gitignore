@@ -1,7 +1,8 @@
 # Dependencies
 node_modules/
-package-lock.json
 src-tauri/target/
+# Paketlenen FFmpeg (scripts/fetch-ffmpeg.ps1 indirir)
+src-tauri/binaries/
 
 # Builds & Binaries
 dist/
