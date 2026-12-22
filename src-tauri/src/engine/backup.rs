@@ -54,7 +54,7 @@ impl Engine {
             "createdAt": Local::now().to_rfc3339(),
             "settings": settings,
             "clips": clips,
-            "albums": read_json(&root.join("albums.json")),
+            "albums": fs_atomic::read_json_or_recover::<Value>(&root.join("albums.json")),
             "matches": matches,
             "ignored": load_ignored(&root),
             "projects": proj,
@@ -64,7 +64,7 @@ impl Engine {
     pub fn backup_write(&self, path: &Path, projects: bool) -> Result<serde_json::Value, String> {
         let bundle = self.backup_bundle(projects);
         let text = serde_json::to_string(&bundle).map_err(|e| e.to_string())?;
-        fs::write(path, &text).map_err(|e| e.to_string())?;
+        fs_atomic::write_bytes_atomic(path, text.as_bytes())?;
         Ok(json!({
             "path": path.to_string_lossy(),
             "bytes": text.len(),
@@ -97,10 +97,10 @@ impl Engine {
             n
         };
         // Albümler
-        let mut albums = read_json(&root.join("albums.json")).as_array().cloned().unwrap_or_default();
+        let mut albums = fs_atomic::read_json_or_recover::<Value>(&root.join("albums.json")).as_array().cloned().unwrap_or_default();
         let added_albums = merge_by(&mut albums, bundle["albums"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), "name", true);
         if added_albums > 0 {
-            let _ = fs::write(root.join("albums.json"), serde_json::to_string_pretty(&albums).unwrap_or_default());
+            let _ = fs_atomic::write_json(&root.join("albums.json"), &albums);
         }
         // Maçlar
         let incoming: Vec<MatchRecord> = serde_json::from_value(bundle["matches"].clone()).unwrap_or_default();
@@ -138,7 +138,7 @@ impl Engine {
                     continue;
                 }
                 let target = dir.join(&safe);
-                if !target.exists() && fs::write(&target, serde_json::to_string_pretty(value).unwrap_or_default()).is_ok() {
+                if !target.exists() && fs_atomic::write_json(&target, value).is_ok() {
                     added_projects += 1;
                 }
             }

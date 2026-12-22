@@ -274,6 +274,7 @@ async function handle(url, init) {
       },
       gpu: { gpuName: "GPU yakalama", optimalEncoder: settings.encoder || (settings.useAv1 ? "av1_nvenc" : "otomatik"), nvencGen: "Donanım" },
       config: electronConfig(settings),
+      storage: state.storage || [],
     });
   }
   if (path === "/api/clips" && method === "GET") return json(clips.filter((c) => c.kind !== "screenshot"));

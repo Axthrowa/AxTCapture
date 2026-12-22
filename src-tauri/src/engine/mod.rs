@@ -26,6 +26,7 @@ mod relink;
 mod library;
 mod matches;
 mod store;
+pub(crate) mod fs_atomic;
 mod worker;
 
 pub(crate) use store::{copy_text, load_settings};
@@ -182,6 +183,7 @@ impl Engine {
             ffmpeg_probe: crate::ffmpeg::probe(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             missing: Vec::new(),
+            storage: fs_atomic::take_notices(),
         }
     }
 
@@ -203,6 +205,7 @@ impl Engine {
             ffmpeg_probe: crate::ffmpeg::probe(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             missing,
+            storage: Vec::new(),
         }
     }
 
@@ -215,8 +218,8 @@ impl Engine {
         crate::ffmpeg::set_custom_dir(&next.ffmpeg_dir);
         crate::warthunder::set_name(&next.war_thunder_name);
         crate::minecraft::set_name(&next.minecraft_name);
+        save_settings_file(&next)?;
         let previous = std::mem::replace(&mut *self.settings.lock().unwrap_or_else(|e| e.into_inner()), next.clone());
-        save_settings_file(&next);
         // FAZ K1 · "Klip almayı aç" ana anahtarı: kapatılınca tampon durur (sürmekte olan uzun kayda dokunulmaz).
         if previous.auto_buffer && !next.auto_buffer {
             let in_session = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode == "session";
