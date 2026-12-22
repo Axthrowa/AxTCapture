@@ -600,7 +600,7 @@ impl Engine {
             let clip = clips.iter().find(|clip| clip.id == id).ok_or("Kayıt bulunamadı.")?;
             (clip.game.clone(), clip.created_at.clone())
         };
-        let found = crate::people::suggest(&game, crate::people::unix_of(&created), &settings.steam_api_key, false);
+        let found = crate::people::suggest(&game, crate::people::unix_of(&created), &crate::cloud::secret_or(crate::cloud::STEAM_API_KEY, &settings.steam_api_key), false);
         let root = self.output_root();
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         let clip = clips.iter_mut().find(|clip| clip.id == id).ok_or("Kayıt bulunamadı.")?;

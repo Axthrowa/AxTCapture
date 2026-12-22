@@ -4,7 +4,7 @@ import { call } from '../lib/desktop';
 import { GameProfilesPanel, AudioMixPanel, WebcamPanel, StoragePanel } from './settings/RecorderExtras';
 import AutoClipPanel from './settings/AutoClipPanel';
 import ScreenTriggersPanel from './settings/ScreenTriggers';
-import SharePanel from './settings/SharePanel';
+import SharePanel, { StoredSecret } from './settings/SharePanel';
 import CompetitivePanel from './settings/CompetitivePanel';
 import AppearancePanel from './settings/AppearancePanel';
 import AboutPanel from './settings/AboutPanel';
@@ -235,9 +235,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
       markHotkey: 'F10',
       notifyClips: true,
       mutedGames: [],
-      discordWebhook: '',
       autoTagFriends: true,
-      steamApiKey: '',
       youtubeAuto: false,
       autoAssist: true,
       autoAce: true,
@@ -792,13 +790,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
               <Check checked={opt.autoTagFriends !== false} onChange={(autoTagFriends) => setOpt({ autoTagFriends })} />
             </Row>
             <Row title="Steam Web API anahtarı (isteğe bağlı)" text="Lobi/parti üyelerini ve arkadaşın olmayan oyuncuların adlarını bulmak için. steamcommunity.com/dev/apikey adresinden ücretsiz alınır; yalnızca bu bilgisayarda saklanır.">
-              <input
-                type="password"
-                value={opt.steamApiKey || ''}
-                onChange={(e) => setOpt({ steamApiKey: e.target.value.trim() })}
-                placeholder="32 haneli anahtar"
-                className="w-64 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"
-              />
+              <StoredSecret name="steam-api-key" statusKey="steam" placeholder="32 haneli anahtar" />
             </Row>
             <Row title="Kaynaklar" text="CS2: ölüyken izlediğin takım arkadaşları (GSI eklentisi kurulu olmalı) ve Steam'in “birlikte oynananlar” kaydı. League of Legends: canlı oyuncu listesi. Diğer Steam oyunları: birlikte oynananlar." />
           </>

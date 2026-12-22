@@ -153,7 +153,16 @@ pub(super) fn settings_path() -> PathBuf {
 }
 
 pub(crate) fn load_settings() -> UserSettings {
-    fs_atomic::read_json_or_recover(&settings_path())
+    let mut settings: UserSettings = fs_atomic::read_json_or_recover(&settings_path());
+    // FAZ G3 · Eski dosyadaki düz sırlar keyring'e taşınır ve dosyadan silinir.
+    if crate::cloud::migrate_secrets(&mut settings, crate::cloud::store_secret) {
+        match save_settings_file(&settings) {
+            // Yazma, sırlı eski dosyayı .bak1'e kopyalar; düz sır yedekte de kalmasın.
+            Ok(()) => fs_atomic::drop_backups(&settings_path()),
+            Err(e) => eprintln!("[secrets] sırsız ayarlar kaydedilemedi: {e}"),
+        }
+    }
+    settings
 }
 
 pub(super) fn save_settings_file(settings: &UserSettings) -> Result<(), String> {

@@ -53,8 +53,18 @@ function SecretField({ name, saved, onSaved, placeholder }) {
   );
 }
 
+/** Kendi "kayıtlı mı?" durumunu yükleyen gizli anahtar alanı (SharePanel dışındaki ayar sayfaları için). */
+export function StoredSecret({ name, statusKey, placeholder }) {
+  const [saved, setSaved] = useState(false);
+  const load = () => call('share_secret_status').then((s) => setSaved(!!s[statusKey])).catch(() => {});
+  useEffect(() => {
+    load();
+  }, []);
+  return <SecretField name={name} saved={saved} onSaved={load} placeholder={placeholder} />;
+}
+
 export default function SharePanel({ opt, setOpt }) {
-  const [secrets, setSecrets] = useState({ s3: false, http: false });
+  const [secrets, setSecrets] = useState({ s3: false, http: false, discord: false });
   const load = () => call('share_secret_status').then(setSecrets).catch(() => {});
   useEffect(() => {
     load();
@@ -111,7 +121,7 @@ export default function SharePanel({ opt, setOpt }) {
         </>
       )}
       <Row title="Discord webhook" text="Klip görüntüleyicideki “Discord'a gönder” ve otomatik gönderim bu kanala yapılır (25 MB sınırı).">
-        <Input value={opt.discordWebhook} onChange={(discordWebhook) => setOpt({ discordWebhook })} placeholder="https://discord.com/api/webhooks/…" />
+        <SecretField name="discord-webhook" saved={secrets.discord} onSaved={load} placeholder="https://discord.com/api/webhooks/…" />
       </Row>
       <Row
         title="Discord durumu (Rich Presence)"

@@ -100,6 +100,14 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     write_atomic(path, bytes, false)
 }
 
+/// Dosyanın `.bak1..3` yedeklerini siler: içinde artık diskte durmaması gereken veri (düz sırlar) varsa.
+pub fn drop_backups(path: &Path) {
+    let _io = lock(&IO);
+    for n in 1..=BACKUPS {
+        let _ = fs::remove_file(backup(path, n));
+    }
+}
+
 fn write_atomic(path: &Path, bytes: &[u8], keep_backups: bool) -> Result<(), String> {
     let _io = lock(&IO);
     if is_blocked(path) {
@@ -304,5 +312,17 @@ mod tests {
         assert_eq!(parse::<Vec<u32>>(&backup(&path, 2)).unwrap(), vec![3]);
         assert_eq!(parse::<Vec<u32>>(&backup(&path, 3)).unwrap(), vec![2]);
         assert!(!backup(&path, 4).exists());
+    }
+
+    #[test]
+    fn drop_backups_removes_old_versions_and_keeps_the_file() {
+        let dir = dir("drop");
+        let path = dir.join("settings.json");
+        for v in 1..=4 {
+            write_json(&path, &vec![v]).unwrap();
+        }
+        drop_backups(&path);
+        assert_eq!(parse::<Vec<u32>>(&path).unwrap(), vec![4]);
+        assert!((1..=BACKUPS).all(|n| !backup(&path, n).exists()));
     }
 }

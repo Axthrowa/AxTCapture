@@ -267,7 +267,9 @@ pub struct UserSettings {
     pub clip_sound: bool,
     #[serde(default)]
     pub use_av1: bool,
-    #[serde(default)]
+    /// FAZ G3 · Sır: keyring'de (`cloud::DISCORD_WEBHOOK`). Yalnızca eski dosyadan göç için okunur,
+    /// dosyaya, ön yüze ve yedeğe hiç yazılmaz.
+    #[serde(default, skip_serializing)]
     pub discord_webhook: String,
     #[serde(default)]
     pub obs_url: String,
@@ -285,13 +287,15 @@ pub struct UserSettings {
     pub kick_enabled: bool,
     #[serde(default = "kick_name")]
     pub kick_channel: String,
-    #[serde(default)]
+    /// FAZ G3 · Sır: keyring'de (`cloud::NIM_API_KEY`); yalnızca göç için okunur.
+    #[serde(default, skip_serializing)]
     pub nim_api_key: String,
     /// Maçta bulunan Steam arkadaşlarını kliplere otomatik etiketle.
     #[serde(default = "yes")]
     pub auto_tag_friends: bool,
     /// İsteğe bağlı: lobi üyeleri ve arkadaş olmayan oyuncuların adları için Steam Web API anahtarı.
-    #[serde(default)]
+    /// FAZ G3 · Sır: keyring'de (`cloud::STEAM_API_KEY`); yalnızca göç için okunur.
+    #[serde(default, skip_serializing)]
     pub steam_api_key: String,
     #[serde(default = "yes")]
     pub cleanup_enabled: bool,

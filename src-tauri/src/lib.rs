@@ -310,7 +310,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     }
     youtube::enqueue(&settings, &clip.path, &clip.title);
     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
-    let key = settings.nim_api_key.clone();
+    let key = cloud::secret_or(cloud::NIM_API_KEY, &settings.nim_api_key);
     if key.is_empty() {
         return;
     }
@@ -709,10 +709,10 @@ fn copy_clip_file(path: String) -> Result<(), String> {
     cloud::copy_file_to_clipboard(&path)
 }
 
-/// Gizli anahtar kaydı: "s3-secret" ya da "http-token". Boş değer siler.
+/// Gizli anahtar kaydı: paylaşım (S3/HTTP), Discord webhook, NIM ve Steam anahtarı. Boş değer siler.
 #[tauri::command]
 fn store_share_secret(name: String, value: String) -> Result<(), String> {
-    if !matches!(name.as_str(), "s3-secret" | "http-token") {
+    if !matches!(name.as_str(), "s3-secret" | "http-token" | cloud::DISCORD_WEBHOOK | cloud::NIM_API_KEY | cloud::STEAM_API_KEY) {
         return Err("Bilinmeyen anahtar.".into());
     }
     cloud::store_secret(&name, &value)
@@ -720,7 +720,13 @@ fn store_share_secret(name: String, value: String) -> Result<(), String> {
 
 #[tauri::command]
 fn share_secret_status() -> serde_json::Value {
-    serde_json::json!({ "s3": cloud::has_secret("s3-secret"), "http": cloud::has_secret("http-token") })
+    serde_json::json!({
+        "s3": cloud::has_secret("s3-secret"),
+        "http": cloud::has_secret("http-token"),
+        "discord": cloud::has_secret(cloud::DISCORD_WEBHOOK),
+        "nim": cloud::has_secret(cloud::NIM_API_KEY),
+        "steam": cloud::has_secret(cloud::STEAM_API_KEY),
+    })
 }
 
 /// Klibi hemen Discord webhook'una gönderir (8 MB altı).
