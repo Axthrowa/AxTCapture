@@ -71,3 +71,51 @@ fn olcum() {
     println!("10 dk oturum kaydı: {:.0} ms", median(1, || { crate::capture::export(&session, &out, None).unwrap(); }));
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// Kayıt kodlayıcısının gerçek argümanlarıyla boyut ve kalite tablosu (Q1).
+/// AXT_OLCUM_KODLAMA=<örnek videolar klasörü>, isteğe bağlı AXT_OLCUM_BAS=<kaçıncı saniyeden>.
+/// Her videonun 6 saniyesi kodlanır; ilk videodan bir de durağan sahne üretilir.
+#[test]
+fn kodlama() {
+    let Ok(dir) = std::env::var("AXT_OLCUM_KODLAMA") else { return };
+    let start = std::env::var("AXT_OLCUM_BAS").unwrap_or_else(|_| "5".into());
+    let work = std::env::temp_dir().join(format!("axt-kodlama-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::capture::hidden("ffmpeg").args(["-hide_banner", "-y"]).args(args).current_dir(&work).output().unwrap();
+        let log = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{log}");
+        log
+    };
+    let mut samples = Vec::new();
+    let mut videos: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mp4")).collect();
+    videos.sort();
+    // Kaynak kayıpsız kopyalanır: her kodlama ve ölçüm aynı karelerden başlar.
+    let lossless = ["-an", "-r", "60", "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "lossless", "-pix_fmt", "yuv420p"];
+    for (i, video) in videos.iter().enumerate() {
+        let path = video.to_string_lossy();
+        let name: String = video.file_stem().unwrap().to_string_lossy().chars().take(16).collect();
+        run(&[&["-ss", &start, "-t", "6", "-i", &path], &lossless[..], &[&format!("k{i}.mkv")]].concat());
+        samples.push((name, format!("k{i}.mkv")));
+    }
+    run(&["-i", "k0.mkv", "-frames:v", "1", "durgun.png"]);
+    run(&[&["-loop", "1", "-i", "durgun.png", "-t", "6"], &lossless[..], &["durgun.mkv"]].concat());
+    samples.push(("durağan sahne".into(), "durgun.mkv".into()));
+
+    println!("| Sahne | Kodlayıcı | CQ | Mbps | 30 sn klip MB | VMAF | Hız |\n|---|---|---|---|---|---|---|");
+    for (name, source) in &samples {
+        for (encoder, cq) in [("hevc_nvenc", 23), ("hevc_nvenc", 26), ("hevc_nvenc", 28), ("hevc_nvenc", 30), ("av1_nvenc", 26), ("av1_nvenc", 28), ("h264_nvenc", 28)] {
+            let mut user = UserSettings::default();
+            (user.cq, user.quality_preset) = (cq, "custom".into());
+            let args = crate::capture::encoder_args(encoder, &user, 60);
+            let at = Instant::now();
+            run(&[&["-i", source.as_str()], &args.iter().map(String::as_str).collect::<Vec<_>>()[..], &["cikti.mkv"]].concat());
+            let speed = 6.0 / at.elapsed().as_secs_f64();
+            let mbps = std::fs::metadata(work.join("cikti.mkv")).unwrap().len() as f64 * 8.0 / 6.0 / 1e6;
+            let log = run(&["-i", "cikti.mkv", "-i", source, "-lavfi", "[0:v][1:v]libvmaf=n_threads=10:n_subsample=4", "-f", "null", "-"]);
+            let vmaf: f64 = log.rsplit("VMAF score:").next().unwrap().split_whitespace().next().unwrap().parse().unwrap();
+            println!("| {name} | {encoder} | {cq} | {mbps:.1} | {:.1} | {vmaf:.1} | {speed:.1}x |", mbps * 30.0 / 8.0);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}

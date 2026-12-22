@@ -249,11 +249,11 @@ fn transcode_later(id: String) {
             DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(id));
             return;
         }
-        if compress::pick_encoder().0 != "av1" {
-            return;
-        }
+        let Some((codec, _)) = compress::pick_encoder() else { return };
         if let Some(host) = HOST.get() {
-            if host.state::<Engine>().compress_clip(&id).is_ok() {
+            let engine = host.state::<Engine>();
+            let path = engine.snapshot().clips.into_iter().find(|c| c.id == id).map(|c| c.path).unwrap_or_default();
+            if compress::wants_av1(std::path::Path::new(&path), codec) && engine.compress_clip(&id).is_ok() {
                 let _ = host.emit("library-changed", 0);
             }
         }
@@ -304,7 +304,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
         });
     }
     let settings = engine.settings();
-    if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
+    if settings.use_av1 && clip.kind != "screenshot" {
         if share::games_open() {
             DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(clip.id.clone()));
         } else {
@@ -892,6 +892,12 @@ fn compress_library_start(app: tauri::AppHandle) -> Result<(), String> {
         let emit = |done: usize, saved: u64, current: &str, paused: bool, running: bool| {
             let _ = app.emit("compress-progress", serde_json::json!({ "running": running, "paused": paused, "done": done, "total": total, "saved": saved, "current": current }));
         };
+        if compress::pick_encoder().is_none() {
+            COMPRESS_RUN.store(false, Ordering::SeqCst);
+            emit(0, 0, "", false, false);
+            let _ = app.emit("notice", compress::NO_ENCODER);
+            return;
+        }
         for (i, (id, title, _)) in list.iter().enumerate() {
             while COMPRESS_RUN.load(Ordering::SeqCst) && share::games_open() {
                 emit(i, saved, title, true, true);
@@ -1768,7 +1774,10 @@ pub fn run() {
                     engine.fingerprint_backlog(5);
                     // Depolama sıkıştırma: gece ve oyun kapalıyken, dakikada en fazla bir klip.
                     if !open && settings.compress_after_days > 0 && compress::night(chrono::Timelike::hour(&chrono::Local::now())) {
-                        if let Some((title, saved)) = engine.compress_one(settings.compress_after_days) {
+                        static TOLD: std::sync::Once = std::sync::Once::new();
+                        if compress::pick_encoder().is_none() {
+                            TOLD.call_once(|| drop(watcher.emit("notice", compress::NO_ENCODER)));
+                        } else if let Some((title, saved)) = engine.compress_one(settings.compress_after_days) {
                             let _ = watcher.emit("notice", format!("Sıkıştırıldı: {title} ({} MB kazanıldı)", saved / 1_000_000));
                             let _ = watcher.emit("library-changed", 0);
                         }

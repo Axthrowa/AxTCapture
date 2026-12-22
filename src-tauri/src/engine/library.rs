@@ -457,8 +457,14 @@ impl Engine {
 
     /// Tek klibi kalite korunarak yeniden kodlar; kazanılan bayt. Sonuç ne olursa olsun klip işaretlenir.
     pub fn compress_clip(&self, id: &str) -> Result<u64, String> {
+        self.compress_with(id, crate::compress::pick_encoder())
+    }
+
+    /// Kodlayıcı yoksa klip işaretlenmez: ekran kartı ya da sürücü değişince yeniden denenir.
+    pub(super) fn compress_with(&self, id: &str, encoder: Option<crate::compress::Encoder>) -> Result<u64, String> {
+        let (_, args) = encoder.ok_or(crate::compress::NO_ENCODER)?;
         let path = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).map(|c| c.path.clone()).ok_or("Klip bulunamadı.")?;
-        let result = crate::compress::recompress(Path::new(&path));
+        let result = crate::compress::recompress(Path::new(&path), &args);
         let root = self.output_root();
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stored) = clips.iter_mut().find(|c| c.id == id) {
