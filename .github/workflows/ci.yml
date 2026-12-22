@@ -45,6 +45,9 @@ jobs:
       - name: Frontend build
         run: npm run build
 
+      - name: Frontend tests
+        run: npm test
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
