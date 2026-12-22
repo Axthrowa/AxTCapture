@@ -378,6 +378,10 @@ pub struct UserSettings {
     /// Yerleşik ekran algılayıcıları (PUBG öldürme/yere yıkma) açık mı?
     #[serde(default = "yes")]
     pub hud_detect: bool,
+    /// PUBG mavi asist yazısını canlı kliplesin mi? Kapalıyken asist yalnızca maç sonu replay'den gelir.
+    /// Lobideki mavi arayüz ve izlenen takım arkadaşının yazısı yanlış asist açmasın diye varsayılan kapalı.
+    #[serde(default)]
+    pub pubg_hud_assist: bool,
     /// PUBG maç sonu analizi (Medal yöntemi): oyunun replay olaylarından klip.
     #[serde(default = "yes")]
     pub pubg_replay: bool,
@@ -596,6 +600,7 @@ impl UserSettings {
             "standard" => 28,
             "balanced" => 28,
             "high" => 26,
+            "uhd" => 23,
             _ => self.cq,
         }
     }
@@ -1006,6 +1011,7 @@ impl Default for UserSettings {
             capture_without_game: true,
             screen_triggers: Vec::new(),
             hud_detect: true,
+            pubg_hud_assist: false,
             pubg_replay: true,
             match_highlights: false,
             match_summary: true,

@@ -29,7 +29,7 @@ pub fn enqueue(settings: &UserSettings, path: &str, title: &str) {
     if !settings.youtube_auto || settings.youtube_client_id.is_empty() {
         return;
     }
-    if used_today() >= 6 || crate::share::games_open() {
+    if used_today() >= 6 {
         return;
     }
     let path = path.to_string();
@@ -39,8 +39,9 @@ pub fn enqueue(settings: &UserSettings, path: &str, title: &str) {
     let secret = settings.youtube_client_secret.clone();
     std::thread::spawn(move || {
         crate::affinity::pin_background();
-        if crate::share::games_open() {
-            return;
+        // Oyun sırasında yükleme kare hızını düşürür; oyun kapanınca yüklenir.
+        while crate::share::games_open() {
+            std::thread::sleep(std::time::Duration::from_secs(30));
         }
         let token = match keyring::Entry::new("axt-capture", "youtube") {
             Ok(entry) => entry.get_password().unwrap_or_default(),
