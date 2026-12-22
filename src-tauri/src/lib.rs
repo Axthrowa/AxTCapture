@@ -1,5 +1,6 @@
 mod audio_mix;
 mod affinity;
+mod asset_scope;
 mod assets;
 mod autoedit;
 mod auto_events;
@@ -52,7 +53,9 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 
 #[tauri::command]
 fn snapshot(state: State<Engine>) -> AppSnapshot {
-    state.snapshot()
+    let snap = state.snapshot();
+    asset_scope::allow_clips(&snap.clips);
+    snap
 }
 
 /// Durum yoklaması: klip/maç listesi olmadan ayarlar + canlı durum.
@@ -1425,6 +1428,7 @@ pub fn run() {
         .manage(Engine::new())
         .setup(|app| {
             let _ = HOST.set(app.handle().clone());
+            asset_scope::allow_settings(&app.state::<Engine>().settings());
             apply_ui_scale(app.handle(), app.state::<Engine>().snapshot().settings.ui_scale);
             let handle = app.handle().clone();
             let port = app.state::<Engine>().snapshot().settings.gsi_port;
