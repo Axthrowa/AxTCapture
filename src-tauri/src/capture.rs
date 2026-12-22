@@ -23,7 +23,7 @@ const CHANNELS: u32 = 2;
 const FRAME_BYTES: usize = 8; // 2 kanal * f32
 
 pub fn hidden(program: &str) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::new(crate::ffmpeg::program(program));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -35,7 +35,7 @@ pub fn hidden(program: &str) -> Command {
 /// Arka plan işleri (küçük resim, puanlama, ekran algılama) için düşük öncelikli süreç:
 /// oyun sürerken işlemciyi oyunla paylaşmak zorunda kalırsa oyun önce gelir.
 pub fn background(program: &str) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::new(crate::ffmpeg::program(program));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -56,7 +56,11 @@ const KNOWN_ENCODERS: &[&str] = &[
 
 pub fn pick_encoder(user: &UserSettings) -> &'static str {
     if let Some(found) = KNOWN_ENCODERS.iter().find(|name| **name == user.encoder) {
-        if *found == "libx264" || encoder_works(found) {
+        // "libx264" ayarı "yazılım kodlayıcı" demek: paketli LGPL ffmpeg'de bunun yerine h264_mf kullanılır.
+        if *found == "libx264" {
+            return crate::ffmpeg::software_h264();
+        }
+        if encoder_works(found) {
             return found;
         }
     }
@@ -72,7 +76,7 @@ fn auto_encoder() -> &'static str {
         ["hevc_nvenc", "h264_nvenc", "hevc_amf", "h264_amf", "hevc_qsv", "h264_qsv"]
             .into_iter()
             .find(|name| encoder_works(name))
-            .unwrap_or("libx264")
+            .unwrap_or_else(crate::ffmpeg::software_h264)
     })
 }
 
@@ -153,13 +157,17 @@ fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
     } else if encoder.ends_with("_qsv") {
         push(&mut args, &["-preset", "veryfast", "-look_ahead", "0"]);
     } else {
-        push(&mut args, &["-preset", "veryfast", "-crf", &cq, "-pix_fmt", "yuv420p"]);
+        // Yazılım H.264: libx264 (CRF) ya da Windows h264_mf (kalite modu).
+        args = crate::ffmpeg::cpu_args(encoder, cq.parse().unwrap_or(23), "veryfast");
+        if encoder == "libx264" {
+            push(&mut args, &["-pix_fmt", "yuv420p"]);
+        }
     }
     if encoder.ends_with("_nvenc") {
         // Sabit kalite (CQ) + üst sınır: hareketsiz sahnelerde bit hızı kendiliğinden düşer, kalite hep aynı kalır.
         // Eskiden -b:v hedefi CQ'yu eziyordu ve kayıtlar sahneden bağımsız ~25-30 Mbps oluyordu.
         push(&mut args, &cq_capped(bitrate).iter().map(String::as_str).collect::<Vec<_>>());
-    } else if encoder != "libx264" {
+    } else if encoder != "libx264" && encoder != "h264_mf" {
         push(&mut args, &[
             "-b:v", &format!("{bitrate}M"),
             "-maxrate", &format!("{}M", bitrate * 3 / 2),
