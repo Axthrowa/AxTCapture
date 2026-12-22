@@ -529,7 +529,7 @@ impl Engine {
             return Err("Görüntü dosyası düzenlenemez.".into());
         }
         if !ffmpeg_available() {
-            return Err("Dışa aktarma için ffmpeg PATH üzerinde olmalı.".into());
+            return Err("Dışa aktarma için FFmpeg gerekli; uygulamayı yeniden kur.".into());
         }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let new_id = new_id();

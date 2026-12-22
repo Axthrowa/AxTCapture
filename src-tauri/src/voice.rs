@@ -174,9 +174,21 @@ fn spawn_check(audio: Vec<f32>, phrase: String) {
     });
 }
 
-/// Son sesli komut denemeleri: %TEMP%\axt-voice.log (sorun giderme için; 200 KB'ı geçince sıfırlanır).
+/// Sorun giderme: yalnızca AXT_DEBUG tanımlıyken konuşmalar ve duyulan metin diskte tutulur.
+fn debug() -> bool {
+    std::env::var_os("AXT_DEBUG").is_some()
+}
+
+fn log_path() -> PathBuf {
+    std::env::temp_dir().join("axt-voice.log")
+}
+
+/// Son sesli komut denemeleri: %TEMP%\axt-voice.log (200 KB'ı geçince sıfırlanır).
 fn log(line: &str) {
-    let path = std::env::temp_dir().join("axt-voice.log");
+    if !debug() {
+        return;
+    }
+    let path = log_path();
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 200_000) {
         let _ = std::fs::remove_file(&path);
     }
@@ -187,25 +199,43 @@ fn log(line: &str) {
 
 fn transcribe(audio: &[f32], phrase: &str) -> Option<String> {
     let (exe, model) = crate::editor::whisper_paths()?;
-    transcribe_with(&exe, &model, audio, phrase)
+    transcribe_with(&recordings(), if debug() { KEEP } else { 0 }, &exe, &model, audio, phrase)
 }
 
-/// Son konuşmaların ses dosyaları (%TEMP%\axt-voice\): sorun giderme ve eşik ayarı için son 20'si saklanır.
-fn keep_wav(audio: &[f32]) -> Option<PathBuf> {
-    let dir = std::env::temp_dir().join("axt-voice");
-    std::fs::create_dir_all(&dir).ok()?;
-    let mut old: Vec<PathBuf> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wav")).collect();
-    old.sort();
-    while old.len() >= 20 {
-        let _ = std::fs::remove_file(old.remove(0));
+/// Hata ayıklamada saklanan son konuşma sayısı (%TEMP%\axt-voice\).
+const KEEP: usize = 20;
+
+fn recordings() -> PathBuf {
+    std::env::temp_dir().join("axt-voice")
+}
+
+/// Eski sürümlerin ve yarıda kalan çözümlemelerin bıraktığı konuşma kayıtlarını siler (açılışta).
+pub fn forget_recordings() {
+    if !debug() {
+        trim_wavs(&recordings(), 0);
+        let _ = std::fs::remove_file(log_path());
     }
+}
+
+/// Klasördeki konuşma kayıtlarının yalnızca son `keep` tanesini bırakır.
+fn trim_wavs(dir: &Path, keep: usize) {
+    let Ok(files) = std::fs::read_dir(dir) else { return };
+    let mut wavs: Vec<PathBuf> = files.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wav")).collect();
+    wavs.sort();
+    for old in &wavs[..wavs.len().saturating_sub(keep)] {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+fn save_wav(dir: &Path, audio: &[f32]) -> Option<PathBuf> {
+    std::fs::create_dir_all(dir).ok()?;
     let wav = dir.join(format!("{}.wav", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
     write_wav(&wav, audio).ok()?;
     Some(wav)
 }
 
-fn transcribe_with(exe: &Path, model: &Path, audio: &[f32], phrase: &str) -> Option<String> {
-    let wav = keep_wav(audio)?;
+fn transcribe_with(dir: &Path, keep: usize, exe: &Path, model: &Path, audio: &[f32], phrase: &str) -> Option<String> {
+    let wav = save_wav(dir, audio)?;
     let threads = std::thread::available_parallelism().map(|n| (n.get() / 4).clamp(2, 4)).unwrap_or(2);
     // Düşük öncelik: oyun kare hızından çalmasın.
     let out = crate::capture::background(&exe.to_string_lossy())
@@ -220,6 +250,7 @@ fn transcribe_with(exe: &Path, model: &Path, audio: &[f32], phrase: &str) -> Opt
         .stdin(Stdio::null())
         .tool_output(QUICK)
         .ok();
+    trim_wavs(dir, keep);
     let out = out?;
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -395,6 +426,21 @@ mod tests {
         assert_eq!(GOT.lock().unwrap().len(), 2);
     }
 
+    /// Konuşma çözüldükten sonra diskte kalmaz (whisper çalışmasa bile); hata ayıklamada son N dosya kalır.
+    #[test]
+    fn speech_is_not_left_on_disk() {
+        let dir = std::env::temp_dir().join(format!("axt-voice-test-{}", std::process::id()));
+        let count = || std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+        for (keep, left) in [(2, 2), (0, 0)] {
+            for _ in 0..3 {
+                transcribe_with(&dir, keep, Path::new("axt-olmayan-whisper"), Path::new("yok.bin"), &[0.1; 160], "klip al");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert_eq!(count(), left, "saklanacak: {keep}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Uçtan uca: gerçek konuşma sesi (AXT_VOICE_WAV, 16 kHz mono 16 bit) gürültüye gömülür,
     /// dinleyiciden geçer ve kurulu whisper ile çözülür. Whisper ya da ses yoksa atlanır.
     #[test]
@@ -425,7 +471,7 @@ mod tests {
         play(&mut v, &noise(1.0, fan));
         let audio = AUDIO.lock().unwrap().clone();
         assert!(!audio.is_empty(), "konuşma yakalanmalı");
-        let heard = transcribe_with(&exe, &model, &audio, "klip al").unwrap();
+        let heard = transcribe_with(&recordings(), KEEP, &exe, &model, &audio, "klip al").unwrap();
         assert!(matches_command(&heard, "klip al"), "duyulan: {heard:?}");
     }
 }

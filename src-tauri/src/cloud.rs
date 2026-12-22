@@ -194,6 +194,16 @@ pub fn presign_get(creds: &Credentials, endpoint: &str, path: &str, expires: u64
     format!("{}{}?{}", endpoint.trim_end_matches('/'), uri_encode(path, true), q.join("&"))
 }
 
+/// Klip ve erişim anahtarı şifresiz ağdan gönderilmez; http yalnızca bu bilgisayardaki sunucu için.
+pub fn require_https(url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url.trim()).ok();
+    let local = |u: &reqwest::Url| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    match parsed {
+        Some(u) if u.scheme() == "https" || (u.scheme() == "http" && local(&u)) => Ok(()),
+        _ => Err("Adres https:// ile başlamalı: şifresiz bağlantıda klip ve erişim anahtarı ağdan okunabilir.".into()),
+    }
+}
+
 fn host_of(endpoint: &str) -> String {
     endpoint
         .trim_start_matches("https://")
@@ -206,6 +216,9 @@ fn host_of(endpoint: &str) -> String {
 
 fn s3_settings(settings: &UserSettings) -> Result<(String, String, String, String), String> {
     let endpoint = settings.s3_endpoint.trim().trim_end_matches('/').to_string();
+    if !endpoint.is_empty() {
+        require_https(&endpoint)?;
+    }
     let bucket = settings.s3_bucket.trim().to_string();
     let access = settings.s3_access_key.trim().to_string();
     let secret_key = secret("s3-secret");
@@ -425,6 +438,7 @@ fn http_upload(settings: &UserSettings, path: &Path, privacy: &str, expiry_days:
     if url.is_empty() {
         return Err("Sunucu adresi ayarlanmadı.".into());
     }
+    require_https(url)?;
     let part = reqwest::blocking::multipart::Part::file(path)
         .map_err(|e| e.to_string())?
         .mime_str("video/mp4")
@@ -588,6 +602,30 @@ mod tests {
 #[cfg(test)]
 mod live {
     use super::*;
+
+    #[test]
+    fn clips_and_keys_are_never_sent_over_plain_http() {
+        for ok in ["https://sunucu.com/x", "http://127.0.0.1:9000", "http://localhost:80/a", "http://[::1]:9000"] {
+            assert!(require_https(ok).is_ok(), "{ok}");
+        }
+        for bad in ["http://sunucu.com", "http://localhost.kotu.com", "http://127.0.0.1@kotu.com/", "ftp://x.com", "sunucu.com", ""] {
+            assert!(require_https(bad).is_err(), "{bad}");
+        }
+        // Üç gönderim yolu da denetler. Adres kapalı: denetim olmasa hata "bağlanılamadı" olurdu.
+        let url = "http://sunucu.invalid/yukle".to_string();
+        let file = std::env::temp_dir().join(format!("axt-https-{}.mp4", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let http = UserSettings { share_target: "http".into(), share_http_url: url.clone(), ..Default::default() };
+        let s3 = UserSettings { share_target: "s3".into(), s3_endpoint: url.clone(), ..Default::default() };
+        for (name, error) in [
+            ("http", upload(&http, &file, "unlisted", 0).map(|_| ()).unwrap_err()),
+            ("s3", upload(&s3, &file, "unlisted", 0).map(|_| ()).unwrap_err()),
+            ("discord", crate::share::post_clip(&url, &file.to_string_lossy(), String::new()).unwrap_err()),
+        ] {
+            assert!(error.contains("https"), "{name}: {error}");
+        }
+        let _ = std::fs::remove_file(&file);
+    }
 
     /// Yerel test sunucusuna gerçek yükleme (AXT_HTTP_TEST=<adres>, AXT_SAMPLE_CLIP=<mp4>).
     #[test]

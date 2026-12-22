@@ -1220,9 +1220,21 @@ fn parse_hotkey(key: &str, fallback: Code) -> Shortcut {
         .unwrap_or_else(|_| Shortcut::new(None, fallback))
 }
 
+/// Windows açılışında çalıştırılacak komut satırı.
+fn startup_command(exe: &std::path::Path) -> String {
+    format!("\"{}\"", exe.display())
+}
+
+#[cfg(test)]
+#[test]
+fn startup_command_is_quoted() {
+    // Tırnaksız "C:\\Program Files\\…" yazılırsa Windows önce C:\\Program.exe'yi dener.
+    assert_eq!(startup_command(std::path::Path::new(r"C:\Program Files\AxT Capture\axt.exe")), r#""C:\Program Files\AxT Capture\axt.exe""#);
+}
+
 fn apply_launch(enabled: bool) {
     let Ok(exe) = std::env::current_exe() else { return };
-    let path = exe.to_string_lossy().to_string();
+    let path = startup_command(&exe);
     let mut command = capture::hidden("reg");
     if enabled {
         command.args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "AxTCapture", "/t", "REG_SZ", "/d", &path, "/f"]);
@@ -1931,6 +1943,7 @@ pub fn run() {
             });
             let boot = app.state::<Engine>().snapshot().settings;
             apply_launch(boot.launch_on_startup);
+            voice::forget_recordings();
             if boot.start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
                     set_shown(&window, false);

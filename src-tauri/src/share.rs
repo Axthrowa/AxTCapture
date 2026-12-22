@@ -44,7 +44,8 @@ pub fn send_discord_now(settings: &UserSettings, path: &str, title: &str) -> Res
     post_clip(&hook, path, title.to_string())
 }
 
-fn post_clip(hook: &str, path: &str, content: String) -> Result<(), String> {
+pub(crate) fn post_clip(hook: &str, path: &str, content: String) -> Result<(), String> {
+    crate::cloud::require_https(hook)?;
     let file = Path::new(path);
     let len = std::fs::metadata(file).map(|m| m.len()).map_err(|e| e.to_string())?;
     if len > DISCORD_LIMIT {

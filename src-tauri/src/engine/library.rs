@@ -273,7 +273,7 @@ impl Engine {
             return Err("Görüntü dosyası kırpılamaz.".into());
         }
         if !ffmpeg_available() {
-            return Err("Kırpma için ffmpeg PATH üzerinde olmalı.".into());
+            return Err("Kırpma için FFmpeg gerekli; uygulamayı yeniden kur.".into());
         }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let new_clip_id = new_id();

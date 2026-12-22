@@ -80,7 +80,7 @@ export default function WindowsPanel({ opt, setOpt }) {
       <Row title="Donanım hızlandırmalı GPU zamanlaması (HAGS)" text="Windows grafik ayarları sayfasını açar.">
         <button onClick={() => fetch('/api/open-gpu-settings', { method: 'POST' })} className="rounded-lg bg-gray-800 px-3 py-2 text-xs text-white">Windows'ta aç</button>
       </Row>
-      <Row title="Her zaman yönetici olarak çalıştır" text="Yönetici olarak açılan oyunlarda kısayollar ve pencere yakalama ancak yönetici yetkisiyle çalışır. Açılışta Windows onay ister (UAC); bir sonraki açılışta geçerli olur.">
+      <Row title="Her zaman yönetici olarak çalıştır" text="Yönetici olarak açılan oyunlarda kısayollar ve pencere yakalama ancak yönetici yetkisiyle çalışır. Açılışta Windows onay ister (UAC); bir sonraki açılışta geçerli olur. Yönetici yetkisiyle yalnızca uygulamayla gelen FFmpeg çalıştırılır; sesli komut ve otomatik altyazı kapalı olur.">
         <div className="flex items-center gap-3">
           <AdminBadge />
           <Toggle checked={!!opt.runAsAdmin} onChange={(runAsAdmin) => setOpt({ runAsAdmin })} />
