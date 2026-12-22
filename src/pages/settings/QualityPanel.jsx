@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { call } from '../../lib/desktop';
 import { Row, Choice } from '../../components/ui';
 import { PerfPanel } from './MedalExtras';
-import { PageTitle, QUALITY_PRESETS } from './common';
+import { QUALITY_PRESETS } from '../../lib/quality';
+import { PageTitle } from './common';
 
 const RESOLUTIONS = [
   ['640x360', '360p'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['2560x1440', '1440p'], ['3840x2160', '2160p (4K)'],

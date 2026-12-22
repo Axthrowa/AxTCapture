@@ -1,44 +1,15 @@
 // FAZ K · Medal ayarlarının eksik parçaları: sistem yükü + kalite uyarıları, mikrofon cihazı ve canlı seviye,
 // depolama sınırı + disk bilgisi, elle eklenen oyunlar listesi.
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Mic, RefreshCw, X, HardDrive, Sparkles } from 'lucide-react';
-import { desktop, formatBytes } from '../../lib/desktop';
+import { AlertTriangle, Mic, RefreshCw, X, HardDrive, Sparkles } from 'lucide-react';
+import { call, desktop, formatBytes } from '../../lib/desktop';
 import { pollShown } from '../../lib/events';
+import { qualityWarnings } from '../../lib/quality';
 import { Row, Toggle, Choice, Slider, Button } from '../../components/ui';
 
 // ---------------------------------------------------------------------------
 // K2 · Kalite uyarıları ve canlı sistem yükü
 // ---------------------------------------------------------------------------
-
-const BASE = 1920 * 1080 * 60;
-
-/** Seçili kalite ayarına ve anlık yüke göre uyarılar (saf işlev; test edilebilir). */
-export function qualityWarnings({ resolution = '1920x1080', fps = 60, mbps = 30, encoder = '', stats = null }) {
-  const [w, h] = String(resolution).split('x').map(Number);
-  const rate = (w || 1920) * (h || 1080) * (Number(fps) || 60);
-  const out = [];
-  if (encoder === 'libx264' && rate > BASE * 1.01) {
-    out.push({ level: 'bad', text: 'Yazılım (CPU) kodlayıcı 1080p60 üstünde oyunu yavaşlatır. GPU kodlayıcı seç ya da kaliteyi düşür.' });
-  } else if (encoder === 'libx264') {
-    out.push({ level: 'warn', text: 'Yazılım kodlayıcı işlemciyi kullanır; oyunda FPS düşebilir.' });
-  }
-  if (rate >= 2560 * 1440 * 120) {
-    out.push({ level: 'warn', text: 'Bu ayar (1440p 120+ FPS ya da 4K) güçlü bir ekran kartı ister; düşük donanımda kayıtta kare atlaması olabilir.' });
-  }
-  const bpp = (Number(mbps) * 1e6) / rate;
-  if (bpp < 0.03) {
-    const need = Math.ceil((rate * 0.05) / 1e6);
-    out.push({ level: 'warn', text: `Bit hızı bu çözünürlük ve FPS için düşük; hızlı sahnelerde görüntü bloklaşabilir (öneri: en az ${need} Mbps).` });
-  } else if (bpp > 0.4) {
-    out.push({ level: 'info', text: 'Bit hızı bu çözünürlük için gereğinden yüksek; görüntü iyileşmez, dosyalar büyür.' });
-  }
-  if (stats) {
-    if (stats.cpu > 85) out.push({ level: 'bad', text: `İşlemci şu an %${Math.round(stats.cpu)} dolu. Kayıt takılabilir; arka plandaki uygulamaları kapat.` });
-    if (stats.gpu > 92) out.push({ level: 'bad', text: `Ekran kartı şu an %${Math.round(stats.gpu)} dolu. Kayıt kare düşürebilir; FPS'i ya da çözünürlüğü düşür.` });
-    if (stats.ramTotalMb > 0 && stats.ramUsedMb / stats.ramTotalMb > 0.92) out.push({ level: 'warn', text: 'Bellek neredeyse dolu; oyun ve kayıt takılabilir. Arka plandaki uygulamaları kapat.' });
-  }
-  return out;
-}
 
 function Bar({ label, value, hint }) {
   const v = value < 0 ? null : Math.min(100, value);
@@ -58,6 +29,16 @@ function Bar({ label, value, hint }) {
 
 export function PerfPanel({ resolution, fps, mbps, encoder }) {
   const [stats, setStats] = useState(null);
+  // "Otomatik"te ya da seçilen çalışmazsa kayıt başka kodlayıcıyla yapılır; uyarılar ona göre.
+  const [used, setUsed] = useState('');
+  useEffect(() => {
+    let alive = true;
+    setUsed('');
+    call('recording_encoder', { encoder: encoder || '' }).then((name) => alive && setUsed(name || '')).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [encoder]);
   useEffect(() => {
     let alive = true;
     let busy = false;
@@ -77,11 +58,11 @@ export function PerfPanel({ resolution, fps, mbps, encoder }) {
       stop();
     };
   }, []);
-  const warnings = qualityWarnings({ resolution, fps, mbps, encoder, stats });
+  const warnings = qualityWarnings({ resolution, fps, mbps, encoder: used, stats });
   const perMinute = Math.round((Number(mbps) || 0) * 7.5);
   return (
     <>
-      <Row title="Sistem yükü" text={`Canlı ölçüm (5 sn'de bir). Bu ayarla klipler dakikada yaklaşık ${perMinute} MB yer kaplar.`}>
+      <Row title="Sistem yükü" text={`Canlı ölçüm (5 sn'de bir). GPU kodlayıcıda klipler dakikada en çok yaklaşık ${perMinute} MB yer kaplar; sakin sahneler çok daha az.`}>
         <div className="space-y-2.5">
           <Bar label="İşlemci" value={stats?.cpu ?? -1} hint={stats ? `${stats.cores} çekirdek` : ''} />
           <Bar label="Ekran kartı" value={stats?.gpu ?? -1} hint={stats?.vramTotalMb ? `${(stats.vramUsedMb / 1024).toFixed(1)}/${(stats.vramTotalMb / 1024).toFixed(0)} GB` : 'yalnızca NVIDIA'} />
@@ -92,8 +73,8 @@ export function PerfPanel({ resolution, fps, mbps, encoder }) {
       {warnings.length > 0 && (
         <div className="space-y-2 border-b border-gray-800 py-4">
           {warnings.map((w) => (
-            <div key={w.text} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${w.level === 'bad' ? 'bg-red-500/10 text-red-300' : w.level === 'warn' ? 'bg-amber-500/10 text-amber-200' : 'bg-gray-800 text-gray-300'}`}>
-              {w.level === 'info' ? <Activity className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+            <div key={w.text} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${w.level === 'bad' ? 'bg-red-500/10 text-red-300' : 'bg-amber-500/10 text-amber-200'}`}>
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{w.text}</span>
             </div>
           ))}
