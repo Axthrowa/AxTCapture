@@ -1,0 +1,10 @@
+{
+  "identifier": "overlay",
+  "description": "Oyun içi kaplama: yalnızca olay dinler. Uygulama komutları lib.rs içindeki OVERLAY_COMMANDS ile sınırlı.",
+  "windows": [
+    "overlay"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}

@@ -465,6 +465,7 @@ fn pick_folder_blocking() -> Result<Option<String>, String> {
     if path.is_empty() {
         Ok(None)
     } else {
+        asset_scope::allow_tree(&path);
         Ok(Some(path))
     }
 }
@@ -474,9 +475,13 @@ fn open_folder(path: String) -> Result<(), String> {
     let target = if path.trim().is_empty() {
         models::default_output_dir()
     } else {
-        std::path::PathBuf::from(path)
+        asset_scope::ensure_in_roots(path.trim())?
     };
     let _ = std::fs::create_dir_all(&target);
+    // Gezgin'e dosya verilirse onu çalıştırır.
+    if !target.is_dir() {
+        return Err("Klasör bulunamadı.".into());
+    }
     let mut command = capture::hidden("explorer");
     command.arg(&target);
     let _ = command.spawn();
@@ -615,6 +620,7 @@ async fn rescan_linked(app: tauri::AppHandle) -> Result<usize, String> {
 #[tauri::command]
 async fn make_screen_template(app: tauri::AppHandle, image: String, region: Vec<f32>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let image = asset_scope::ensure_in_roots(&image)?;
         let root = std::path::PathBuf::from(app.state::<Engine>().snapshot().settings.output_dir).join("templates");
         let out = root.join(format!("sablon-{}.png", chrono::Local::now().timestamp_millis()));
         let frac = [
@@ -623,7 +629,7 @@ async fn make_screen_template(app: tauri::AppHandle, image: String, region: Vec<
             region.get(2).copied().unwrap_or(0.1),
             region.get(3).copied().unwrap_or(0.05),
         ];
-        screen_detect::make_template(std::path::Path::new(&image), frac, &out)?;
+        screen_detect::make_template(&image, frac, &out)?;
         Ok(out.to_string_lossy().to_string())
     })
     .await
@@ -672,7 +678,7 @@ fn set_ui_scale(app: tauri::AppHandle, state: State<Engine>, scale: f32) -> Resu
 #[tauri::command]
 async fn test_hud_detect(game: String, path: String) -> Result<Vec<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        hud_detect::scan_video(std::path::Path::new(&path), &game).map(|events| {
+        hud_detect::scan_video(&asset_scope::ensure_in_roots(&path)?, &game).map(|events| {
             events
                 .into_iter()
                 .map(|(second, event)| serde_json::json!({ "second": second, "kind": event.kind, "title": event.title }))
@@ -686,7 +692,10 @@ async fn test_hud_detect(game: String, path: String) -> Result<Vec<serde_json::V
 /// Bir algılayıcıyı görüntü/video üzerinde dener; eşleşme puanını (0–1) döner.
 #[tauri::command]
 async fn test_screen_trigger(trigger: models::ScreenTrigger, path: String) -> Result<f32, String> {
-    tauri::async_runtime::spawn_blocking(move || screen_detect::score(std::path::Path::new(&path), &trigger))
+    tauri::async_runtime::spawn_blocking(move || {
+        asset_scope::ensure_in_roots(&trigger.template)?;
+        screen_detect::score(&asset_scope::ensure_in_roots(&path)?, &trigger)
+    })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -707,6 +716,7 @@ async fn refresh_share_link(app: tauri::AppHandle, id: String) -> Result<Clip, S
 
 #[tauri::command]
 fn copy_clip_file(path: String) -> Result<(), String> {
+    asset_scope::ensure_in_roots(&path)?;
     cloud::copy_file_to_clipboard(&path)
 }
 
@@ -920,10 +930,11 @@ fn frontend_log(level: String, message: String) {
 }
 
 #[tauri::command]
-fn reveal_file(path: String) {
+fn reveal_file(path: String) -> Result<(), String> {
+    let path = asset_scope::local_file(&path)?;
     let mut command = capture::hidden("explorer");
-    command.arg(format!("/select,{}", path.replace('/', "\\")));
-    let _ = command.spawn();
+    command.arg(format!("/select,{}", path.to_string_lossy().replace('/', "\\")));
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1293,6 +1304,16 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
     let _ = app.emit("state", engine.snapshot());
 }
 
+/// Kaplama penceresinin çalıştırabildiği komutlar (Overlay.jsx). Silme, klibi kimliğiyle çöpe taşır.
+const OVERLAY_COMMANDS: &[&str] = &[
+    "snapshot", "storage_info", "hide_overlay", "save_instant_clip", "take_screenshot", "start_session", "stop_session",
+    "add_bookmark", "share_clip", "copy_text", "delete_clip", "trim_clip", "toggle_favorite", "frontend_log",
+];
+
+fn command_allowed(window: &str, command: &str) -> bool {
+    window == "main" || (window == "overlay" && OVERLAY_COMMANDS.contains(&command))
+}
+
 /// Oyun içi kaplama: oyunun üstünde saydam, her zaman üstte, görev çubuğunda görünmeyen pencere.
 /// Kenarlıksız pencere modunda oyunun üstünde görünür; exclusive tam ekranda görünmez.
 fn toggle_overlay(app: &tauri::AppHandle) {
@@ -1410,6 +1431,132 @@ pub fn run() {
         return;
     }
 
+    let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+        snapshot,
+        import_match_demo,
+        attach_match_demos,
+        check_update,
+        install_update,
+        hide_overlay,
+        copy_text,
+        list_windows,
+        select_window,
+        save_settings,
+        set_ui_scale,
+        test_hud_detect,
+        start_replay,
+        start_session,
+        stop_session,
+        set_replay,
+        stop_capture,
+        save_instant_clip,
+        add_bookmark,
+        take_screenshot,
+        trim_clip,
+        delete_clip,
+        delete_match,
+        clear_matches,
+        open_gpu_settings,
+        test_microphone,
+        mark_moment,
+        toggle_favorite,
+        update_clip,
+        albums_list,
+        album_create,
+        album_add,
+        album_remove,
+        album_rename,
+        album_delete,
+        album_set,
+        album_export,
+        refresh_people,
+        tag_catalog,
+        film_reel,
+        storage_info,
+        list_mics,
+        compress_library_info,
+        compress_library_start,
+        compress_library_stop,
+        trash_list,
+        trash_restore,
+        trash_purge,
+        backup_create,
+        backup_restore,
+        relink_missing,
+        status,
+        storage_allow_overwrite,
+        sync_library,
+        supercut,
+        split_session,
+        perf_stats,
+        storage_analysis,
+        purge_editor_files,
+        export_clips,
+        list_gpus,
+        cycle_game,
+        list_webcams,
+        webcam_preview,
+        list_audio_apps,
+        rescan_linked,
+        make_screen_template,
+        save_screen_template,
+        test_screen_trigger,
+        share_clip,
+        refresh_share_link,
+        copy_clip_file,
+        store_share_secret,
+        share_secret_status,
+        send_to_discord,
+        reveal_file,
+        frontend_log,
+        export_edit,
+        install_game_hooks,
+        auto_clip_catalog,
+        auto_clip_events,
+        auto_clip_test,
+        list_monitors,
+        studio_stats,
+        make_montage,
+        save_coach_note,
+        store_youtube_token,
+        toggle_live_overlay,
+        is_elevated,
+        pick_folder,
+        open_folder,
+        editor::editor_probe,
+        editor::editor_paths,
+        editor::editor_pick_files,
+        editor::editor_import_bytes,
+        editor::editor_waveform,
+        editor::editor_audio_stream,
+        editor::editor_filmstrip,
+        editor::editor_proxy,
+        editor::editor_preview_proxy,
+        editor::editor_reverse,
+        assets::assets_search,
+        assets::assets_fetch,
+        assets::assets_manifest,
+        assets::assets_installed,
+        assets::assets_licenses,
+        assets::app_info,
+        assets::assets_install,
+        assets::assets_remove,
+        editor::editor_scan_folder,
+        editor::editor_render_begin,
+        editor::editor_render_chunk,
+        editor::editor_render_finish,
+        editor::editor_render_cancel,
+        editor::editor_save_snapshot,
+        editor::editor_projects_list,
+        editor::editor_project_save,
+        editor::editor_project_load,
+        editor::editor_project_delete,
+        editor::editor_library_get,
+        editor::editor_library_save,
+        editor::editor_whisper_status,
+        editor::editor_whisper_install,
+        editor::editor_transcribe
+    ]);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -1756,132 +1903,13 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            snapshot,
-            import_match_demo,
-            attach_match_demos,
-            check_update,
-            install_update,
-            hide_overlay,
-            copy_text,
-            list_windows,
-            select_window,
-            save_settings,
-            set_ui_scale,
-            test_hud_detect,
-            start_replay,
-            start_session,
-            stop_session,
-            set_replay,
-            stop_capture,
-            save_instant_clip,
-            add_bookmark,
-            take_screenshot,
-            trim_clip,
-            delete_clip,
-            delete_match,
-            clear_matches,
-            open_gpu_settings,
-            test_microphone,
-            mark_moment,
-            toggle_favorite,
-            update_clip,
-            albums_list,
-            album_create,
-            album_add,
-            album_remove,
-            album_rename,
-            album_delete,
-            album_set,
-            album_export,
-            refresh_people,
-            tag_catalog,
-            film_reel,
-            storage_info,
-            list_mics,
-            compress_library_info,
-            compress_library_start,
-            compress_library_stop,
-            trash_list,
-            trash_restore,
-            trash_purge,
-            backup_create,
-            backup_restore,
-            relink_missing,
-            status,
-            storage_allow_overwrite,
-            sync_library,
-            supercut,
-            split_session,
-            perf_stats,
-            storage_analysis,
-            purge_editor_files,
-            export_clips,
-            list_gpus,
-            cycle_game,
-            list_webcams,
-            webcam_preview,
-            list_audio_apps,
-            rescan_linked,
-            make_screen_template,
-            save_screen_template,
-            test_screen_trigger,
-            share_clip,
-            refresh_share_link,
-            copy_clip_file,
-            store_share_secret,
-            share_secret_status,
-            send_to_discord,
-            reveal_file,
-            frontend_log,
-            export_edit,
-            install_game_hooks,
-            auto_clip_catalog,
-            auto_clip_events,
-            auto_clip_test,
-            list_monitors,
-            studio_stats,
-            make_montage,
-            save_coach_note,
-            store_youtube_token,
-            toggle_live_overlay,
-            is_elevated,
-            pick_folder,
-            open_folder,
-            editor::editor_probe,
-            editor::editor_paths,
-            editor::editor_pick_files,
-            editor::editor_import_bytes,
-            editor::editor_waveform,
-            editor::editor_audio_stream,
-            editor::editor_filmstrip,
-            editor::editor_proxy,
-            editor::editor_preview_proxy,
-            editor::editor_reverse,
-            assets::assets_search,
-            assets::assets_fetch,
-            assets::assets_manifest,
-            assets::assets_installed,
-            assets::assets_licenses,
-            assets::app_info,
-            assets::assets_install,
-            assets::assets_remove,
-            editor::editor_scan_folder,
-            editor::editor_render_begin,
-            editor::editor_render_chunk,
-            editor::editor_render_finish,
-            editor::editor_render_cancel,
-            editor::editor_save_snapshot,
-            editor::editor_projects_list,
-            editor::editor_project_save,
-            editor::editor_project_load,
-            editor::editor_project_delete,
-            editor::editor_library_get,
-            editor::editor_library_save,
-            editor::editor_whisper_status,
-            editor::editor_whisper_install,
-            editor::editor_transcribe
-        ])
+        .invoke_handler(move |invoke| {
+            if command_allowed(invoke.message.webview_ref().label(), invoke.message.command()) {
+                return commands(invoke);
+            }
+            invoke.resolver.reject("Bu pencere bu komutu çalıştıramaz.");
+            true
+        })
         .run(tauri::generate_context!())
         .expect("AxT Capture başlatılamadı");
 }
@@ -1899,5 +1927,47 @@ mod hotkey_tests {
         assert_eq!(parse_hotkey("Alt+C", Code::F7), Shortcut::new(Some(Modifiers::ALT), Code::KeyC));
         assert_eq!(parse_hotkey("", Code::F6), Shortcut::new(None, Code::F6));
         assert_ne!(parse_hotkey("Alt+F8", Code::F7).id(), parse_hotkey("F8", Code::F7).id());
+    }
+}
+
+#[cfg(test)]
+mod window_access_tests {
+    use super::*;
+
+    #[test]
+    fn overlay_can_run_only_its_own_commands() {
+        for command in ["save_settings", "backup_restore", "trash_purge", "open_folder", "store_share_secret", "install_update", "editor::editor_probe", "editor_probe"] {
+            assert!(command_allowed("main", command));
+            assert!(!command_allowed("overlay", command), "{command}");
+            assert!(!command_allowed("baska", command), "{command}");
+        }
+    }
+
+    /// Kaplama yeni bir komut kullanmaya başlarsa listeye de eklenmeli; yoksa düğme sessizce çalışmaz.
+    #[test]
+    fn overlay_ui_commands_are_all_allowed() {
+        let ui = include_str!("../../src/shell/Overlay.jsx");
+        let bridge = include_str!("../../src/lib/desktop.js");
+        let quoted = |text: &str| text.split('\'').next().unwrap_or("").to_string();
+        let mut used: Vec<String> = ui.split("call('").skip(1).map(quoted).collect();
+        used.extend(["stop_session", "start_session"].map(String::from));
+        for helper in ui.split("desktop.").skip(1).map(|t| t.split('(').next().unwrap_or("")) {
+            let body = bridge.split(&format!("\n  {helper}: ")).nth(1).unwrap_or_else(|| panic!("desktop.{helper} yok"));
+            used.push(quoted(body.split("call('").nth(1).unwrap()));
+        }
+        assert!(used.len() > 8);
+        for command in used {
+            assert!(command_allowed("overlay", &command), "{command}");
+        }
+    }
+
+    #[test]
+    fn overlay_has_its_own_minimal_capability() {
+        let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let main = read(include_str!("../capabilities/default.json"));
+        assert_eq!(main["windows"], serde_json::json!(["main"]));
+        let overlay = read(include_str!("../capabilities/overlay.json"));
+        assert_eq!(overlay["windows"], serde_json::json!(["overlay"]));
+        assert_eq!(overlay["permissions"], serde_json::json!(["core:event:default"]));
     }
 }
