@@ -1,6 +1,7 @@
 //! FAZ M3 · Supercut: bir maçın seçili olay türlerini (öncesi/sonrası saniyeleriyle) tek videoda toplar.
 //! Kaynak: varsa "tüm maç" videosu ve işaretleri, yoksa maç sırasında alınan olay klipleri.
 
+use crate::tool::{LONG, Tool};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -75,7 +76,7 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
             .args(piece_args(*a, *b, crate::editor_core::best_h264_encoder()))
             .arg(&dest)
             .stdin(Stdio::null())
-            .status()
+            .tool_status(LONG)
             .map(|s| s.success())
             .unwrap_or(false);
         if ok && dest.exists() {
@@ -98,7 +99,7 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
         .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
         .arg(output)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(LONG)
         .map(|s| s.success())
         .unwrap_or(false);
     let _ = fs::remove_dir_all(&temp);

@@ -6,6 +6,7 @@
 //! düşük öncelikle ve aynı anda tek çalışır, meşgulken gelen son parça sıraya alınır. Böylece oyun
 //! sırasında işlemci yükü yalnızca gerçekten kısa bir şey söylendiğinde oluşur.
 
+use crate::tool::{QUICK, Tool};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -217,7 +218,7 @@ fn transcribe_with(exe: &Path, model: &Path, audio: &[f32], phrase: &str) -> Opt
         // Komut ipucu: kısa Türkçe komutu ("klip al") modelin "Kali palf", "Gilipli al" gibi yazmasını azaltır.
         .args(["--prompt", &format!("{}.", phrase.trim())])
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .ok();
     let out = out?;
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())

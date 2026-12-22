@@ -2,6 +2,7 @@
 //! Kill/ace/clutch anlarının çevresi ağır çekime alınır ve/veya yakınlaştırılır; geri kalan aynen kalır.
 //! Asıl klibe dokunulmaz, düzenlenmiş kopya ayrı dosya olarak yazılır.
 
+use crate::tool::{LONG, QUICK, Tool};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -107,7 +108,7 @@ fn has_audio(path: &Path) -> bool {
         .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
         .unwrap_or(false)
 }
@@ -116,7 +117,7 @@ fn encoder() -> Vec<String> {
     let list = hidden("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     if list.contains("h264_nvenc") {
@@ -146,7 +147,7 @@ pub fn render(source: &Path, output: &Path, markers: &[Marker], duration: f64, l
         .args(["-movflags", "+faststart"])
         .arg(output)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(LONG)
         .map_err(|e| e.to_string())?;
     if status.success() && output.exists() {
         Ok(())

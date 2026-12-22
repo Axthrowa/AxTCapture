@@ -1,5 +1,6 @@
 //! Video düzenleyici komutları (Tauri). Ağır işler arka plan iş parçacığında çalışır.
 
+use crate::tool::{LONG, Tool};
 use crate::editor_core::{self as core, AudioEntry, MediaInfo, Proxy, Segment};
 use crate::engine::Engine;
 use crate::models::Clip;
@@ -9,7 +10,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -206,13 +207,14 @@ struct Session {
     dir: PathBuf,
     mode: String,
     fps: u32,
-    file: Option<fs::File>,
-    child: Option<Child>,
+    /// Görüntü dosyası ya da kodlayıcının girişi. Kodlayıcı yavaşsa yazma bekler: kilit oturuma özeldir.
+    sink: Mutex<Option<Box<dyn Write + Send>>>,
+    child: Mutex<Option<Child>>,
     video: PathBuf,
 }
 
-fn sessions() -> &'static Mutex<HashMap<String, Session>> {
-    static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+fn sessions() -> &'static Mutex<HashMap<String, Arc<Session>>> {
+    static S: OnceLock<Mutex<HashMap<String, Arc<Session>>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -233,21 +235,22 @@ pub async fn editor_render_begin(app: AppHandle, spec: RenderSpec) -> Result<Str
     let dir = root(&app).join("render").join(&token);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let fps = spec.fps.clamp(1, 240);
-    let (file, child, video) = if spec.mode == "h264" {
+    let (sink, child, video): (Option<Box<dyn Write + Send>>, _, _) = if spec.mode == "h264" {
         let video = dir.join("video.h264");
-        (Some(fs::File::create(&video).map_err(|e| e.to_string())?), None, video)
+        (Some(Box::new(fs::File::create(&video).map_err(|e| e.to_string())?)), None, video)
     } else {
         let video = dir.join("video.mp4");
-        let child = blocking({
+        let mut child = blocking({
             let video = video.clone();
             let q = spec.quality.clone();
             move || core::spawn_jpeg_encoder(fps, &q, &video)
         })
         .await?;
-        (None, Some(child), video)
+        (child.stdin.take().map(|s| Box::new(s) as _), Some(child), video)
     };
     let _ = (spec.width, spec.height);
-    sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(token.clone(), Session { dir, mode: spec.mode, fps, file, child, video });
+    let session = Session { dir, mode: spec.mode, fps, sink: Mutex::new(sink), child: Mutex::new(child), video };
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(token.clone(), Arc::new(session));
     Ok(token)
 }
 
@@ -255,18 +258,13 @@ pub async fn editor_render_begin(app: AppHandle, spec: RenderSpec) -> Result<Str
 pub async fn editor_render_chunk(request: Request<'_>) -> Result<(), String> {
     let token = header(&request, "x-token").ok_or("Oturum anahtarı yok.")?;
     let data = raw_body(&request)?;
-    let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    let s = map.get_mut(&token).ok_or("Dışa aktarma oturumu bulunamadı.")?;
-    if let Some(f) = s.file.as_mut() {
-        f.write_all(&data).map_err(|e| e.to_string())?;
-    } else if let Some(c) = s.child.as_mut() {
-        c.stdin
-            .as_mut()
-            .ok_or("Kodlayıcı girişi kapalı.")?
-            .write_all(&data)
-            .map_err(|e| format!("Kodlayıcıya yazılamadı: {e}"))?;
-    }
-    Ok(())
+    blocking(move || write_chunk(&token, &data)).await
+}
+
+fn write_chunk(token: &str, data: &[u8]) -> Result<(), String> {
+    let session = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(token).cloned().ok_or("Dışa aktarma oturumu bulunamadı.")?;
+    let mut sink = session.sink.lock().unwrap_or_else(|e| e.into_inner());
+    sink.as_mut().ok_or("Kodlayıcı girişi kapalı.")?.write_all(data).map_err(|e| format!("Görüntü yazılamadı: {e}"))
 }
 
 #[derive(Deserialize)]
@@ -309,10 +307,10 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
     let title = if args.title.trim().is_empty() { "Düzenleme".to_string() } else { args.title.clone() };
     let game = args.game.clone();
     let path = blocking(move || {
-        let Session { dir, mode, fps, file, child, video } = session;
-        drop(file);
+        let (dir, mode, fps, video) = (session.dir.clone(), session.mode.clone(), session.fps, session.video.clone());
+        drop(session.sink.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let child = session.child.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut c) = child {
-            drop(c.stdin.take());
             let st = c.wait().map_err(|e| e.to_string())?;
             if !st.success() {
                 let _ = fs::remove_dir_all(&dir);
@@ -361,12 +359,14 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
 
 #[tauri::command]
 pub fn editor_render_cancel(token: String) -> Result<(), String> {
-    if let Some(mut s) = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&token) {
-        drop(s.file.take());
-        if let Some(mut c) = s.child.take() {
+    let session = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&token);
+    if let Some(s) = session {
+        // Önce kodlayıcı kapanır: bekleyen yazma böylece hata alıp kilidi bırakır.
+        if let Some(mut c) = s.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = c.kill();
             let _ = c.wait();
         }
+        drop(s.sink.lock().unwrap_or_else(|e| e.into_inner()).take());
         let _ = fs::remove_dir_all(&s.dir);
     }
     Ok(())
@@ -678,7 +678,7 @@ pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<V
         let out = core::cmd(&program)
             .current_dir(exe.parent().unwrap_or(Path::new(".")))
             .args(&wargs)
-            .output()
+            .tool_output(LONG)
             .map_err(|e| format!("Whisper çalıştırılamadı: {e}"))?;
         let srt = fs::read_to_string(base.with_extension("srt")).unwrap_or_default();
         let _ = fs::remove_dir_all(&work);
@@ -689,4 +689,47 @@ pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<V
         Ok(core::parse_srt(&srt))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Slow(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl Write for Slow {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            let _ = self.0.send(());
+            let _ = self.1.recv_timeout(Duration::from_secs(3));
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn open(token: &str, sink: Box<dyn Write + Send>) {
+        let session = Session { dir: PathBuf::new(), mode: String::new(), fps: 60, sink: Mutex::new(Some(sink)), child: Mutex::new(None), video: PathBuf::new() };
+        sessions().lock().unwrap().insert(token.into(), Arc::new(session));
+    }
+
+    /// Kodlayıcısı yavaş bir dışa aktarma, diğer oturumları (ve iptali) bekletmemeli.
+    #[test]
+    fn slow_encoder_blocks_only_its_own_session() {
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        open("t-yavas", Box::new(Slow(entered_tx, release_rx)));
+        open("t-hizli", Box::new(std::io::sink()));
+        let slow = std::thread::spawn(|| write_chunk("t-yavas", b"x"));
+        entered.recv_timeout(Duration::from_secs(3)).unwrap();
+        let (done_tx, done) = mpsc::channel();
+        std::thread::spawn(move || done_tx.send(write_chunk("t-hizli", b"y")));
+        let quick = done.recv_timeout(Duration::from_secs(1));
+        let _ = release.send(());
+        slow.join().unwrap().unwrap();
+        assert!(matches!(quick, Ok(Ok(()))), "ikinci oturum birincinin yazmasını bekledi");
+        assert!(write_chunk("t-yok", b"x").is_err());
+        sessions().lock().unwrap().retain(|k, _| !k.starts_with("t-"));
+    }
 }

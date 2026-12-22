@@ -1,5 +1,6 @@
 //! Klip puanı (0-100): olaylar + ses tepesi + hareket yoğunluğu. "Günün en iyi klipleri" bununla sıralanır.
 
+use crate::tool::{LONG, Tool};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -27,7 +28,7 @@ pub fn analyze(path: &Path) -> Option<Signals> {
             "-",
         ])
         .stdin(Stdio::null())
-        .output()
+        .tool_output(LONG)
         .ok()?;
     if !out.status.success() {
         return None;

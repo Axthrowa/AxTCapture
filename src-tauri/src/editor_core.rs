@@ -1,6 +1,7 @@
 //! Video düzenleyicinin ffmpeg tarafı: medya bilgisi, ara kopya, dalga formu,
 //! film şeridi, ses miksajı ve son dosyanın birleştirilmesi. Tauri'den bağımsızdır.
 
+use crate::tool::{LONG, QUICK, Tool};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -100,7 +101,7 @@ pub fn probe(path: &str) -> Result<MediaInfo, String> {
     let out = cmd("ffprobe")
         .args(["-v", "error", "-show_streams", "-show_format", "-of", "json"])
         .arg(p)
-        .output()
+        .tool_output(QUICK)
         .map_err(|e| format!("ffprobe çalıştırılamadı: {e}"))?;
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let mut info = MediaInfo { path: path.to_string(), name, kind: kind.clone(), ..Default::default() };
@@ -160,7 +161,7 @@ pub fn audio_stream_count(path: &str) -> usize {
     cmd("ffprobe")
         .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"])
         .arg(path)
-        .output()
+        .tool_output(QUICK)
         .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.trim().is_empty()).count())
         .unwrap_or(0)
 }
@@ -181,7 +182,7 @@ fn file_key(path: &str, extra: &str) -> String {
 }
 
 fn run(mut command: Command, what: &str) -> Result<(), String> {
-    let out = command.stdout(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| format!("{what}: ffmpeg çalıştırılamadı ({e})"))?;
+    let out = command.stdout(Stdio::null()).stderr(Stdio::piped()).tool_output(LONG).map_err(|e| format!("{what}: ffmpeg çalıştırılamadı ({e})"))?;
     if out.status.success() {
         Ok(())
     } else {
@@ -349,6 +350,7 @@ pub fn waveform(cache: &Path, path: &str, stream: usize) -> Result<Vec<u8>, Stri
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
+    crate::tool::bind_to_app(&child);
     let mut raw = Vec::new();
     child.stdout.take().unwrap().read_to_end(&mut raw).map_err(|e| e.to_string())?;
     let _ = child.wait();
@@ -902,7 +904,7 @@ pub fn best_h264_encoder() -> &'static str {
                 .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-c:v", enc, "-f", "null", "-"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status()
+                .tool_status(QUICK)
                 .map(|s| s.success())
                 .unwrap_or(false);
             if ok {
@@ -938,7 +940,9 @@ pub fn spawn_jpeg_encoder(fps: u32, quality: &str, output: &Path) -> Result<std:
     c.args(["-pix_fmt", "yuv420p", "-g", &(fps * 2).to_string()]);
     c.arg(output);
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-    c.spawn().map_err(|e| format!("Kodlayıcı başlatılamadı: {e}"))
+    let child = c.spawn().map_err(|e| format!("Kodlayıcı başlatılamadı: {e}"))?;
+    crate::tool::bind_to_app(&child);
+    Ok(child)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1054,7 +1058,7 @@ pub fn scan_folder(path: &str) -> Vec<MediaInfo> {
                             let d = cmd("ffprobe")
                                 .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
                                 .arg(&p)
-                                .output()
+                                .tool_output(QUICK)
                                 .ok()
                                 .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
                                 .unwrap_or(0.0);
