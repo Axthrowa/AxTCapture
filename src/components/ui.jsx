@@ -1,10 +1,14 @@
 // Ortak yapı taşları. Yeni ekranlar düğme, anahtar, satır, diyalog ve bildirimi buradan alır.
-import React, { useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
+/** Ayarların Basit görünümü: başlığı verilen satırın saklanıp saklanmayacağını söyler. */
+export const RowFilter = createContext(null);
+
 export function Row({ title, text, children }) {
+  if (useContext(RowFilter)?.(title)) return null;
   return (
-    <div className="flex items-start justify-between gap-6 border-b border-gray-800 py-4">
+    <div data-row className="flex items-start justify-between gap-6 border-b border-gray-800 py-4">
       <div className="min-w-0">
         <div className="text-sm font-semibold text-white">{title}</div>
         {text && <p className="mt-1 max-w-xl text-xs leading-relaxed text-gray-400">{text}</p>}
