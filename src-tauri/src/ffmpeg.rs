@@ -22,7 +22,8 @@ fn bundled_dir() -> Option<PathBuf> {
 /// ffmpeg/ffprobe için bulunan tam yol ve nereden geldiği; bulunamazsa PATH'e bırakılır.
 fn resolve(name: &str, custom: &str, bundled: Option<&Path>) -> (PathBuf, &'static str) {
     let exe = format!("{name}.exe");
-    if !custom.is_empty() {
+    // Ağ paylaşımındaki (UNC) klasörden program çalıştırılmaz.
+    if !custom.is_empty() && !custom.replace('/', "\\").starts_with(r"\\") {
         let path = Path::new(custom).join(&exe);
         if path.is_file() {
             return (path, "custom");
@@ -132,6 +133,10 @@ mod tests {
         assert_eq!(resolve("ffmpeg", "", Some(&bundled)), (bundled.join("ffmpeg.exe"), "bundled"));
         assert_eq!(resolve("ffmpeg", "", Some(&root.join("yok"))), (PathBuf::from("ffmpeg"), "path"));
         assert_eq!(program("powershell"), PathBuf::from("powershell"));
+        // Ağ paylaşımından program çalıştırılmaz (aynı klasör, UNC yazımıyla).
+        for unc in [format!(r"\\?\{custom_str}"), format!("//?/{custom_str}")] {
+            assert_eq!(resolve("ffmpeg", &unc, Some(&bundled)).1, "bundled", "{unc}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

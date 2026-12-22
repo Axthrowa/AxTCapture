@@ -210,7 +210,7 @@ impl Engine {
     }
 
     pub fn save_settings(&self, mut next: UserSettings) -> Result<UserSettings, String> {
-        // Eski yedekten geri yüklenen ayarlar düz sır içerebilir.
+        // Gelen ayarlarda düz sır varsa keyring'e taşınır; dosyaya yazılmaz.
         crate::cloud::migrate_secrets(&mut next, crate::cloud::store_secret);
         let root = PathBuf::from(&next.output_dir);
         fs::create_dir_all(root.join("clips")).map_err(|e| e.to_string())?;
@@ -1161,7 +1161,7 @@ mod live_tests {
     use super::*;
 
     impl Engine {
-        fn for_test(settings: UserSettings) -> Self {
+        pub(super) fn for_test(settings: UserSettings) -> Self {
             let root = PathBuf::from(&settings.output_dir);
             let _ = fs::create_dir_all(root.join("clips"));
             Self {
