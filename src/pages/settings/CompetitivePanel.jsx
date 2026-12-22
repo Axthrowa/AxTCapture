@@ -177,19 +177,37 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           title="PUBG: BATTLEGROUNDS"
           method={opt.pubgReplay !== false ? 'Maç sonu replay (Medal yöntemi)' : opt.hudDetect !== false ? 'Ekran algılama' : 'Kapalı'}
           ok={opt.pubgReplay !== false || opt.hudDetect !== false}
-          events="Öldürme (çift/üçlü seri), yere yıkma, yere düştün, ölüm, Chicken Dinner"
+          events="Öldürme, yere yıkma, asist (replay), yere düştün, ölüm, Chicken Dinner"
         >
           <label className="flex items-start gap-2 text-xs text-slate-300">
             <input type="checkbox" className="mt-0.5" checked={opt.pubgReplay !== false} onChange={(e) => setOpt({ pubgReplay: e.target.checked })} />
             <span>
-              Maç sonu replay analizi: maç bitince oyunun kendi replay kaydındaki olaylar okunur ve klipler kesilir (Medal böyle yapar).
-              Bunun için PUBG açıkken kayıt maç boyunca (en fazla 45 dk, diskte 12 GB'tan fazla boş yer varsa) tutulur. PUBG'de replay kaydı açık olmalı.
+              Maç sonu replay: yalnızca senin Steam kimliğin. Lobide ve takım arkadaşını izlerken klip açmaz.
+              PUBG’de replay kaydı açık olmalı; kayıt maç boyunca tutulur (en fazla 45 dk, diskte 12 GB’tan fazla boş yer varsa).
             </span>
           </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={opt.hudDetect !== false} onChange={(e) => setOpt({ hudDetect: e.target.checked })} />
-            Anlık ekran algılama: öldürme/yere yıkma bildirimini maç sırasında yakala (her dilde çalışır)
-          </label>
+          <div className="space-y-1.5 rounded-lg bg-slate-900/80 p-2">
+            <div className="text-[11px] font-semibold text-slate-200">Canlı ekran</div>
+            {[
+              [false, false, 'Kapalı', 'Lobide ve izlerken klip yok. Öldürme ve asistlerin maç bitince, yalnızca senin replay kaydından kesilir.'],
+              [true, false, 'Öldürme ve yere yıkma', 'Maç sırasında yakalanır. İzlediğin kişinin aynı bildirimi de klip olabilir. Asist yalnızca replay’den gelir.'],
+              [true, true, 'Asist de ekrandan', 'Mavi asist yazısı da anında klip olur. Lobi arayüzü ve izlediğin kişi yanlış asist açabilir.'],
+            ].map(([hud, assist, label, text]) => {
+              const selected = (opt.hudDetect !== false) === hud && (opt.pubgHudAssist === true) === assist;
+              return (
+                <label key={label} className={`flex items-start gap-2 rounded-md p-1.5 text-[11px] cursor-pointer ${selected ? 'bg-indigo-500/10 text-white' : 'text-slate-300'}`}>
+                  <input
+                    type="radio"
+                    name="pubgLive"
+                    className="mt-0.5"
+                    checked={selected}
+                    onChange={() => setOpt({ hudDetect: hud, pubgHudAssist: assist })}
+                  />
+                  <span><b>{label}</b> · {text}</span>
+                </label>
+              );
+            })}
+          </div>
           <div className="flex items-center gap-2">
             <select value={clipId} onChange={(e) => setClipId(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white">
               {pubgClips.length === 0 && <option value="">PUBG klibin yok</option>}

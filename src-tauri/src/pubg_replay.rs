@@ -97,7 +97,7 @@ pub fn parse(dir: &Path, me: &[String]) -> Result<ReplayMatch, String> {
     let length_ms = info.get("LengthInMS").and_then(Value::as_u64).unwrap_or(0);
     let start = UNIX_EPOCH + Duration::from_millis(start_ms);
     let mine = |id: &str| !id.is_empty() && me.iter().any(|m| m == id);
-    let mut events = Vec::new();
+    let mut combat = Vec::new();
     let mut summary: Option<(u64, Value)> = None;
     for entry in std::fs::read_dir(dir.join("events")).map_err(|e| e.to_string())?.flatten() {
         let Some(event) = read_json(&entry.path()) else { continue };
@@ -112,14 +112,14 @@ pub fn parse(dir: &Path, me: &[String]) -> Result<ReplayMatch, String> {
                 let Some(data) = read_json(&dir.join("data").join(id)) else { continue };
                 let killer = text(&data, "instigatorNetId");
                 let victim = text(&data, "victimNetId");
-                let kind = match (group, mine(killer) && !mine(victim), mine(victim)) {
-                    ("kill", true, _) => "kill",
-                    ("DBNO", true, _) => "knock",
-                    ("kill", _, true) => "death",
-                    ("DBNO", _, true) => "down",
-                    _ => continue,
-                };
-                events.push(ReplayEvent { at: start + Duration::from_millis(time), kind });
+                let group: &'static str = if group == "kill" { "kill" } else { "DBNO" };
+                combat.push(Combat {
+                    at: start + Duration::from_millis(time),
+                    group,
+                    mine_killer: mine(killer) && !mine(victim),
+                    mine_victim: mine(victim),
+                    victim: victim.to_string(),
+                });
             }
             // Maç sonu özeti: en son yazılan (en büyük gerçek zamanlı) kayıt sıralamayı içerir.
             "ReplaySummary" if time > 0 && time < 86_400_000 => {
@@ -139,9 +139,16 @@ pub fn parse(dir: &Path, me: &[String]) -> Result<ReplayMatch, String> {
             .is_some_and(|players| players.iter().any(|p| mine(text(p, "uniqueId")) && p.get("ranking").and_then(Value::as_u64) == Some(1)));
         if won {
             // Galibiyet anı: maçın bittiği an (takım arkadaşın kazandırdıysa onu izliyorsundur).
-            events.push(ReplayEvent { at: start + Duration::from_millis(time), kind: "win" });
+            combat.push(Combat {
+                at: start + Duration::from_millis(time),
+                group: "win",
+                mine_killer: false,
+                mine_victim: false,
+                victim: String::new(),
+            });
         }
     }
+    let mut events = classify_combat(&combat);
     events.sort_by_key(|e| e.at);
     Ok(ReplayMatch {
         dir: dir.to_path_buf(),
@@ -152,10 +159,54 @@ pub fn parse(dir: &Path, me: &[String]) -> Result<ReplayMatch, String> {
     })
 }
 
+/// Replay satırı: kim yıktı / kim bitirdi. Asist, ayrı bir alan olarak yazılmaz.
+struct Combat {
+    at: SystemTime,
+    group: &'static str,
+    mine_killer: bool,
+    mine_victim: bool,
+    victim: String,
+}
+
+/// Kanama süresi. Bu pencerede başkasının bitirdiği yıkma asisttir.
+const FINISH_WINDOW: Duration = Duration::from_secs(120);
+
+/// Kendi bitirmen öldürme, takım arkadaşının bitirdiği yıkman asist olur.
+/// Hasar asisti replay dosyasında yok; yalnızca yıkıp bitirmeme ayrılır.
+fn classify_combat(rows: &[Combat]) -> Vec<ReplayEvent> {
+    let finish_of = |index: usize, victim: &str, at: SystemTime| {
+        rows.iter().skip(index + 1).find(|row| {
+            row.group == "kill"
+                && !victim.is_empty()
+                && row.victim == victim
+                && row.at.duration_since(at).unwrap_or(Duration::MAX) <= FINISH_WINDOW
+        })
+    };
+    let mut out = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let kind = match row.group {
+            "win" => "win",
+            "kill" if row.mine_killer => "kill",
+            "kill" if row.mine_victim => "death",
+            "DBNO" if row.mine_victim => "down",
+            "DBNO" if row.mine_killer => match finish_of(index, &row.victim, row.at) {
+                Some(finish) if !finish.mine_killer => "assist",
+                _ => "knock",
+            },
+            _ => continue,
+        };
+        // Asist bildirimi bitirme anında çıkar; klip o ana otursun.
+        let at = if kind == "assist" { finish_of(index, &row.victim, row.at).map(|f| f.at).unwrap_or(row.at) } else { row.at };
+        out.push(ReplayEvent { at, kind });
+    }
+    out
+}
+
 fn rank(kind: &str) -> u8 {
     match kind {
         "win" => 6,
         "kill" => 4,
+        "assist" => 3,
         "knock" => 3,
         "death" => 2,
         "down" => 1,
@@ -177,6 +228,7 @@ fn title(kinds: &[&'static str]) -> (&'static str, String) {
     } else {
         match best {
             "kill" => "PUBG öldürme",
+            "assist" => "PUBG asist",
             "knock" => "PUBG yere yıkma",
             "death" => "PUBG ölüm",
             _ => "PUBG yere düştün",
@@ -234,6 +286,35 @@ mod tests {
         let only_kills = group(&events, |k| k == "kill");
         assert_eq!(only_kills.len(), 1);
         assert_eq!(only_kills[0].first, at(4));
+    }
+
+    fn hit(second: u64, group: &'static str, mine_killer: bool, victim: &str) -> Combat {
+        Combat { at: at(second), group, mine_killer, mine_victim: false, victim: victim.into() }
+    }
+
+    #[test]
+    fn teammate_finish_is_assist_own_finish_stays_kill() {
+        let rows = vec![
+            hit(0, "DBNO", true, "a"),
+            hit(8, "kill", false, "a"),
+            hit(30, "DBNO", true, "b"),
+            hit(34, "kill", true, "b"),
+            hit(90, "kill", true, "c"),
+            Combat { at: at(100), group: "DBNO", mine_killer: false, mine_victim: true, victim: "me".into() },
+            Combat { at: at(110), group: "kill", mine_killer: false, mine_victim: true, victim: "me".into() },
+        ];
+        let kinds: Vec<_> = classify_combat(&rows).into_iter().map(|e| (e.kind, e.at)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("assist", at(8)),
+                ("knock", at(30)),
+                ("kill", at(34)),
+                ("kill", at(90)),
+                ("down", at(100)),
+                ("death", at(110)),
+            ]
+        );
     }
 
     #[test]

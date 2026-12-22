@@ -17,12 +17,16 @@ const QUALITY_PRESETS = [
   { id: 'standard', label: 'Standart', hint: '720p · 60 FPS · küçük dosya', resolution: '1280x720', fps: 60, mbps: 8, cq: 28 },
   { id: 'balanced', label: 'Dengeli', hint: '1080p · 60 FPS · küçük ve net', resolution: '1920x1080', fps: 60, mbps: 12, cq: 28 },
   { id: 'high', label: 'Yüksek', hint: '1080p · 60 FPS · en net', resolution: '1920x1080', fps: 60, mbps: 20, cq: 26 },
+  { id: 'uhd', label: '4K', hint: '2160p · 60 FPS · ana kopya', resolution: '3840x2160', fps: 60, mbps: 50, cq: 23 },
   { id: 'custom', label: 'Özel', hint: '2160p\'ye kadar, 144 FPS, 100 Mbps', resolution: null },
 ];
 const RESOLUTIONS = [
   ['640x360', '360p'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['2560x1440', '1440p'], ['3840x2160', '2160p (4K)'],
 ];
 const CLIP_LENGTHS = [15, 30, 60, 120, 300];
+const BUFFER_CHOICES = [30, 45, 60, 90, 120, 180, 300, 600, 900, 1200];
+const CLIP_CHOICES = [15, 30, 45, 60, 120, 180, 300, 600];
+const spanLabel = (seconds) => (seconds < 60 ? `${seconds} sn` : seconds % 60 === 0 ? `${seconds / 60} dk` : `${Math.floor(seconds / 60)} dk ${seconds % 60} sn`);
 
 const NAV = [
   ['Kayıt', [
@@ -519,11 +523,11 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             <Row title="Ekran görüntüleri" text="Ayarlı kısayolla ekran görüntüsü almayı açar.">
               <Check checked={opt.screenshotsEnabled} onChange={(screenshotsEnabled) => setOpt({ screenshotsEnabled })} />
             </Row>
-            <Row title="Anlık tekrar tamponu" text="Klip alınmadan önce geriye dönük kaç saniye saklansın.">
-              <Select value={String(formData.buffer.durationSeconds)} onChange={(value) => setFormData({ ...formData, buffer: { ...formData.buffer, durationSeconds: Number(value) } })} options={[30, 45, 60, 90, 120].map((value) => ({ value, label: `${value} s` }))} />
+            <Row title="Anlık tekrar tamponu" text="Klip alınmadan önce geriye dönük saklanan süre. 5–20 dk uzun tekrar; diskte daha çok yer tutar. Kayıt açıkken süre değişince tampon yeni uzunlukla yeniden kurulur.">
+              <Select value={String(formData.buffer.durationSeconds)} onChange={(value) => setFormData({ ...formData, buffer: { ...formData.buffer, durationSeconds: Number(value) } })} options={BUFFER_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
             </Row>
-            <Row title="Klip süresi">
-              <Select value={String(opt.clipSeconds)} onChange={(value) => setOpt({ clipSeconds: Number(value) })} options={[15, 30, 45, 60, 120].map((value) => ({ value, label: `${value} s` }))} />
+            <Row title="Klip süresi" text={Number(opt.clipSeconds) > bufferSeconds ? `Bu süre tampondan uzun. Tampon şu an ${spanLabel(bufferSeconds)}; klip en fazla o kadar olur.` : 'Kısayolla alınan klibin uzunluğu. Tampondan uzun olamaz.'}>
+              <Select value={String(opt.clipSeconds)} onChange={(value) => setOpt({ clipSeconds: Number(value) })} options={CLIP_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
             </Row>
             <Row title="Olay öncesi / sonrası" text="Otomatik olaydan önce ve sonra kaç saniye alınsın.">
               <div className="flex gap-2">
@@ -545,7 +549,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
         {section === 'quality' && (
           <>
             <PageTitle title="Kalite" text="Kayıt çözünürlüğü, kare hızı, bit hızı ve kodlayıcı. Değişiklik kaydedilince anlık tekrar yeni ayarla yeniden başlar." />
-            <div className="grid grid-cols-5 gap-3 py-4 border-b border-slate-800">
+            <div className="grid grid-cols-3 gap-3 py-4 border-b border-slate-800">
               {QUALITY_PRESETS.map((preset) => {
                 const active = (opt.qualityPreset || 'custom') === preset.id;
                 return (

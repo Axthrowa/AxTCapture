@@ -166,6 +166,7 @@ impl Engine {
         let mut freed = 0;
         for e in gone {
             freed += e.bytes;
+            self.drop_share(&e.clip);
             if recycle {
                 send_to_recycle_bin(&e.file);
             } else {

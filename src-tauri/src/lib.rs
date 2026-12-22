@@ -4,7 +4,6 @@ mod asset_scope;
 mod assets;
 mod autoedit;
 mod auto_events;
-mod av1;
 mod capture;
 mod cleanup;
 mod cloud;
@@ -214,6 +213,7 @@ fn auto_edit(clip: &Clip) {
     let id = clip.id.clone();
     std::thread::spawn(move || {
         affinity::pin_background();
+        let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
         let Some(host) = HOST.get() else { return };
         let engine = host.state::<Engine>();
         match engine.auto_edit_clip(&id) {
@@ -228,6 +228,26 @@ fn auto_edit(clip: &Clip) {
     });
 }
 
+/// Yeniden kodlama işleri tek tek çalışır: aynı anda onlarca NVENC oturumu açılırsa çoğu başarısız olur.
+static HEAVY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Klibi arka planda AV1'e çevirir; süre ve boyut doğrulanmazsa dosyaya dokunulmaz.
+/// `compress_clip` kütüphanedeki boyutu, parmak izini ve "sıkıştırıldı" işaretini de günceller.
+fn transcode_later(id: String) {
+    std::thread::spawn(move || {
+        affinity::pin_background();
+        let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+        if compress::pick_encoder().0 != "av1" {
+            return;
+        }
+        if let Some(host) = HOST.get() {
+            if host.state::<Engine>().compress_clip(&id).is_ok() {
+                let _ = host.emit("library-changed", 0);
+            }
+        }
+    });
+}
+
 /// Oyun açıkken ertelenen ağır işler (yeniden kodlama): oyun kapanınca sırayla yapılır.
 static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
 
@@ -236,28 +256,23 @@ enum Deferred {
     Av1(String),
 }
 
-/// Bir oyun açık mı? (Kare hızını düşürecek işler ertelenir.)
-fn playing() -> bool {
-    games::detect_game().is_some()
-}
-
 /// Oyun kapanınca ertelenen işleri yapar; arka plan döngüsünden çağrılır.
 fn run_deferred() {
-    if playing() {
+    if share::games_open() {
         return;
     }
     let jobs = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(|e| e.into_inner()));
     for job in jobs {
         match job {
             Deferred::AutoEdit(clip) => auto_edit(&clip),
-            Deferred::Av1(path) => av1::transcode_later(path),
+            Deferred::Av1(id) => transcode_later(id),
         }
     }
 }
 
 fn finish_clip(engine: &Engine, clip: &Clip) {
     if clip.detail != "Otomatik düzenleme" {
-        if playing() {
+        if share::games_open() {
             DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::AutoEdit(clip.clone()));
         } else {
             auto_edit(clip);
@@ -265,7 +280,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     }
     // Puanlama klibin tamamını çözer; oyun açıkken yapılmaz (kare hızını düşürür). Oyun kapanınca
     // arka plan döngüsü puansız klipleri kendiliğinden ölçer.
-    if matches!(clip.kind.as_str(), "clip" | "trim") && games::detect_game().is_none() {
+    if matches!(clip.kind.as_str(), "clip" | "trim") && !share::games_open() {
         let id = clip.id.clone();
         std::thread::spawn(move || {
             affinity::pin_background();
@@ -278,10 +293,10 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
     }
     let settings = engine.settings();
     if settings.use_av1 && !settings.encoder.starts_with("av1") && clip.kind != "screenshot" {
-        if playing() {
-            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(clip.path.clone()));
+        if share::games_open() {
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(clip.id.clone()));
         } else {
-            av1::transcode_later(clip.path.clone());
+            transcode_later(clip.id.clone());
         }
     }
     share::queue_discord(&settings, &clip.path, &clip.title);
@@ -387,13 +402,8 @@ fn clear_matches(state: State<Engine>) {
 
 #[tauri::command]
 fn open_gpu_settings() {
-    let mut command = std::process::Command::new("cmd");
+    let mut command = capture::hidden("cmd");
     command.args(["/c", "start", "ms-settings:display-advancedgraphics"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
     let _ = command.status();
 }
 
@@ -404,6 +414,7 @@ async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<m
         let start = demo::replay_dirs().into_iter().next().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
         let script = format!(
             r#"
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
             Add-Type -AssemblyName System.Windows.Forms
             $f = New-Object System.Windows.Forms.OpenFileDialog
             $f.Title = 'AxT Capture - Maç demosunu seç'
@@ -413,13 +424,8 @@ async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<m
             "#,
             start.replace('\'', "")
         );
-        let mut command = std::process::Command::new("powershell");
+        let mut command = capture::hidden("powershell");
         command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
         let output = command.output().map_err(|e| e.to_string())?;
         let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if path.is_empty() {
@@ -437,8 +443,13 @@ async fn attach_match_demos(app: tauri::AppHandle) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn pick_folder() -> Result<Option<String>, String> {
+async fn pick_folder() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(pick_folder_blocking).await.map_err(|e| e.to_string())?
+}
+
+fn pick_folder_blocking() -> Result<Option<String>, String> {
     let script = r#"
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
         Add-Type -AssemblyName System.Windows.Forms
         $f = New-Object System.Windows.Forms.FolderBrowserDialog
         $f.Description = 'AxT Capture - Kayit Klasorunu Secin'
@@ -447,13 +458,8 @@ fn pick_folder() -> Result<Option<String>, String> {
             [Console]::Out.Write($f.SelectedPath)
         }
     "#;
-    let mut command = std::process::Command::new("powershell");
+    let mut command = capture::hidden("powershell");
     command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
     let output = command.output().map_err(|e| e.to_string())?;
     let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if path.is_empty() {
@@ -471,13 +477,8 @@ fn open_folder(path: String) -> Result<(), String> {
         std::path::PathBuf::from(path)
     };
     let _ = std::fs::create_dir_all(&target);
-    let mut command = std::process::Command::new("explorer");
+    let mut command = capture::hidden("explorer");
     command.arg(&target);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
     let _ = command.spawn();
     Ok(())
 }
@@ -777,13 +778,8 @@ fn file_dialog(save: bool, title: &str, filter: &str, default_name: &str) -> Opt
         "#,
         name = if default_name.is_empty() { String::new() } else { format!("$d.FileName = '{}'", default_name.replace('\'', "''")) },
     );
-    let mut command = std::process::Command::new("powershell");
+    let mut command = capture::hidden("powershell");
     command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
     let out = command.output().ok()?;
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!path.is_empty()).then_some(path)
@@ -925,13 +921,8 @@ fn frontend_log(level: String, message: String) {
 
 #[tauri::command]
 fn reveal_file(path: String) {
-    let mut command = std::process::Command::new("explorer");
+    let mut command = capture::hidden("explorer");
     command.arg(format!("/select,{}", path.replace('/', "\\")));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
     let _ = command.spawn();
 }
 
@@ -941,8 +932,9 @@ fn toggle_favorite(state: State<Engine>, id: String) -> Result<Clip, String> {
 }
 
 #[tauri::command]
-fn export_edit(
-    state: State<Engine>,
+#[allow(clippy::too_many_arguments)]
+async fn export_edit(
+    app: tauri::AppHandle,
     id: String,
     start: f64,
     end: f64,
@@ -951,7 +943,10 @@ fn export_edit(
     zoom: f64,
     captions: Vec<models::Caption>,
 ) -> Result<Clip, String> {
-    state.export_edit(id, start, end, speed, vertical, zoom, captions)
+    // Yeniden kodlama saniyeler sürer: ana thread'de çalışırsa pencere donar.
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().export_edit(id, start, end, speed, vertical, zoom, captions))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1136,16 +1131,11 @@ fn parse_hotkey(key: &str, fallback: Code) -> Shortcut {
 fn apply_launch(enabled: bool) {
     let Ok(exe) = std::env::current_exe() else { return };
     let path = exe.to_string_lossy().to_string();
-    let mut command = std::process::Command::new("reg");
+    let mut command = capture::hidden("reg");
     if enabled {
         command.args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "AxTCapture", "/t", "REG_SZ", "/d", &path, "/f"]);
     } else {
         command.args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "AxTCapture", "/f"]);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
     }
     let _ = command.status();
 }
@@ -1549,7 +1539,7 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     let engine = matches_app.state::<Engine>();
                     // Oyun kapandı: ertelenen özetler ve yeniden kodlamalar.
-                    if !playing() {
+                    if !share::games_open() {
                         run_deferred();
                         if engine.has_summaries() {
                             for clip in engine.build_summaries() {
