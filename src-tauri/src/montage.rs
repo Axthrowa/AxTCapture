@@ -6,6 +6,7 @@
 //! oyun başına ayarlar). Kopyalayarak uç uca eklemek bu yüzden takılan ya da açılmayan dosya üretir;
 //! burada her parça ölçeklenip 60 FPS'e, sesi 48 kHz stereoya getirilir ve bir kez kodlanır.
 
+use crate::tool::{LONG, QUICK, Tool};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -71,7 +72,7 @@ fn has_audio(path: &Path) -> bool {
         .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
         .unwrap_or(false)
 }
@@ -80,7 +81,7 @@ fn encoder_args() -> Vec<String> {
     let list = background("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     if list.contains("h264_nvenc") {
@@ -148,7 +149,7 @@ pub fn build_titled(clips: &[Clip], output: &Path, title: &str) -> Result<PathBu
     if !title.trim().is_empty() {
         command.arg("-metadata").arg(format!("title={}", title.trim()));
     }
-    let result = command.arg(output).stdin(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| e.to_string())?;
+    let result = command.arg(output).stdin(Stdio::null()).stderr(Stdio::piped()).tool_output(LONG).map_err(|e| e.to_string())?;
     if result.status.success() && output.exists() {
         Ok(output.to_path_buf())
     } else {

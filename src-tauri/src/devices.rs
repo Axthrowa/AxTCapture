@@ -1,6 +1,7 @@
 //! Kayıt cihazları ve sistem bilgisi: kameralar (DirectShow), ses çalan uygulamalar (WASAPI oturumları),
 //! disk boş alanı. Oyun süreçlerine yalnızca PROCESS_QUERY_LIMITED_INFORMATION ile bakılır (ad okuma).
 
+use crate::tool::{QUICK, Tool};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -13,7 +14,7 @@ pub fn list_webcams() -> Vec<String> {
     let out = hidden("ffmpeg")
         .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
         .stdin(Stdio::null())
-        .output();
+        .tool_output(QUICK);
     let Ok(out) = out else { return Vec::new() };
     let text = String::from_utf8_lossy(&out.stderr);
     let mut list = Vec::new();
@@ -45,7 +46,7 @@ pub fn webcam_preview(device: &str, out: &Path) -> Result<(), String> {
         .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-update", "1"])
         .arg(out)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(QUICK)
         .map_err(|e| e.to_string())?;
     if status.success() && out.exists() {
         Ok(())
@@ -256,7 +257,7 @@ fn nvidia_stats() -> Option<(f64, f64, f64, f64)> {
         hidden("nvidia-smi")
             .args([&format!("--query-gpu={fields}"), "--format=csv,noheader,nounits"])
             .stdin(Stdio::null())
-            .output()
+            .tool_output(QUICK)
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string())

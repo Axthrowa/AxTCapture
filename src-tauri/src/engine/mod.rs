@@ -1,3 +1,4 @@
+use crate::tool::{LONG, Tool};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -565,7 +566,7 @@ impl Engine {
                 command.args(["-c:a", "copy"]);
             }
         }
-        let status = command.arg(&output).status().map_err(|e| e.to_string())?;
+        let status = command.arg(&output).tool_status(LONG).map_err(|e| e.to_string())?;
         if !status.success() || !output.exists() {
             return Err("Düzenlenmiş klip yazılamadı.".into());
         }
@@ -977,7 +978,7 @@ impl Engine {
                 "1",
             ])
             .arg(&reel)
-            .status()
+            .tool_status(LONG)
             .map_err(|e| e.to_string())?;
         if status.success() && reel.exists() {
             Ok(reel.to_string_lossy().to_string())

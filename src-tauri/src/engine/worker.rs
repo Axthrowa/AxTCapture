@@ -172,6 +172,8 @@ pub(super) fn capture_worker(
     let hud = Arc::new(Mutex::new(crate::hud_detect::HudState::default()));
     let mut segs: Vec<Segment> = Vec::new();
     let mut segs_at: Option<Instant> = None;
+    let mut disk_checked: Option<Instant> = None;
+    let mut disk_full = false;
 
     'run: loop {
         loop {
@@ -220,7 +222,9 @@ pub(super) fn capture_worker(
                     }
                 }
                 Ok(Cmd::SessionStart) => {
-                    if session.is_none() && closing.is_none() {
+                    if disk_full {
+                        with_live(&live, |s| s.message = DISK_FULL.into());
+                    } else if session.is_none() && closing.is_none() {
                         let segs = capture::list_segments(&dir);
                         let start = match pipeline.as_ref() {
                             Some(p) => segs
@@ -268,6 +272,30 @@ pub(super) fn capture_worker(
         // yedek klasör) kaydedilen ayarları hemen görsün. Çalışan hat bundan etkilenmez; onu
         // yeniden kurmak capture_key değişince gelen Restart'ın işi.
         user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+
+        // Disk dolmadan dur: dolu diskte hem kayıt hem oyunun kendisi yazamaz.
+        if disk_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(5)) {
+            disk_checked = Some(Instant::now());
+            let recording = if session.is_some() { super::cleanup::dir_size(&dir) } else { 0 };
+            let low = disk_low(crate::devices::free_bytes(&dir), crate::devices::free_bytes(&clips_dir(&user, &root)), recording);
+            if low && !disk_full {
+                crate::emit("notice", DISK_FULL);
+            }
+            disk_full = low;
+        }
+        if disk_full {
+            if let Some(state) = session.take() {
+                closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                auto_session = false;
+                with_live(&live, |s| {
+                    s.mode = "replay".into();
+                    s.message = "Disk dolmak üzere: oturum durduruldu, dosyası hazırlanıyor…".into();
+                });
+            } else if pipeline.is_some() && closing.is_none() && pending.is_empty() {
+                pipeline = None;
+                retry_at = Instant::now();
+            }
+        }
 
         // Hat sağlığı: ffmpeg düştüyse yeniden kur, donanım kodlayıcı açılmıyorsa yazılıma geç.
         let crashed = pipeline.as_mut().map(|p| !p.running()).unwrap_or(false);
@@ -322,7 +350,9 @@ pub(super) fn capture_worker(
             let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
             let target = pick_target(&user, wanted);
             // Oyun ayarında kayıt kapalıysa ya da "oyun yokken kaydetme" seçiliyse bekle.
-            let idle = if user.capture_off(&target.game) {
+            let idle = if disk_full {
+                Some(DISK_FULL.to_string())
+            } else if user.capture_off(&target.game) {
                 Some(format!("{} için kayıt kapalı (oyun ayarı).", target.game))
             } else if !user.capture_without_game && !target.known {
                 Some("Oyun bekleniyor · oyun yokken kayıt kapalı.".to_string())
@@ -357,7 +387,7 @@ pub(super) fn capture_worker(
             match capture::Pipeline::start(&effective, &target, &dir, generation, encoder) {
                 Ok(p) => {
                     // Oyun ayarı "uzun kayıt" ya da genel "tüm oturumu kaydet" açıksa bu oyun açıkken oturum kendiliğinden sürer.
-                    let wants_session = user.wants_session(&target.game, target.known);
+                    let wants_session = !disk_full && user.wants_session(&target.game, target.known);
                     if wants_session && session.is_none() && closing.is_none() {
                         session = Some(SessionState { start: (generation, 0), started: Instant::now(), bookmarks: Vec::new() });
                         if let Some(state) = session.as_ref() {
@@ -412,6 +442,7 @@ pub(super) fn capture_worker(
 
         // Olay kaynağı (GSI / API / log / ekran) susarsa maç vurgusu ve tüm maç, uzun kayda düşer.
         if pipeline.is_some()
+            && !disk_full
             && session.is_none()
             && closing.is_none()
             && !fallback_done
@@ -675,6 +706,33 @@ pub(super) fn capture_worker(
             s.message = "Anlık tekrar kapalı.".into();
         }
     });
+}
+
+/// Bu kadar boş yer kalınca kayıt durur; Windows'a ve kapanış yazmalarına pay bırakır.
+const DISK_RESERVE: u64 = 1024 * 1024 * 1024;
+const DISK_FULL: &str = "Disk dolmak üzere: kayıt durdu. Yer açınca kendiliğinden devam eder.";
+
+/// Tampon ya da klip diski dolmak üzere mi? Süren oturum kapanırken segmentlerin yanında ara dosya ve
+/// son dosya da yazılır; oturum, bu yer hâlâ varken durmalı. Ölçülemeyen disk kaydı durdurmaz.
+pub(super) fn disk_low(buffer_free: Option<u64>, clips_free: Option<u64>, session_bytes: u64) -> bool {
+    buffer_free.is_some_and(|free| free < DISK_RESERVE) || clips_free.is_some_and(|free| free < DISK_RESERVE + 2 * session_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_stops_while_the_session_can_still_be_saved() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        assert!(!disk_low(Some(50 * GB), Some(50 * GB), 10 * GB));
+        assert!(disk_low(Some(GB / 2), Some(50 * GB), 0), "tampon diski dolu");
+        // Oturum dosyası yazılırken segmentler ve ara dosya da diskte durur: iki kat yer gerekir.
+        assert!(disk_low(Some(50 * GB), Some(20 * GB), 10 * GB));
+        assert!(!disk_low(Some(50 * GB), Some(22 * GB), 10 * GB));
+        // Ölçülemeyen disk (ağ yolu) kaydı durdurmaz.
+        assert!(!disk_low(None, None, 10 * GB));
+    }
 }
 
 /// Zaman aralığını kapsayan segmentlerden klip. Segmentin değişme zamanı bitiş anıdır.
