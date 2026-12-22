@@ -35,7 +35,7 @@ export function qualityWarnings({ resolution = '1920x1080', fps = 60, mbps = 30,
   if (stats) {
     if (stats.cpu > 85) out.push({ level: 'bad', text: `İşlemci şu an %${Math.round(stats.cpu)} dolu. Kayıt takılabilir; arka plandaki uygulamaları kapat.` });
     if (stats.gpu > 92) out.push({ level: 'bad', text: `Ekran kartı şu an %${Math.round(stats.gpu)} dolu. Kayıt kare düşürebilir; FPS'i ya da çözünürlüğü düşür.` });
-    if (stats.ramTotalMb > 0 && stats.ramUsedMb / stats.ramTotalMb > 0.92) out.push({ level: 'warn', text: 'Bellek neredeyse dolu; RAM tamponu yerine disk tamponu kullan (Gelişmiş).' });
+    if (stats.ramTotalMb > 0 && stats.ramUsedMb / stats.ramTotalMb > 0.92) out.push({ level: 'warn', text: 'Bellek neredeyse dolu; oyun ve kayıt takılabilir. Arka plandaki uygulamaları kapat.' });
   }
   return out;
 }
@@ -228,55 +228,59 @@ export function MicPanel({ opt, setOpt }) {
 
 export const STORAGE_LIMITS = [1, 5, 10, 25, 50, 100, 250, 500];
 
-export function StorageLimitRow({ opt, setOpt, onFreeUp }) {
+export function StorageLimitRow({ opt, setOpt }) {
+  const off = opt.cleanupEnabled === false;
+  const gb = Number(opt.storageGb) || 15;
+  const preset = off ? 'off' : STORAGE_LIMITS.includes(gb) ? String(gb) : 'custom';
+  const what = opt.onlySessions ? 'uzun kayıtlar' : 'klipler';
+  return (
+    <Row title="Yerel depolama sınırı" text={off ? 'Hiçbir klip kendiliğinden silinmez.' : `Sınır aşılınca en eski ${what}, ayrıca ${opt.storageDays || 30} günden eski ${what} silinir (favoriler ve albümdekiler korunur).`}>
+      <div className="flex items-center gap-2">
+        <Choice
+          value={preset}
+          onChange={(v) => {
+            if (v === 'off') setOpt({ cleanupEnabled: false });
+            else if (v === 'custom') setOpt({ cleanupEnabled: true, storageGb: STORAGE_LIMITS.includes(gb) ? 75 : gb });
+            else setOpt({ cleanupEnabled: true, storageGb: Number(v) });
+          }}
+          options={[['off', 'Yok'], ...STORAGE_LIMITS.map((v) => [String(v), `${v} GB`]), ['custom', 'Özel']]}
+        />
+        {preset === 'custom' && (
+          <>
+            <input type="number" min="1" max="10000" value={gb} onChange={(e) => setOpt({ storageGb: Math.max(1, Number(e.target.value) || 1) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+            <span className="text-xs text-gray-400">GB</span>
+          </>
+        )}
+      </div>
+    </Row>
+  );
+}
+
+export function DiskInfoRow({ opt, onFreeUp }) {
   const [info, setInfo] = useState(null);
   useEffect(() => {
     desktop.storageAnalysis().then(setInfo).catch(() => {});
   }, []);
-  const off = opt.cleanupEnabled === false;
-  const gb = Number(opt.storageGb) || 15;
-  const preset = off ? 'off' : STORAGE_LIMITS.includes(gb) ? String(gb) : 'custom';
-  const limit = off ? 0 : gb * 1024 ** 3;
+  const limit = opt.cleanupEnabled === false ? 0 : (Number(opt.storageGb) || 15) * 1024 ** 3;
   const used = info?.usedBytes || 0;
   const ratio = limit ? Math.min(1, used / limit) : 0;
   return (
-    <>
-      <Row title="Yerel depolama sınırı" text="Klipler bu boyutu aşınca en eskiler silinir (favoriler ve albümdekiler korunur). “Yok” seçilirse hiçbir klip kendiliğinden silinmez.">
-        <div className="flex items-center gap-2">
-          <Choice
-            value={preset}
-            onChange={(v) => {
-              if (v === 'off') setOpt({ cleanupEnabled: false });
-              else if (v === 'custom') setOpt({ cleanupEnabled: true, storageGb: STORAGE_LIMITS.includes(gb) ? 75 : gb });
-              else setOpt({ cleanupEnabled: true, storageGb: Number(v) });
-            }}
-            options={[['off', 'Yok'], ...STORAGE_LIMITS.map((v) => [String(v), `${v} GB`]), ['custom', 'Özel']]}
-          />
-          {preset === 'custom' && (
-            <>
-              <input type="number" min="1" max="10000" value={gb} onChange={(e) => setOpt({ storageGb: Math.max(1, Number(e.target.value) || 1) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
-              <span className="text-xs text-gray-400">GB</span>
-            </>
-          )}
+    <Row title="Disk bilgisi" text={info ? `${info.clips.count} kayıt · klipler ${formatBytes(info.clips.total)} · editör ${formatBytes(info.editor.total)} · ek dosyalar ${formatBytes(info.extra.total)}` : 'Hesaplanıyor…'}>
+      <div className="w-72 space-y-2">
+        <div className="flex justify-between text-[11px] text-gray-400">
+          <span><HardDrive className="mr-1 inline h-3 w-3" />Kullanılan <b className="text-gray-200">{formatBytes(used)}</b>{limit ? ` / ${formatBytes(limit)}` : ''}</span>
+          <span>Boş <b className="text-gray-200">{info ? formatBytes(info.freeBytes) : '—'}</b>{info?.drive ? ` (${info.drive}\\)` : ''}</span>
         </div>
-      </Row>
-      <Row title="Disk bilgisi" text={info ? `${info.clips.count} kayıt · klipler ${formatBytes(info.clips.total)} · editör ${formatBytes(info.editor.total)} · ek dosyalar ${formatBytes(info.extra.total)}` : 'Hesaplanıyor…'}>
-        <div className="w-72 space-y-2">
-          <div className="flex justify-between text-[11px] text-gray-400">
-            <span><HardDrive className="mr-1 inline h-3 w-3" />Kullanılan <b className="text-gray-200">{formatBytes(used)}</b>{limit ? ` / ${formatBytes(limit)}` : ''}</span>
-            <span>Boş <b className="text-gray-200">{info ? formatBytes(info.freeBytes) : '—'}</b>{info?.drive ? ` (${info.drive}\\)` : ''}</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-gray-800">
-            <div className={`h-full rounded-full ${ratio > 0.9 ? 'bg-red-500' : 'bg-brand-500'}`} style={{ width: `${limit ? ratio * 100 : 100}%`, opacity: limit ? 1 : 0.35 }} />
-          </div>
-          {onFreeUp && (
-            <div className="flex justify-end">
-              <Button onClick={onFreeUp}><Sparkles className="h-3.5 w-3.5" /> Yer aç…</Button>
-            </div>
-          )}
+        <div className="h-2 overflow-hidden rounded-full bg-gray-800">
+          <div className={`h-full rounded-full ${ratio > 0.9 ? 'bg-red-500' : 'bg-brand-500'}`} style={{ width: `${limit ? ratio * 100 : 100}%`, opacity: limit ? 1 : 0.35 }} />
         </div>
-      </Row>
-    </>
+        {onFreeUp && (
+          <div className="flex justify-end">
+            <Button onClick={onFreeUp}><Sparkles className="h-3.5 w-3.5" /> Yer aç…</Button>
+          </div>
+        )}
+      </div>
+    </Row>
   );
 }
 

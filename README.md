@@ -22,10 +22,10 @@ Tauri + Rust + React/Vite oyun klip aracı — Medal benzeri, her zaman açık a
 - **Kamera**: görüntüye bindirme (konum, boyut, yuvarlak köşe) ve/veya ayrı video izi; kamera açılamazsa kayıt kamerasız sürer.
 - **Ses**: kaynak başına seviye ya da "Belirli uygulamalar" modu (seçilen uygulamalar ayrı izler, her biri kendi seviyesiyle).
 - **Depolama**: disk dolarken yedek klasöre yazma; OBS/ShadowPlay klasörlerini kütüphaneye bağlama (dosyalar kopyalanmaz, kaldırmak silmez); "oyun yokken kaydetme" seçeneği.
-- **Otomatik klip**: Rocket League resmi Stats API (gol, asist, kurtarış, demo); resmi verisi olmayan oyunlar için kendi kayıt karelerinde **ekran şablonu eşleme** (Ayarlar → Auto Clipping); ses vurguları (bağırma, ani ses) zaman çizgisine "olası an" işareti.
+- **Otomatik klip**: Rocket League resmi Stats API (gol, asist, kurtarış, demo); resmi verisi olmayan oyunlar için kendi kayıt karelerinde **ekran şablonu eşleme** (Ayarlar → Otomatik klip); ses vurguları (bağırma, ani ses) zaman çizgisine "olası an" işareti.
 - **Paylaşım**: dosyayı panoya kopyalama, Discord webhook, kendi depolamana (S3 uyumlu: AWS/R2/B2/MinIO ya da HTTP sunucun) yükleyip paylaşım bağlantısı; gizlilik, 14 gün/kalıcı süre, otomatik yükleme (hemen / oyun kapanınca).
 - **Editör**: efekt parametrelerine anahtar kare, hız rampası, ritim algılama ve vuruşlara göre kesme, otomatik yeniden çerçeveleme (9:16), müzik kısma (ducking), ses efektleri (gürültü azaltma, dengeleme, EQ, robot/yankı/telsiz…), takipli bölge bulanıklaştırma, kelime vurgulu altyazı, emoji ve kutu genişliği, montaj sihirbazı, GIF/WebM/MP3/WAV ve platform hazırları (TikTok, Shorts, Reels, Discord 10/25 MB), büyük kayıtlar için önizleme ara kopyası.
-- **Maç modu** (Ayarlar → Auto Clipping): "tüm maçı kaydet, sadece önemli anları sakla" ile maç boyunca kayıt tutulur, maç bitince olayların çevresi kliplere kesilir; maç sonu **özet videosu** ("Maç özetin hazır"); kill anlarına **otomatik ağır çekim / yakınlaştırma**.
+- **Maç modu** (Ayarlar → Otomatik klip): "tüm maçı kaydet, sadece önemli anları sakla" ile maç boyunca kayıt tutulur, maç bitince olayların çevresi kliplere kesilir; maç sonu **özet videosu** ("Maç özetin hazır"); kill anlarına **otomatik ağır çekim / yakınlaştırma**.
 - **Maçlar sayfası**: CS2'de round bazlı ADR, KAST, multikill, MVP, skor ve sonuç; izlediğin oyuncunun kill'leri sana sayılmaz.
 - **Oyun içi kaplama** (`Alt+X`): oyundan çıkmadan son klipleri izle, kırp, sil, linkini kopyala. Kenarlıksız pencerede çalışır, kayda girmez.
 - **Tek tuşla link** (`Ctrl+F8`): klip al, yükle, link panoya; herkese açık S3 linkleri Discord'da video önizlemesiyle açılır.
@@ -34,7 +34,7 @@ Tauri + Rust + React/Vite oyun klip aracı — Medal benzeri, her zaman açık a
 - **Ek oyunlar**: VALORANT, Apex, Fortnite, Overwatch 2, R6 ve BF6 için bir kez öğretilen öldürme algılayıcıları; tetikleyici paketlerini dışa/içe aktarma.
 - **Discord durumu** (Rich Presence), **eski klipleri gece sıkıştırma** (AV1/HEVC), **çökme kurtarma** (yarıda kalan oturum bir sonraki açılışta geri gelir), **otomatik güncelleme**.
 - **2.6.0 (Medal / Outplayed eşitliği)**: ayrı oyun/Discord/mikrofon izleri, albümler, Son Silinenler, “Yer aç” penceresi, yedekle & geri yükle, taşınan dosyaları yeniden bulma, Full Match + Supercut + uzun kaydı maçlara bölme, maç zaman çizelgesi, oyun içi pano, editörde öğeler (chroma, şekil, GIF, sticker), VFX paneli, geçiş ve ses kütüphaneleri, kayıt (mikrofon/kamera/ekran), gelişmiş altyazı. Ayrıntılar: [docs/SURUM_2.6.0.md](docs/SURUM_2.6.0.md).
-- Varsayılan olarak oyunun bulunduğu monitör kaydedilir. Ayarlar → Gelişmiş → "Force Window Capture" ile yalnızca oyun penceresi kaydedilir (Discord/Steam bildirimleri kadraja girmez).
+- Varsayılan olarak oyunun bulunduğu monitör kaydedilir. Ayarlar → Gelişmiş → "Yalnızca oyun penceresini kaydet" ile yalnızca oyun penceresi kaydedilir (Discord/Steam bildirimleri kadraja girmez).
 
 ## Çalıştırma
 
@@ -62,7 +62,7 @@ powershell -File scripts\release.ps1 -BaseUrl "https://<dosyaların yükleneceğ
 
 Çıktılar `cikti\<sürüm>\` altına yazılır (kurulum, `.sig`, taşınabilir exe, `latest.json`). Güncelleme imza anahtarı `%USERPROFILE%\.tauri\axtcapture.key` dosyasındadır; yedekle, kaybolursa kurulu sürümler yeni güncellemeleri kabul etmez. Kod imzası sertifikan varsa `-CertThumbprint <parmak izi>` ekle.
 
-Kısayollar (Ayarlar → Capture Hotkeys, `Alt+F10` gibi birleşimler de olur): F7 ekran görüntüsü, F8 klip, F9 oturum kaydı, F10 yer imi, Ctrl+F8 klip + link, Alt+X oyun içi kaplama.
+Kısayollar (Ayarlar → Kısayollar, `Alt+F10` gibi birleşimler de olur): F7 ekran görüntüsü, F8 klip, F9 oturum kaydı, F10 yer imi, Ctrl+F8 klip + link, Alt+X oyun içi kaplama.
 
 FFmpeg kurulumla gelir: sabit sürüm LGPL derlemesi (8.1, NVENC/AMF/QSV açık, libx264 yok) `<kurulum>\ffmpeg\` altına girer. Paketlemeden önce `scripts\fetch-ffmpeg.ps1` onu SHA-256 denetimiyle `src-tauri\binaries\ffmpeg\` altına indirir (`paketle.bat`, `release.ps1` ve `release.yml` bunu kendisi çağırır; derleme `--config src-tauri\tauri.ffmpeg.json` ile yapılır). Ayarlar → Depolama → "FFmpeg klasörü" ile kendi derlemen kullanılabilir; sıra: bu klasör → paketli → PATH. Geliştirme modunda (`npm run desktop`) PATH'teki ffmpeg 8+ kullanılır. Açılışta ffmpeg ya da `gfxcapture` bulunamazsa uygulama üstte uyarı gösterir. Kayıtlar varsayılan olarak `Videolar\AxTCapture` altına gider. Pencere kapatılınca uygulama tepside kalır.
 

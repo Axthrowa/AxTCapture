@@ -31,7 +31,6 @@ export default function App() {
   const [shots, setShots] = useState([]);
   const [matches, setMatches] = useState([]);
   const [status, setStatus] = useState(null);
-  const [gpu, setGpu] = useState(null);
   const [config, setConfig] = useState(null);
   const [notification, setNotification] = useState(null);
   const [isSessionRecording, setIsSessionRecording] = useState(false);
@@ -71,7 +70,6 @@ export default function App() {
         fetch('/api/matches').then(r => r.json())
       ]);
       setStatus(statusRes.status);
-      setGpu(statusRes.gpu);
       setConfig(statusRes.config);
       if (Array.isArray(clipsRes)) setClips(clipsRes);
       if (Array.isArray(shotsRes)) setShots(shotsRes);
@@ -571,7 +569,6 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
           {activeTab === 'settings' && (
             <SettingsView
               config={config}
-              gpu={gpu}
               onSaveConfig={handleSaveConfig}
               onFreeUp={() => setFreeUp(true)}
             />

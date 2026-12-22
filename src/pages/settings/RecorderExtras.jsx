@@ -377,16 +377,28 @@ export function WebcamPanel({ opt, setOpt }) {
 // Depolama: yedek disk ve bağlı klasörler
 // ---------------------------------------------------------------------------
 
+const pick = async () => {
+  try {
+    return await call('pick_folder');
+  } catch {
+    return null;
+  }
+};
+
+export function FfmpegRow({ opt, setOpt }) {
+  return (
+    <Row title="FFmpeg klasörü" text="Boş bırakılırsa uygulamayla gelen FFmpeg kullanılır. Kendi derlemeni (ör. x264 içeren GPL sürümü) kullanmak için ffmpeg.exe ve ffprobe.exe'nin bulunduğu klasörü seç.">
+      <div className="flex items-center gap-2">
+        <input value={opt.ffmpegDir || ''} onChange={(e) => setOpt({ ffmpegDir: e.target.value })} placeholder="Paketli FFmpeg" className="w-56 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+        <Button onClick={async () => { const f = await pick(); if (f) setOpt({ ffmpegDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
+      </div>
+    </Row>
+  );
+}
+
 export function StoragePanel({ opt, setOpt }) {
   const [scan, setScan] = useState('');
   const linked = Array.isArray(opt.linkedDirs) ? opt.linkedDirs : [];
-  const pick = async () => {
-    try {
-      return await call('pick_folder');
-    } catch {
-      return null;
-    }
-  };
   return (
     <>
       <Row title="Yedek klasör (disk dolarsa)" text={`Kayıt diskinde ${opt.minFreeGb ?? 5} GB'tan az yer kalırsa klipler buraya yazılır.`}>
@@ -395,12 +407,6 @@ export function StoragePanel({ opt, setOpt }) {
           <Button onClick={async () => { const f = await pick(); if (f) setOpt({ fallbackDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
           <input type="number" min="1" max="500" value={opt.minFreeGb ?? 5} onChange={(e) => setOpt({ minFreeGb: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
           <span className="text-xs text-gray-400">GB</span>
-        </div>
-      </Row>
-      <Row title="FFmpeg klasörü" text="Boş bırakılırsa uygulamayla gelen FFmpeg kullanılır. Kendi derlemeni (ör. x264 içeren GPL sürümü) kullanmak için ffmpeg.exe ve ffprobe.exe'nin bulunduğu klasörü seç.">
-        <div className="flex items-center gap-2">
-          <input value={opt.ffmpegDir || ''} onChange={(e) => setOpt({ ffmpegDir: e.target.value })} placeholder="Paketli FFmpeg" className="w-56 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
-          <Button onClick={async () => { const f = await pick(); if (f) setOpt({ ffmpegDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
         </div>
       </Row>
       <Row title="Eski klipleri sıkıştır" text="Bu süreden eski klipler gece (02:00-07:00) ve oyun kapalıyken AV1 ya da HEVC ile yeniden kodlanır; genelde yarı yarıya yer kazandırır. Yeni dosya doğrulanmadan eskisi değiştirilmez. Harici klasörlerdeki videolara dokunulmaz.">

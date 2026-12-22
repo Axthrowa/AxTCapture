@@ -28,7 +28,7 @@ export default function TrashGrid({ days = 3, notify, onChanged, onCount }) {
   }, []);
 
   if (list === null) return <div className="py-24 text-center text-white/40 text-sm">Yükleniyor…</div>;
-  if (!days) return <div className="py-24 text-center text-white/40 text-sm">Son Silinenler kapalı: silinen klipler hemen kaldırılıyor. Ayarlar → Gelişmiş → Son Silinenler'den açabilirsin.</div>;
+  if (!days) return <div className="py-24 text-center text-white/40 text-sm">Son Silinenler kapalı: silinen klipler hemen kaldırılıyor. Ayarlar → Depolama ve yedek → Son Silinenler'den açabilirsin.</div>;
   if (!list.length) return <div className="py-24 text-center text-white/40 text-sm">Son silinen klip yok. Sildiğin klipler {days} gün burada bekler ve geri yüklenebilir.</div>;
 
   const ids = picked.length ? picked : list.map((e) => e.clip.id);
