@@ -243,13 +243,15 @@ mod tests {
     fn any_file_name_goes_to_the_recycle_bin() {
         for name in ["klip.mp4", EVIL] {
             let file = temp_file(name);
+            // Kutu uzun yolu saklar; geçici klasör kısa adla (RUNNER~1) verilmiş olabilir.
+            let long = file.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
             let started = Instant::now();
             crate::engine::send_to_recycle_bin(&file.to_string_lossy().replace('\\', "/"));
             println!("geri dönüşüm: {:?}", started.elapsed());
             let leaked = std::fs::remove_file("axt-sizdi.txt").is_ok();
             assert!(!leaked, "dosya adı komut olarak çalıştı");
             assert!(!file.exists());
-            let (info, content) = in_recycle_bin(&file).unwrap_or_else(|| panic!("geri alınamaz biçimde silindi: {name}"));
+            let (info, content) = in_recycle_bin(Path::new(&long)).unwrap_or_else(|| panic!("geri alınamaz biçimde silindi: {name}"));
             assert_eq!(std::fs::read(&content).unwrap(), b"deneme");
             let _ = (std::fs::remove_file(info), std::fs::remove_file(content));
         }
