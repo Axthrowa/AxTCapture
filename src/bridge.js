@@ -156,32 +156,6 @@ function electronConfig(settings = {}) {
   };
 }
 
-const GAMES = [
-  { process: "cs2.exe", name: "Counter-Strike 2", category: "FPS" },
-  { process: "VALORANT-Win64-Shipping.exe", name: "VALORANT", category: "FPS" },
-  { process: "Overwatch.exe", name: "Overwatch 2", category: "FPS" },
-  { process: "Deadlock.exe", name: "Deadlock", category: "FPS" },
-  { process: "r5apex.exe", name: "Apex Legends", category: "Battle Royale" },
-  { process: "FortniteClient-Win64-Shipping.exe", name: "Fortnite", category: "Battle Royale" },
-  { process: "TslGame.exe", name: "PUBG: BATTLEGROUNDS", category: "Battle Royale" },
-  { process: "TslGame_UC.exe", name: "PUBG: BATTLEGROUNDS", category: "Battle Royale" },
-  { process: "TslGame_ZK.exe", name: "PUBG: BATTLEGROUNDS", category: "Battle Royale" },
-  { process: "TslGame_BE.exe", name: "PUBG: BATTLEGROUNDS", category: "Battle Royale" },
-  { process: "PUBG.exe", name: "PUBG: BATTLEGROUNDS", category: "Battle Royale" },
-  { process: "cod.exe", name: "Call of Duty", category: "FPS" },
-  { process: "RainbowSix.exe", name: "Rainbow Six Siege", category: "FPS" },
-  { process: "bf6.exe", name: "Battlefield 6", category: "FPS" },
-  { process: "Battlefield2042.exe", name: "Battlefield 2042", category: "FPS" },
-  { process: "League of Legends.exe", name: "League of Legends", category: "MOBA" },
-  { process: "dota2.exe", name: "Dota 2", category: "MOBA" },
-  { process: "RocketLeague.exe", name: "Rocket League", category: "Sports" },
-  { process: "RustClient.exe", name: "Rust", category: "Sandbox" },
-  { process: "RobloxPlayerBeta.exe", name: "Roblox", category: "Sandbox" },
-  { process: "minecraft.exe", name: "Minecraft", category: "Sandbox" },
-  { process: "Cyberpunk2077.exe", name: "Cyberpunk 2077", category: "RPG" },
-  { process: "eldenring.exe", name: "Elden Ring", category: "RPG" },
-];
-
 // Aynı anda gelen istekler (klipler, görüntüler, maçlar) kütüphaneyi bir kez okur.
 let shared = null;
 function snap() {
@@ -483,8 +457,7 @@ async function handle(url, init) {
     return json({ success: true, installedCount: paths.length, paths });
   }
   if (path === "/api/games/supported") {
-    const extra = (settings.extraGames || []).map((game) => ({ ...game, category: "Custom" }));
-    const games = [...GAMES, ...extra];
+    const games = await invoke("list_games");
     return json({ games, activeGame: live.game || null, totalCount: games.length });
   }
   if (path === "/api/games/running-processes") {

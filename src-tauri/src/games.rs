@@ -1,70 +1,71 @@
 use crate::models::WindowInfo;
 use windows_capture::window::Window;
 
-const KNOWN: &[(&str, &str)] = &[
-    ("cs2.exe", "Counter-Strike 2"),
-    ("valorant-win64-shipping.exe", "VALORANT"),
-    ("overwatch.exe", "Overwatch 2"),
-    ("deadlock.exe", "Deadlock"),
-    ("rainbowsix.exe", "Rainbow Six Siege"),
-    ("r5apex.exe", "Apex Legends"),
-    ("r5apex_dx12.exe", "Apex Legends"),
-    ("fortniteclient-win64-shipping.exe", "Fortnite"),
-    ("fortnite.exe", "Fortnite"),
-    ("tslgame.exe", "PUBG: BATTLEGROUNDS"),
-    ("tslgame_uc.exe", "PUBG: BATTLEGROUNDS"),
-    ("tslgame_zk.exe", "PUBG: BATTLEGROUNDS"),
-    ("tslgame_be.exe", "PUBG: BATTLEGROUNDS"),
-    ("tslgamelobby.exe", "PUBG: BATTLEGROUNDS"),
-    ("pubg.exe", "PUBG: BATTLEGROUNDS"),
-    ("pubglite.exe", "PUBG Lite"),
-    ("execpubg.exe", "PUBG: BATTLEGROUNDS"),
-    ("cod.exe", "Call of Duty"),
-    ("battlefield2042.exe", "Battlefield 2042"),
-    ("bf6.exe", "Battlefield 6"),
-    ("bf6event.exe", "Battlefield 6"),
-    ("destiny2.exe", "Destiny 2"),
-    ("discovery.exe", "THE FINALS"),
-    ("haloinfinite.exe", "Halo Infinite"),
-    ("marvelrivals.exe", "Marvel Rivals"),
-    ("spectre-win64-shipping.exe", "Spectre Divide"),
-    ("deltaforce-win64-shipping.exe", "Delta Force"),
-    ("fragpunk-win64-shipping.exe", "FragPunk"),
-    ("stalker2-win64-shipping.exe", "S.T.A.L.K.E.R. 2"),
-    ("league of legends.exe", "League of Legends"),
-    ("dota2.exe", "Dota 2"),
-    ("smite2.exe", "SMITE 2"),
-    ("heroesofthestorm_x64.exe", "Heroes of the Storm"),
-    ("sc2_x64.exe", "StarCraft II"),
-    ("rocketleague.exe", "Rocket League"),
-    ("fc25.exe", "EA SPORTS FC 25"),
-    ("fc26.exe", "EA SPORTS FC 26"),
-    ("forzahorizon5.exe", "Forza Horizon 5"),
-    ("gta5.exe", "GTA V"),
-    ("cyberpunk2077.exe", "Cyberpunk 2077"),
-    ("eldenring.exe", "Elden Ring"),
-    ("rdr2.exe", "Red Dead Redemption 2"),
-    ("rustclient.exe", "Rust"),
-    ("arkascended.exe", "ARK"),
-    ("palworld-win64-shipping.exe", "Palworld"),
-    ("genshinimpact.exe", "Genshin Impact"),
-    ("starrail.exe", "Honkai: Star Rail"),
-    ("zenlesszonezero.exe", "Zenless Zone Zero"),
-    ("blackmythwukong.exe", "Black Myth: Wukong"),
-    ("monsterhunterwilds.exe", "Monster Hunter Wilds"),
-    ("minecraft.exe", "Minecraft"),
-    ("aces.exe", "War Thunder"),
-    ("rematch.exe", "Rematch"),
-    ("rematch-win64-shipping.exe", "Rematch"),
-    ("repo.exe", "R.E.P.O."),
-    ("rsdragonwilds.exe", "RuneScape: Dragonwilds"),
-    ("rsdragonwilds-win64-shipping.exe", "RuneScape: Dragonwilds"),
-    ("robloxplayerbeta.exe", "Roblox"),
-    ("fallguys_client.exe", "Fall Guys"),
-    ("gmod.exe", "Garry's Mod"),
-    ("terraria.exe", "Terraria"),
-    ("among us.exe", "Among Us"),
-    ("lethal company.exe", "Lethal Company"),
+/// Bilinen oyunlar: (süreç, ad, tür). Arayüzdeki bütün oyun listeleri buradan gelir.
+const KNOWN: &[(&str, &str, &str)] = &[
+    ("cs2.exe", "Counter-Strike 2", "FPS"),
+    ("valorant-win64-shipping.exe", "VALORANT", "FPS"),
+    ("overwatch.exe", "Overwatch 2", "Hero Shooter"),
+    ("deadlock.exe", "Deadlock", "Hero Shooter"),
+    ("rainbowsix.exe", "Rainbow Six Siege", "FPS"),
+    ("r5apex.exe", "Apex Legends", "Battle Royale"),
+    ("r5apex_dx12.exe", "Apex Legends", "Battle Royale"),
+    ("fortniteclient-win64-shipping.exe", "Fortnite", "Battle Royale"),
+    ("fortnite.exe", "Fortnite", "Battle Royale"),
+    ("tslgame.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("tslgame_uc.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("tslgame_zk.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("tslgame_be.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("tslgamelobby.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("pubg.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("pubglite.exe", "PUBG Lite", "Battle Royale"),
+    ("execpubg.exe", "PUBG: BATTLEGROUNDS", "Battle Royale"),
+    ("cod.exe", "Call of Duty", "FPS"),
+    ("battlefield2042.exe", "Battlefield 2042", "FPS"),
+    ("bf6.exe", "Battlefield 6", "FPS"),
+    ("bf6event.exe", "Battlefield 6", "FPS"),
+    ("destiny2.exe", "Destiny 2", "FPS"),
+    ("discovery.exe", "THE FINALS", "FPS"),
+    ("haloinfinite.exe", "Halo Infinite", "FPS"),
+    ("marvelrivals.exe", "Marvel Rivals", "Hero Shooter"),
+    ("spectre-win64-shipping.exe", "Spectre Divide", "FPS"),
+    ("deltaforce-win64-shipping.exe", "Delta Force", "FPS"),
+    ("fragpunk-win64-shipping.exe", "FragPunk", "FPS"),
+    ("stalker2-win64-shipping.exe", "S.T.A.L.K.E.R. 2", "Action"),
+    ("league of legends.exe", "League of Legends", "MOBA"),
+    ("dota2.exe", "Dota 2", "MOBA"),
+    ("smite2.exe", "SMITE 2", "MOBA"),
+    ("heroesofthestorm_x64.exe", "Heroes of the Storm", "MOBA"),
+    ("sc2_x64.exe", "StarCraft II", "Strategy"),
+    ("rocketleague.exe", "Rocket League", "Sports"),
+    ("fc25.exe", "EA SPORTS FC 25", "Sports"),
+    ("fc26.exe", "EA SPORTS FC 26", "Sports"),
+    ("forzahorizon5.exe", "Forza Horizon 5", "Sports"),
+    ("gta5.exe", "GTA V", "Action"),
+    ("cyberpunk2077.exe", "Cyberpunk 2077", "RPG"),
+    ("eldenring.exe", "Elden Ring", "RPG"),
+    ("rdr2.exe", "Red Dead Redemption 2", "Action"),
+    ("rustclient.exe", "Rust", "Sandbox"),
+    ("arkascended.exe", "ARK", "Sandbox"),
+    ("palworld-win64-shipping.exe", "Palworld", "Sandbox"),
+    ("genshinimpact.exe", "Genshin Impact", "RPG"),
+    ("starrail.exe", "Honkai: Star Rail", "RPG"),
+    ("zenlesszonezero.exe", "Zenless Zone Zero", "RPG"),
+    ("blackmythwukong.exe", "Black Myth: Wukong", "Action"),
+    ("monsterhunterwilds.exe", "Monster Hunter Wilds", "RPG"),
+    ("minecraft.exe", "Minecraft", "Sandbox"),
+    ("aces.exe", "War Thunder", "Action"),
+    ("rematch.exe", "Rematch", "Sports"),
+    ("rematch-win64-shipping.exe", "Rematch", "Sports"),
+    ("repo.exe", "R.E.P.O.", "Action"),
+    ("rsdragonwilds.exe", "RuneScape: Dragonwilds", "RPG"),
+    ("rsdragonwilds-win64-shipping.exe", "RuneScape: Dragonwilds", "RPG"),
+    ("robloxplayerbeta.exe", "Roblox", "Sandbox"),
+    ("fallguys_client.exe", "Fall Guys", "Action"),
+    ("gmod.exe", "Garry's Mod", "Sandbox"),
+    ("terraria.exe", "Terraria", "Sandbox"),
+    ("among us.exe", "Among Us", "Action"),
+    ("lethal company.exe", "Lethal Company", "Action"),
 ];
 
 static EXTRA: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
@@ -76,6 +77,27 @@ pub fn set_extra(games: &[crate::models::ExtraGame]) {
             .map(|game| (game.process.to_lowercase(), game.name.clone()))
             .collect();
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ListedGame {
+    pub process: String,
+    pub name: String,
+    pub category: &'static str,
+}
+
+/// Uygulamanın tanıdığı oyunlar: kullanıcının ekledikleri dahil, süreç başına bir satır.
+pub fn list() -> Vec<ListedGame> {
+    merged(&EXTRA.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Algılamada olduğu gibi kullanıcının verdiği ad önceliklidir.
+fn merged(extra: &[(String, String)]) -> Vec<ListedGame> {
+    let known = KNOWN.iter().filter(|(exe, ..)| !extra.iter().any(|(e, _)| e == exe));
+    known
+        .map(|(exe, name, category)| ListedGame { process: exe.to_string(), name: name.to_string(), category })
+        .chain(extra.iter().map(|(exe, name)| ListedGame { process: exe.clone(), name: name.clone(), category: "Custom" }))
+        .collect()
 }
 
 fn extra_name(process: &str) -> Option<String> {
@@ -187,8 +209,8 @@ fn enumerate_windows() -> Result<Vec<WindowInfo>, String> {
             .or_else(|| {
                 KNOWN
                     .iter()
-                    .find(|(exe, _)| *exe == key)
-                    .map(|(_, name)| (*name).to_string())
+                    .find(|(exe, ..)| *exe == key)
+                    .map(|(_, name, _)| (*name).to_string())
             })
             .or_else(|| {
                 if key.starts_with("tslgame") || key.contains("pubg") {
@@ -343,8 +365,8 @@ mod tests {
             "execpubg.exe",
         ];
         for exe in pubg_exes {
-            let matched = KNOWN.iter().find(|(e, _)| *e == exe)
-                .map(|(_, name)| *name)
+            let matched = KNOWN.iter().find(|(e, ..)| *e == exe)
+                .map(|(_, name, _)| *name)
                 .or_else(|| {
                     if exe.starts_with("tslgame") || exe.contains("pubg") {
                         Some("PUBG: BATTLEGROUNDS")
@@ -355,6 +377,18 @@ mod tests {
             assert!(matched.is_some(), "Exe {} should be recognized as PUBG", exe);
             assert!(matched.unwrap().contains("PUBG"));
         }
+    }
+
+    #[test]
+    fn list_has_every_process_once_and_user_names_win() {
+        let extra = [("rustclient.exe".to_string(), "Rust (sunucum)".to_string()), ("oyunum.exe".to_string(), "Oyunum".to_string())];
+        let list = merged(&extra);
+        assert_eq!(list.len(), KNOWN.len() + 1);
+        let of = |exe: &str| list.iter().filter(|g| g.process == exe).map(|g| (g.name.as_str(), g.category)).collect::<Vec<_>>();
+        assert_eq!(of("rustclient.exe"), [("Rust (sunucum)", "Custom")]);
+        assert_eq!(of("oyunum.exe"), [("Oyunum", "Custom")]);
+        assert_eq!(of("cs2.exe"), [("Counter-Strike 2", "FPS")]);
+        assert!(KNOWN.iter().all(|(exe, ..)| *exe == exe.to_lowercase()), "algılama küçük harfle karşılaştırır");
     }
 
     #[test]

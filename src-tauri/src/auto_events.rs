@@ -312,7 +312,7 @@ pub const GAMES: &[GameDef] = &[
         note: "FiveM sunucu olayları yalnızca Medal'ın sunucu eklentisiyle gelir; burada ses/ekran vurguları ve öğretilen ekran tetikleyicileri çalışır.",
         streak_window: 0,
         setup: "screen",
-        events: &[ev("death", "Ölüm (WASTED)", "death", false), ev("highlight", "Olası an (ses vurgusu)", "highlight", true)],
+        events: &[ev("kill", "Öldürme", "kill", true), ev("death", "Ölüm (WASTED)", "death", false), ev("highlight", "Olası an (ses vurgusu)", "highlight", true)],
     },
     GameDef {
         game: "Roblox",
@@ -322,14 +322,16 @@ pub const GAMES: &[GameDef] = &[
         note: "Deneyim olayları yalnızca geliştiricinin eklediği SDK ile gelir; burada ses vurguları ve ekran tetikleyicileri çalışır.",
         streak_window: 0,
         setup: "screen",
-        events: &[ev("highlight", "Olası an (ses vurgusu)", "highlight", true)],
+        events: GENERIC,
     },
 ];
 
-/// Desteklenmeyen (listede olmayan) oyunlar için genel algılama olayları.
+/// Katalogda kendi olayları olmayan oyunların olayları; öğretilen ekran tetikleyicisinden gelir.
 pub const GENERIC: &[EventDef] = &[
-    ev("kill", "Öldürme (öğretilen ekran tetikleyicisi)", "kill", true),
-    ev("death", "Ölüm (öğretilen ekran tetikleyicisi)", "death", false),
+    ev("kill", "Öldürme", "kill", true),
+    ev("death", "Ölüm", "death", false),
+    ev("assist", "Asist", "assist", false),
+    ev("win", "Galibiyet", "win", true),
     ev("highlight", "Olası an (ses vurgusu / bağırma)", "highlight", true),
 ];
 
@@ -357,7 +359,10 @@ pub fn repeats(kind: &str) -> bool {
 }
 
 pub fn event(game_name: &str, id: &str) -> Option<&'static EventDef> {
-    game(game_name)?.events.iter().find(|e| e.id == id)
+    if game_name.trim().is_empty() {
+        return None;
+    }
+    game(game_name).map_or(GENERIC, |g| g.events).iter().find(|e| e.id == id)
 }
 
 /// Oyunun kataloğunda bu kimlik tanımlı mı?
@@ -383,9 +388,28 @@ pub fn streak_id(game_name: &str, count: u32) -> Option<&'static str> {
     None
 }
 
-/// Ayarlar ekranı için katalog (JSON).
-pub fn catalog_json() -> serde_json::Value {
-    serde_json::json!({ "games": GAMES, "generic": GENERIC })
+/// Ayarlar ekranı için katalog (JSON): kendi olayları olanlar, ardından tanınan (`names`) öteki oyunlar.
+pub fn catalog_json(names: &[String]) -> serde_json::Value {
+    let mut games: Vec<serde_json::Value> = GAMES.iter().map(|g| serde_json::json!(g)).collect();
+    let mut seen: std::collections::HashSet<String> = GAMES.iter().map(|g| g.game.to_lowercase()).collect();
+    for name in names.iter().filter(|n| !n.trim().is_empty()) {
+        if !seen.insert(name.to_lowercase()) {
+            continue;
+        }
+        let mut entry = serde_json::json!(game(name).unwrap_or(&GameDef {
+            game: "",
+            aliases: &[],
+            source: "generic",
+            source_label: "Genel algılama",
+            note: "Resmi verisi yok. Bildirimi bir kez öğretince öldürme, ölüm, asist ve galibiyet kendiliğinden kaydedilir; ses vurguları öğretmeden çalışır.",
+            streak_window: 0,
+            setup: "screen",
+            events: GENERIC,
+        }));
+        entry["game"] = name.as_str().into();
+        games.push(entry);
+    }
+    serde_json::json!({ "games": games, "generic": GENERIC })
 }
 
 #[cfg(test)]
@@ -400,6 +424,26 @@ mod tests {
         assert_eq!(game("EA SPORTS FC 25").unwrap().game, "EA SPORTS FC 26");
         assert!(game("Elden Ring").is_none());
         assert!(game("").is_none());
+    }
+
+    #[test]
+    fn every_known_game_can_be_taught() {
+        let list = catalog_json(&["Palworld".into(), "palworld".into(), "EA SPORTS FC 25".into(), "VALORANT".into(), "Kendi Oyunum".into()]);
+        let games = list["games"].as_array().unwrap();
+        let find = |name: &str| games.iter().filter(|g| g["game"] == name).collect::<Vec<_>>();
+        for name in ["Palworld", "Kendi Oyunum"] {
+            assert_eq!(find(name).len(), 1, "{name}");
+            assert_eq!((&find(name)[0]["source"], &find(name)[0]["setup"]), (&"generic".into(), &"screen".into()));
+        }
+        assert_eq!((games.len(), find("VALORANT").len(), find("palworld").len()), (GAMES.len() + 3, 1, 0));
+        assert_eq!(find("EA SPORTS FC 25")[0]["events"], find("EA SPORTS FC 26")[0]["events"], "katalogdaki oyunun başka adı");
+        for g in games {
+            assert!(g["events"].as_array().unwrap().iter().any(|e| e["kind"] != "highlight"), "{} için öğretilecek olay yok", g["game"]);
+        }
+        for id in ["kill", "death", "assist", "win"] {
+            assert!(known("Palworld", id), "{id}");
+        }
+        assert!(!known("VALORANT", "chicken_dinner") && !known("Palworld", "3k"));
     }
 
     #[test]

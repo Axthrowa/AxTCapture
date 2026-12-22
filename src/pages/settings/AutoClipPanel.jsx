@@ -183,7 +183,7 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
                         <button onClick={onInstallPlugins} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white">{g.setup === 'gsi' ? 'GSI dosyasını kur' : 'Stats API eklentisini kur'}</button>
                       )}
                       {g.setup === 'screen' && (
-                        <button onClick={() => onTeach?.({ game: g.game, event: g.events[0]?.id || 'kill' })} className="rounded-lg bg-orange-600/80 px-3 py-1.5 text-[11px] font-bold text-white">Ekran tetikleyicisi öğret</button>
+                        <button onClick={() => onTeach?.({ game: g.game, event: g.events.find((e) => e.kind !== 'highlight')?.id || 'kill' })} className="rounded-lg bg-orange-600/80 px-3 py-1.5 text-[11px] font-bold text-white">Ekran tetikleyicisi öğret</button>
                       )}
                       {g.setup === 'warthunder' && (
                         <label className="flex items-center gap-2 text-[11px] text-slate-400">Oyun içi kullanıcı adın

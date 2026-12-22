@@ -126,7 +126,7 @@ export default function GamesView({ activeGame, hotkeys }) {
     }
   };
 
-  const categories = ['all', 'FPS', 'Hero Shooter', 'MOBA', 'Battle Royale', 'Action', 'Sports', 'RPG', 'Sandbox', 'Custom'];
+  const categories = ['all', 'FPS', 'Hero Shooter', 'MOBA', 'Battle Royale', 'Action', 'Sports', 'RPG', 'Strategy', 'Sandbox', 'Custom'];
 
   // Aynı oyunun birden fazla .exe kaydı (PUBG gibi) tek kartta toplanır
   const grouped = Object.values(games.reduce((acc, g) => {
@@ -137,7 +137,9 @@ export default function GamesView({ activeGame, hotkeys }) {
   }, {}));
   const autoInfo = (name) => catalog.find((c) => c.game.toLowerCase() === String(name).toLowerCase());
   const SOURCE_LABEL = { api: 'Resmi API', plugin: 'Eklenti ile', log: 'Oyun günlüğü', replay: 'Replay + ekran', screen: 'Ekran algılama', generic: 'Genel algılama' };
-  const autoCount = grouped.filter((g) => autoInfo(g.name)).length;
+  // Genel algılamada olaylar ancak bildirim öğretilince gelir.
+  const isAuto = (name) => (autoInfo(name)?.source || 'generic') !== 'generic';
+  const autoCount = grouped.filter((g) => isAuto(g.name)).length;
 
   const filteredGames = grouped.filter(g => {
     const matchesSearch = g.name.toLowerCase().includes(search.toLowerCase()) || g.processes.some((p) => p.toLowerCase().includes(search.toLowerCase()));
@@ -433,13 +435,13 @@ export default function GamesView({ activeGame, hotkeys }) {
               </div>
 
               <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-[10px] text-slate-500">
-                {autoInfo(game.name) ? (
+                {isAuto(game.name) ? (
                   <span className="flex items-center space-x-1 text-lime-300 font-medium">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Otomatik klip · {SOURCE_LABEL[autoInfo(game.name).source] || 'destekleniyor'}</span>
                   </span>
                 ) : (
-                  <span className="text-slate-500">Kayıt + klip kısayolu</span>
+                  <span className="text-slate-500">Klip kısayolu · öğretince otomatik klip</span>
                 )}
               </div>
             </div>
