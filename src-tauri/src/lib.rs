@@ -468,6 +468,19 @@ async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<m
     .map_err(|e| e.to_string())?
 }
 
+/// Bu kodlayıcı seçiliyken kayıtta gerçekten kullanılacak olan (otomatik seçim ve yedek dahil).
+#[tauri::command]
+async fn recording_encoder(app: tauri::AppHandle, encoder: String) -> Result<&'static str, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut settings = app.state::<Engine>().settings();
+        settings.use_av1 = encoder == "av1_nvenc";
+        settings.encoder = encoder;
+        capture::pick_encoder(&settings)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn attach_match_demos(app: tauri::AppHandle) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1621,6 +1634,7 @@ pub fn run() {
         snapshot,
         import_match_demo,
         attach_match_demos,
+        recording_encoder,
         check_update,
         install_update,
         hide_overlay,

@@ -2,17 +2,6 @@
 import React from 'react';
 import { Row, Toggle, Choice } from '../../components/ui';
 
-// Kalite hazırları: çözünürlük, FPS, en yüksek bit hızı (Mbps) ve sabit kalite (CQ).
-// CQ değerleri Rust tarafındaki `UserSettings::quality_cq` ile aynı olmalı.
-export const QUALITY_PRESETS = [
-  { id: 'low', label: 'Düşük', hint: '360p · 30 FPS · en küçük dosya', resolution: '640x360', fps: 30, mbps: 3, cq: 30 },
-  { id: 'standard', label: 'Standart', hint: '720p · 60 FPS · küçük dosya', resolution: '1280x720', fps: 60, mbps: 8, cq: 28 },
-  { id: 'balanced', label: 'Dengeli', hint: '1080p · 60 FPS · küçük ve net', resolution: '1920x1080', fps: 60, mbps: 12, cq: 28 },
-  { id: 'high', label: 'Yüksek', hint: '1080p · 60 FPS · en net', resolution: '1920x1080', fps: 60, mbps: 20, cq: 26 },
-  { id: 'uhd', label: '4K', hint: '2160p · 60 FPS · ana kopya', resolution: '3840x2160', fps: 60, mbps: 50, cq: 23 },
-  { id: 'custom', label: 'Özel', hint: '2160p\'ye kadar, 144 FPS, 100 Mbps', resolution: null },
-];
-
 export const HOTKEYS = [
   'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
   'Alt+F8', 'Alt+F9', 'Alt+F10', 'Alt+F12',

@@ -1,7 +1,8 @@
 import React from 'react';
 import { Row, Choice } from '../../components/ui';
 import { StorageLimitRow } from './MedalExtras';
-import { ClipHotkeyRow, ClipLengthRow, FolderRow, MicRow, NotifyRow, PageTitle, QUALITY_PRESETS, StartupRow } from './common';
+import { ClipHotkeyRow, ClipLengthRow, FolderRow, MicRow, NotifyRow, PageTitle, StartupRow } from './common';
+import { QUALITY_PRESETS } from '../../lib/quality';
 
 /** Ayarların ilk ekranı: en çok değiştirilen sekiz ayar. Her biri kendi sayfasında da durur. */
 export default function BasicPanel({ opt, setOpt, bufferSeconds, applyPreset }) {

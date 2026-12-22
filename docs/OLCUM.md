@@ -117,5 +117,23 @@ Yük (RTX 5070, 1080p60): kodlayıcı birimi %13'ten %23–32'ye çıktı; oyunu
 4K'da p6 yalnızca 53 FPS verdi (p4: 146), bu yüzden 1080p60 üstünde p4 kalır. NVIDIA'nın tablosunda en ağır ön
 ayar bile listelenen en yavaş kuşakta 1080p'de 171 FPS. Kart zamansal AQ'yu desteklemiyorsa eski argümanlar kullanılır.
 
+## Bit hızı sınırı ve kodek (Q6)
+
+Üç klipten 4 saniye, 1080p60, kayıt argümanları, CQ 28 ("Dengeli"). İki hareketli sahnenin VMAF'ı; durağan
+sahne 5 Mbps ve üstünde hep 94'ün üstünde.
+
+| Üst sınır | H.264 | HEVC | AV1 |
+|---|---|---|---|
+| 3 Mbps | 66–70 | 83–85 | 87–88 |
+| 5 Mbps | 82–83 | 91–92 | 93 |
+| 8 Mbps | 92–93 | 95–97 | 95–98 |
+| 12 Mbps | 95–98 | 95–98 | 95–98 |
+| 17 Mbps | 95–98 | 95–98 | 95–98 |
+
+- Aynı kalite için H.264, HEVC'nin yaklaşık 1,6 katı bit hızı ister. Uyarı eşikleri kodeğe göre ayrıldı.
+- Sınır yeterliyse yükseltmek dosyayı büyütmez: 12'den 17 Mbps'ye çıkınca HEVC ve AV1 boyutu aynı kaldı.
+- Hazır ayarların CQ'su kodeğe göre değiştirilmedi. AV1'in ölçeği zaten çevriliyor; H.264 ve HEVC aynı CQ'da
+  en çok 0,6 VMAF ayrılıyor (Q1 tablosu). Hazır ayarların bit hızı sınırı üç kodekte de yetiyor.
+
 AMD ve Intel (Q2) **ölçülmedi**: bu makinede o donanım yok. Yalnızca argümanların paketli ffmpeg'de geçerli
 olduğu denetlendi. "NVENC'in en çok %15 üstünde" ölçütü o kartlarda `olcum::kodlama` benzeri bir koşu ister.
