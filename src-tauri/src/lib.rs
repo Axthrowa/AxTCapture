@@ -1889,18 +1889,29 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 loop {
                     let settings = kick_app.state::<Engine>().settings();
+                    let mut wait = 8;
                     if settings.kick_enabled {
-                        let seconds = settings.clip_seconds;
-                        let app = kick_app.clone();
-                        let _ = kick_listener::listen(&settings.kick_channel, move || {
-                            let engine = app.state::<Engine>();
-                            if let Ok(clip) = engine.save_clip(seconds) {
-                                finish_clip(&engine, &clip);
-                                let _ = app.emit("clip-saved", &clip);
-                            }
-                        }).await;
+                        let wanted = || {
+                            let now = kick_app.state::<Engine>().settings();
+                            now.kick_enabled && now.kick_channel == settings.kick_channel
+                        };
+                        let on_clip = || {
+                            let app = kick_app.clone();
+                            // Klip kaydı saniyeler sürebilir; sohbet bağlantısı beklemesin.
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let engine = app.state::<Engine>();
+                                if let Ok(clip) = engine.save_clip(engine.settings().clip_seconds) {
+                                    finish_clip(&engine, &clip);
+                                    let _ = app.emit("clip-saved", &clip);
+                                }
+                            });
+                        };
+                        if let Err(e) = kick_listener::listen(settings.kick_channel.trim(), wanted, on_clip).await {
+                            eprintln!("[kick] {e}");
+                            wait = 60;
+                        }
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                 }
             });
             let boot = app.state::<Engine>().snapshot().settings;

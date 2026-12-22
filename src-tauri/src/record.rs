@@ -52,6 +52,11 @@ pub struct MonitorInfo {
     pub handle: u64,
 }
 
+/// Windows hiç ekran bildirmezse kullanılan varsayılan.
+fn no_monitor() -> MonitorInfo {
+    MonitorInfo { id: "\\\\.\\DISPLAY1".into(), index: 0, name: "Monitör 1 (1920x1080 - Birincil Oyun Ekranı)".into(), is_primary: true, x: 0, y: 0, width: 1920, height: 1080, handle: 0 }
+}
+
 pub fn list_monitors() -> Vec<MonitorInfo> {
     #[repr(C)]
     struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
@@ -91,7 +96,7 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
     let mut state = State { items: Vec::new() };
     unsafe { EnumDisplayMonitors(0, std::ptr::null(), callback, &mut state as *mut State as isize); }
     if state.items.is_empty() {
-        state.items.push(MonitorInfo { id: "\\\\.\\DISPLAY1".into(), index: 0, name: "Monitör 1 (1920x1080 - Birincil Oyun Ekranı)".into(), is_primary: true, x: 0, y: 0, width: 1920, height: 1080, handle: 0 });
+        state.items.push(no_monitor());
     }
     state.items
 }
@@ -99,23 +104,35 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
 
 /// Kaydedilecek monitör: oyun penceresi varsa onun bulunduğu ekran, yoksa ayarlardaki ekran.
 pub fn monitor_for(index: u32, hwnd: u64) -> MonitorInfo {
-    let list = list_monitors();
+    let mut handle = 0;
     if hwnd != 0 {
         #[link(name = "user32")]
         extern "system" {
             fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
         }
-        let handle = unsafe { MonitorFromWindow(hwnd as isize, 0) } as u64;
-        if handle != 0 {
-            if let Some(hit) = list.iter().find(|m| m.handle == handle) {
-                return hit.clone();
-            }
-        }
+        handle = unsafe { MonitorFromWindow(hwnd as isize, 0) } as u64;
     }
+    choose(&list_monitors(), index, handle)
+}
+
+fn choose(list: &[MonitorInfo], index: u32, handle: u64) -> MonitorInfo {
     list.iter()
-        .find(|m| m.index == index)
+        .find(|m| handle != 0 && m.handle == handle)
+        .or(list.iter().find(|m| m.index == index))
         .or(list.iter().find(|m| m.is_primary))
         .or(list.first())
         .cloned()
-        .expect("en az bir monitör")
+        .unwrap_or_else(no_monitor)
+}
+
+#[cfg(test)]
+#[test]
+fn monitor_choice_never_panics() {
+    let screen = |index, handle, is_primary| MonitorInfo { index, handle, is_primary, ..no_monitor() };
+    let list = [screen(0, 10, false), screen(1, 11, true)];
+    assert_eq!(choose(&list, 1, 10).handle, 10);
+    assert_eq!(choose(&list, 0, 99).handle, 10);
+    assert_eq!(choose(&list, 7, 0).handle, 11);
+    // Ekran takılı değil (uzak masaüstü kapanışı, kapalı dizüstü).
+    assert_eq!((choose(&[], 0, 0).width, choose(&[], 0, 0).handle), (1920, 0));
 }
