@@ -20,7 +20,7 @@ pub fn save_replay(settings: &UserSettings) -> Result<(), String> {
     let response = reqwest::blocking::Client::new()
         .post(url)
         .json(&body)
-        .basic_auth("", Some(&settings.obs_password))
+        .basic_auth("", Some(crate::cloud::secret_or(crate::cloud::OBS_PASSWORD, &settings.obs_password)))
         .timeout(std::time::Duration::from_secs(3))
         .send()
         .map_err(|e| e.to_string())?;
