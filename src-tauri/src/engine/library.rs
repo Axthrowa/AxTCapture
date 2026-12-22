@@ -500,7 +500,15 @@ impl Engine {
         if !safe.is_empty() {
             let src = PathBuf::from(&clip.path);
             if let Some(ext) = src.extension() {
-                let dest = src.with_file_name(format!("{safe}.{}", ext.to_string_lossy()));
+                let ext = ext.to_string_lossy();
+                // `fs::rename` Windows'ta var olan dosyanın üzerine yazar: ad doluysa -2, -3 … eklenir.
+                // Klibin kendi dosyası (yalnızca büyük/küçük harf değişimi) dolu sayılmaz.
+                let own = |p: &Path| p.as_os_str().eq_ignore_ascii_case(src.as_os_str());
+                let dest = std::iter::once(format!("{safe}.{ext}"))
+                    .chain((2..).map(|n| format!("{safe}-{n}.{ext}")))
+                    .map(|name| src.with_file_name(name))
+                    .find(|p| own(p) || !p.exists())
+                    .unwrap_or_else(|| src.clone());
                 if src != dest && fs::rename(&src, &dest).is_ok() {
                     clip.path = dest.to_string_lossy().to_string();
                 }
