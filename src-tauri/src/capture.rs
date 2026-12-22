@@ -232,10 +232,10 @@ struct VideoSource {
 }
 
 impl VideoSource {
-    /// GPU karesini CPU'da BGRA'ya indiren zincir.
-    fn download(&self) -> String {
+    /// GPU karesini belleğe indiren zincir. HDR kare `format` olarak çıkar (dönüşüm ekran kartında), SDR hep BGRA.
+    fn download(&self, format: &str) -> String {
         match self.hdr {
-            Some(hdr) => crate::hdr::tonemap_chain(hdr),
+            Some(hdr) => crate::hdr::tonemap_chain(hdr, format),
             None => "hwdownload,format=bgra".into(),
         }
     }
@@ -262,7 +262,7 @@ fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> VideoS
         )
     };
     // HDR kapalı ekranlarda ayar açık olsa da 8 bit yol kullanılır (gereksiz CPU yükü olmasın).
-    let hdr = if user.hdr_tonemap { crate::hdr::monitor_hdr(hmonitor) } else { None };
+    let hdr = if user.hdr_tonemap { crate::hdr::monitor_hdr(hmonitor).filter(|_| crate::hdr::can_tonemap()) } else { None };
     let base = if hdr.is_some() { format!("{base}:output_fmt=rgbaf16") } else { base };
     if !scale {
         return VideoSource { filter: base, width: src_w, height: src_h, hdr };
@@ -286,6 +286,14 @@ fn video_source(user: &UserSettings, hwnd: u64, fps: u32, scale: bool) -> VideoS
     }
     let mode = if stretch { "scale" } else { "scale_aspect" };
     VideoSource { filter: format!("{base}:width={w}:height={h}:resize_mode={mode}"), width: w, height: h, hdr }
+}
+
+/// Belirtilmezse ffmpeg BT.601 ile yazar ve etiketlemez; oynatıcılar ise HD videoyu BT.709 sayar.
+const BT709: &str = "out_color_matrix=bt709:out_range=tv";
+
+/// RGB kareyi kodlayıcının biçimine çevirir.
+fn to_yuv(pix: &str) -> String {
+    format!("scale={BT709},format={pix}")
 }
 
 fn watermark_filter(user: &UserSettings) -> Option<String> {
@@ -612,10 +620,11 @@ impl Pipeline {
         let mut graph = Vec::new();
         let video_label = if !takes_gpu_frames(encoder) || watermark.is_some() || overlay || video.hdr.is_some() {
             let pix = if encoder == "libx264" { "yuv420p" } else { "nv12" };
-            let mut base = vec![video.download()];
+            let mut base = vec![video.download(pix)];
             if let Some(mark) = watermark {
                 base.push(mark);
             }
+            base.push(to_yuv(pix));
             match webcam.as_ref().filter(|c| c.overlay) {
                 Some(cam) => {
                     graph.push(format!("[0:v]{}[base]", base.join(",")));
@@ -624,7 +633,7 @@ impl Pipeline {
                         graph.push(format!("[{cam_input}:v]split=2[camo][camt]"));
                     }
                     let fit = format!(
-                        "scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},format=yuva420p",
+                        "scale={w}:{h}:force_original_aspect_ratio=increase:{BT709},crop={w}:{h},format=yuva420p",
                         w = cam.width,
                         h = cam.height
                     );
@@ -639,10 +648,7 @@ impl Pipeline {
                     graph.push(format!("{source}{fit}{round}[cam]"));
                     graph.push(format!("[base][cam]overlay={}:{}:eof_action=pass:repeatlast=1,format={pix}[vout]", cam.x, cam.y));
                 }
-                None => {
-                    base.push(format!("format={pix}"));
-                    graph.push(format!("[0:v]{}[vout]", base.join(",")));
-                }
+                None => graph.push(format!("[0:v]{}[vout]", base.join(","))),
             }
             "[vout]".to_string()
         } else {
@@ -1638,7 +1644,7 @@ pub fn screenshot(user: &UserSettings, hwnd: u64, path: &Path) -> Result<(), Str
         let _ = fs::create_dir_all(parent);
     }
     let video = video_source(user, hwnd, 30, false);
-    let (source, download) = (video.filter.clone(), video.download());
+    let (source, download) = (video.filter.clone(), video.download("bgra"));
     let mut child = hidden("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", &source])
         .args(["-frames:v", "1", "-vf", &download, "-q:v", "2", "-update", "1"])
@@ -1671,6 +1677,27 @@ pub fn screenshot(user: &UserSettings, hwnd: u64, path: &Path) -> Result<(), Str
 #[cfg(test)]
 mod probe_tests {
     use super::*;
+
+    /// Oynatıcılar HD videoyu BT.709 sayar; başka matrisle yazılırsa yeşil koyulaşır, kırmızı turuncuya kayar.
+    #[test]
+    fn frames_from_memory_are_written_as_bt709() {
+        let mut chains = vec![("işlemci", format!("format=bgra,{}", to_yuv("nv12")))];
+        if crate::hdr::can_tonemap() {
+            let chain = crate::hdr::tonemap_chain(crate::hdr::HdrMonitor { sdr_white: 1.0 }, "nv12");
+            chains.push(("HDR", format!("format=bgra,{}", chain.replacen("hwdownload,format=rgbaf16le,", "", 1))));
+        }
+        for (name, chain) in chains {
+            let out = hidden("ffmpeg")
+                .args(["-hide_banner", "-f", "lavfi", "-i", "color=c=0x0000ff:s=128x128,format=bgra,setparams=color_trc=iec61966-2-1:colorspace=gbr:range=pc", "-frames:v", "1"])
+                .args(["-vf", &format!("{chain},showinfo"), "-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&out.stderr);
+            assert!(log.contains("color_range:tv color_space:bt709"), "{name}: {log}");
+            // Mavinin parlaklığı BT.709'da 32, BT.601'de 41; ton eşleme biraz kısar.
+            assert!((29..=33).contains(&out.stdout[64 * 128 + 64]), "{name}: Y {}", out.stdout[64 * 128 + 64]);
+        }
+    }
 
     #[test]
     fn probe_pipeline() {

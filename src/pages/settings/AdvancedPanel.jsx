@@ -20,7 +20,7 @@ export default function AdvancedPanel({ opt, setOpt }) {
       <Row title="Yalnızca oyun penceresini kaydet" text="Tüm monitör yerine seçili oyun penceresi kaydedilir; bildirimler ve diğer pencereler görüntüye girmez.">
         <Toggle checked={opt.forceWindow || opt.advancedWindow} onChange={(on) => setOpt({ forceWindow: on, advancedWindow: on })} />
       </Row>
-      <Row title="HDR uyumluluğu" text="Windows'ta HDR açıkken kayıtların soluk ya da patlamış görünmesini önler. Yalnızca HDR açık monitörde devreye girer; ton eşleme işlemcide yapıldığı için biraz CPU kullanır.">
+      <Row title="HDR uyumluluğu" text="Windows'ta HDR açıkken kayıtların soluk ya da patlamış görünmesini önler. Yalnızca HDR açık monitörde devreye girer; ekran kartında çalışır, Vulkan desteği gerekir.">
         <Toggle checked={!!opt.hdrTonemap} onChange={(hdrTonemap) => setOpt({ hdrTonemap })} />
       </Row>
       <Row title="Fare imlecini göster" text="Videolarda fare imleci görünsün.">

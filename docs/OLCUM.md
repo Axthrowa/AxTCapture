@@ -159,5 +159,28 @@ büyütülerek; kalın olan seçilen):
 - `h264_mf` varsayılan kipinde istenen bit hızını %38–74 aştı; `pc_vbr` 2,4 ve 6 Mbps'de tuttu, 1 Mbps'de yine
   aştı. Aşan çıktı daha düşük bit hızıyla ya da çözünürlükle yeniden kodlanır.
 
+## Kareyi işlemciye indiren yollar (R11)
+
+Sentetik kare, 240 tekrar, kodlayıcısız. Kare başına işlemci süresinden kaynağı okuma payı çıkarıldı;
+yüzde, 60 FPS'te 12 iş parçacığının payıdır. Son sütun zincirin ulaşabildiği en yüksek hızdır (okuma dahil).
+
+| Yol | 1080p | 1440p | 1440p en yüksek |
+|---|---|---|---|
+| NVENC/AMF, kare ekran kartında kalır | ~0 | ~0 | - |
+| SDR indir + NV12 (QSV, filigran, kamera kaplaması, yazılım) | 8 ms, %4 | 11 ms, %5 | 145 FPS |
+| HDR ton eşleme, önce (işlemcide) | 75 ms, %38 | 137 ms, %69 | **41 FPS** |
+| HDR ton eşleme, sonra (ekran kartında) | 6 ms, %3 | 8 ms, %4 | 73 FPS |
+
+- **HDR:** eski yol 1440p60'a yetişemiyordu. Ayrıca ffmpeg 16 bit kareyi çevirirken 80 nitin üstünü kırptığından
+  SDR beyazı ve parlak bölgeler düz gri (170) çıkıyordu; şimdi SDR beyazı 238, tepe 255. Gerçek HDR ekranda **denenmedi**
+  (sentetik kare ve SDR ekranda sahte HDR kipiyle bakıldı).
+- **HDR açılışı:** ilk segment 1,5 sn'de yazılıyor (SDR'de 0,3 sn), ilk seferde buna ~1,5 sn'lik deneme eklenir.
+  Yoğun derlemenin hemen ardından Vulkan birkaç kez ~10-20 sn'de açıldı; ardışık 162 açılışta tekrarlanmadı,
+  nedeni bulunamadı. Hat bu sürede beklenir, kayıt geç başlar.
+- **Renk:** işlemciden geçen kareler BT.601 ile, etiketsiz yazılıyordu; Chrome'da yeşil 192 yerine 163, kırmızı
+  (255,24,0) görünüyordu. Artık BT.709 ve etiketli.
+- **QSV:** sıfır kopya yolu yazılmadı. Yük %4–5; bu makinede Intel ekran kartı olmadığından denenemezdi. Dönüşümü
+  ekran kartına taşıyan `scale_d3d11` NVIDIA'da BGRA kareyle açılmıyor (80070057).
+
 AMD ve Intel (Q2) **ölçülmedi**: bu makinede o donanım yok. Yalnızca argümanların paketli ffmpeg'de geçerli
 olduğu denetlendi. "NVENC'in en çok %15 üstünde" ölçütü o kartlarda `olcum::kodlama` benzeri bir koşu ister.
