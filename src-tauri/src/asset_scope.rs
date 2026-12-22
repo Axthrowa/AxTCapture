@@ -44,7 +44,7 @@ fn allow(path: &Path, kind: Kind) {
 
 /// Ayarlardaki kullanıcı klasörleri: kayıt (klipler, editör, önbellek, şablonlar, çöp), yedek,
 /// eşitleme ve bağlı (OBS/ShadowPlay) klasörler.
-fn settings_dirs(settings: &UserSettings) -> Vec<PathBuf> {
+pub(crate) fn settings_dirs(settings: &UserSettings) -> Vec<PathBuf> {
     [&settings.output_dir, &settings.fallback_dir, &settings.sync_dir]
         .into_iter()
         .chain(settings.linked_dirs.iter())
