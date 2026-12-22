@@ -1291,56 +1291,43 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
     if let Some(parent) = output.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    // Parça başına bir ffprobe (1 saatlik oturumda 1800 tane); 8'erli paralel çalışır.
-    let ends: Vec<Option<f64>> = segments
-        .chunks(8)
-        .flat_map(|group| {
-            std::thread::scope(|s| {
-                let probes: Vec<_> = group.iter().map(|seg| s.spawn(|| video_end(&seg.path))).collect();
-                probes.into_iter().map(|p| p.join().ok().flatten()).collect::<Vec<_>>()
-            })
-        })
+    // Concat bir sonraki parçayı bu parçanın süresi kadar kaydırır. Kapsayıcı süresi kullanılırsa her
+    // 2 sn'lik birleşimde boşluk açılır (kliplerde düzenli takılma): ses izleri görüntüden 20-40 ms uzundur,
+    // B-kareli kodlayıcıda görüntü dosyanın başından 1-2 kare sonra başlar. Süre öyle verilir ki
+    // sonraki parçanın ilk karesi, bu parçanın son karesinin bittiği ana denk gelsin.
+    let spans: Vec<Option<(f64, f64)>> = segments.iter().map(|segment| video_span(&segment.path)).collect();
+    let lengths: Vec<Option<f64>> = spans
+        .iter()
+        .enumerate()
+        .map(|(i, span)| span.map(|(_, end)| end - spans.get(i + 1).copied().flatten().map_or(0.0, |(start, _)| start)))
         .collect();
     let list = output.with_extension("concat.txt");
     {
         let mut file = File::create(&list).map_err(|e| e.to_string())?;
-        for (segment, end) in segments.iter().zip(ends) {
+        for (segment, length) in segments.iter().zip(&lengths) {
             let normalized = segment.path.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
             writeln!(file, "file '{normalized}'").map_err(|e| e.to_string())?;
-            // Concat bir sonraki parçayı bu parçanın süresi kadar kaydırır. Kapsayıcı süresi ses izleri
-            // yüzünden görüntüden 20-40 ms uzun çıkar; o zaman her 2 sn'lik birleşimde 2-3 kare ve
-            // bir ses paketi boşluğu açılıyordu (kliplerde düzenli takılma). Görüntünün gerçek süresi verilir.
-            if let Some(end) = end {
-                writeln!(file, "duration {end:.6}").map_err(|e| e.to_string())?;
+            if let Some(length) = length {
+                writeln!(file, "duration {length:.6}").map_err(|e| e.to_string())?;
             }
         }
     }
-    let joined = output.with_extension("join.mkv");
-    let status = hidden("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
-        .arg(&list)
-        .args(["-map", "0", "-c", "copy"])
-        .arg(&joined)
-        .stdin(Stdio::null())
-        .tool_status(LONG)
-        .map_err(|e| format!("ffmpeg bulunamadı: {e}"))?;
-    let _ = fs::remove_file(&list);
-    if !status.success() || !joined.exists() {
-        let _ = fs::remove_file(&joined);
-        return Err("Tampon parçaları birleştirilemedi.".into());
-    }
-    let mut command = hidden("ffmpeg");
+    let mut command = background("ffmpeg");
     command.args(["-hide_banner", "-loglevel", "error", "-y"]);
     if let Some((from_end, _)) = tail {
-        command.args(["-sseof", &format!("-{from_end:.3}")]);
+        let total: f64 = lengths.iter().map(|length| length.unwrap_or(SEGMENT_SECONDS as f64)).sum();
+        if total > from_end {
+            command.args(["-ss", &format!("{:.3}", total - from_end)]);
+        }
     }
-    command.arg("-i").arg(&joined);
+    command.args(["-f", "concat", "-safe", "0", "-i"]).arg(&list);
     if let Some((_, length)) = tail {
         command.args(["-t", &format!("{length:.3}")]);
     }
     command.args(["-map", "0", "-c", "copy", "-movflags", "+faststart"]);
-    let status = command.arg(output).stdin(Stdio::null()).tool_status(LONG).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&joined);
+    let status = command.arg(output).stdin(Stdio::null()).tool_status(LONG);
+    let _ = fs::remove_file(&list);
+    let status = status.map_err(|e| format!("ffmpeg bulunamadı: {e}"))?;
     if !status.success() || fs::metadata(output).map(|m| m.len()).unwrap_or(0) < 1024 {
         let _ = fs::remove_file(output);
         return Err("Klip dosyası yazılamadı.".into());
@@ -1348,24 +1335,86 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
     Ok(probe_duration(output).unwrap_or(0.0))
 }
 
-/// Parçadaki görüntünün bittiği an (son karenin zamanı + süresi). Yalnızca parçanın sonu okunur.
-fn video_end(path: &Path) -> Option<f64> {
-    let out = hidden("ffprobe")
-        .args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "1.0%", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .tool_output(QUICK)
-        .ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split(',');
-            let pts: f64 = parts.next()?.trim().parse().ok()?;
-            let dur: f64 = parts.next().and_then(|d| d.trim().parse().ok()).unwrap_or(0.0);
-            Some(pts + dur)
-        })
-        .reduce(f64::max)
-        .filter(|end| *end > 0.0)
+/// Parçadaki görüntünün başladığı ve bittiği an, dosyanın ilk paketine göre saniye. Matroska doğrudan
+/// okunur: 1 saatlik oturumda 1800 ffprobe açılmasın. Yarım kalmış dosyada son tam kareye kadar okur.
+fn video_span(path: &Path) -> Option<(f64, f64)> {
+    use std::io::{BufReader, Read, Seek};
+    // Değişken uzunluklu sayı: ilk baytın baştaki sıfırları uzunluğu verir. Hepsi 1 ise boyut bilinmiyordur.
+    fn number(file: &mut impl Read, keep_marker: bool) -> Option<u64> {
+        let mut byte = [0u8];
+        file.read_exact(&mut byte).ok()?;
+        let extra = byte[0].leading_zeros();
+        if extra > 7 {
+            return None;
+        }
+        let mut value = if keep_marker { byte[0] as u64 } else { byte[0] as u64 & (0x7f >> extra) };
+        for _ in 0..extra {
+            file.read_exact(&mut byte).ok()?;
+            value = value << 8 | byte[0] as u64;
+        }
+        let unknown = !keep_marker && value == (1 << (7 * (extra + 1))) - 1;
+        Some(if unknown { u64::MAX } else { value })
+    }
+    fn unsigned(file: &mut impl Read, size: u64) -> Option<u64> {
+        let mut bytes = [0u8; 8];
+        file.read_exact(bytes.get_mut(8usize.checked_sub(size as usize)?..)?).ok()?;
+        Some(u64::from_be_bytes(bytes))
+    }
+
+    let mut file = BufReader::new(File::open(path).ok()?);
+    let (mut scale, mut cluster) = (1_000_000u64, 0i64);
+    // Okunmakta olan iz ve görüntü izi: (numara, kare süresi ns)
+    let (mut track, mut video) = ((0u64, 0u64), None);
+    let (mut origin, mut first, mut last) = (i64::MAX, i64::MAX, i64::MIN);
+    let mut entry = |file: &mut BufReader<File>| -> Option<()> {
+        let id = number(file, true)?;
+        let size = number(file, false)?;
+        match id {
+            // Segment, Info, Tracks, Cluster, BlockGroup: içine girilir.
+            0x18538067 | 0x1549A966 | 0x1654AE6B | 0x1F43B675 | 0xA0 => {}
+            0xAE => track = (0, 0), // TrackEntry
+            0x2AD7B1 => scale = unsigned(file, size)?,
+            0xD7 => track.0 = unsigned(file, size)?,
+            0x23E383 => {
+                track.1 = unsigned(file, size)?;
+                if let Some((number, duration)) = &mut video {
+                    if *number == track.0 {
+                        *duration = track.1;
+                    }
+                }
+            }
+            0x83 => {
+                if unsigned(file, size)? == 1 && video.is_none() {
+                    video = Some(track);
+                }
+            }
+            0xE7 => cluster = unsigned(file, size)? as i64,
+            0xA3 | 0xA1 => {
+                let start = file.stream_position().ok()?;
+                let number = number(file, false)?;
+                let mut offset = [0u8; 2];
+                file.read_exact(&mut offset).ok()?;
+                let rest = (start + size).checked_sub(file.stream_position().ok()?)?;
+                file.seek_relative(rest as i64).ok()?;
+                let at = cluster + i16::from_be_bytes(offset) as i64;
+                origin = origin.min(at);
+                if video.is_some_and(|(track, _)| track == number) {
+                    (first, last) = (first.min(at), last.max(at));
+                }
+            }
+            _ => {
+                file.seek_relative(i64::try_from(size).ok()?).ok()?;
+            }
+        }
+        Some(())
+    };
+    while entry(&mut file).is_some() {}
+    let (_, frame) = video?;
+    if last < first {
+        return None;
+    }
+    let seconds = |ticks: i64| ticks as f64 * scale as f64 / 1e9;
+    Some((seconds(first - origin), seconds(last - origin) + frame as f64 / 1e9))
 }
 
 pub fn probe_duration(path: &Path) -> Option<f64> {
@@ -1452,8 +1501,8 @@ mod probe_tests {
         let Ok(dir) = std::env::var("AXT_PIPE") else { return };
         let mut user = UserSettings::default();
         user.audio_game = true;
-        user.audio_mic = true;
-        user.noise_suppression = std::env::var("AXT_PIPE_MIC").is_ok();
+        user.audio_mic = std::env::var("AXT_PIPE_MIC").is_ok();
+        user.noise_suppression = user.audio_mic;
         user.mono_mic = user.noise_suppression;
         user.hdr_tonemap = std::env::var("AXT_FAKE_HDR").is_ok();
         let target = crate::games::resolve_target(0).unwrap_or(WindowInfo {
@@ -1461,7 +1510,7 @@ mod probe_tests {
         });
         println!("target {} known={}", target.game, target.known);
         let pipeline = Pipeline::start(&user, &target, Path::new(&dir), 1, pick_encoder(&user)).unwrap();
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(9));
         println!("log: {}", fs::read_to_string(&pipeline.log).unwrap_or_default());
         drop(pipeline);
         for seg in list_segments(Path::new(&dir)) {
@@ -1599,6 +1648,90 @@ mod peak_tests {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    /// Kayıt hattının yazdığına benzer segmentler: 60 FPS görüntü, iki ses izi.
+    fn sample_segments(dir: &Path, seconds: u32) -> Vec<Segment> {
+        fs::create_dir_all(dir).unwrap();
+        let made = hidden("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=60", "-f", "lavfi", "-i", "sine=440:sample_rate=48000"])
+            .args(["-f", "lavfi", "-i", "sine=880:sample_rate=48000", "-map", "0", "-map", "1", "-map", "2", "-t", &seconds.to_string()])
+            .args(crate::ffmpeg::h264_cpu(28, "ultrafast"))
+            .args(["-bf", "0", "-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*1)", "-c:a", "aac"])
+            .args(["-f", "segment", "-segment_time", "2", "-segment_format", "matroska", "-reset_timestamps", "1"])
+            .arg(dir.join("g0001_%06d.mkv"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // B-kareli kodlayıcıda (NVENC) her parçanın görüntüsü dosyanın başından bir iki kare sonra başlar.
+        for segment in list_segments(dir) {
+            let shifted = dir.join("kaymis.tmp.mkv");
+            let made = hidden("ffmpeg")
+                .args(["-v", "error", "-y", "-itsoffset", "0.030", "-i"]).arg(&segment.path)
+                .arg("-i").arg(&segment.path)
+                .args(["-map", "0:v", "-map", "1:a", "-c", "copy"]).arg(&shifted)
+                .status()
+                .unwrap();
+            assert!(made.success());
+            fs::rename(&shifted, &segment.path).unwrap();
+        }
+        list_segments(dir)
+    }
+
+    /// Görüntünün başı ve sonu dosyadan okunur; ffprobe'un söylediğiyle aynı olmalı, yarım dosyada da çalışmalı.
+    #[test]
+    fn video_span_matches_ffprobe_without_running_it() {
+        let dir = std::env::temp_dir().join(format!("axt-end-{}", uuid::Uuid::new_v4()));
+        for segment in sample_segments(&dir, 7) {
+            let probe = |args: &[&str]| -> Vec<f64> {
+                let out = hidden("ffprobe").args(["-v", "error", "-of", "csv=p=0"]).args(args).arg(&segment.path).output().unwrap();
+                String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().trim_end_matches(',').parse().ok()).collect()
+            };
+            // Concat parçayı ffmpeg'in gördüğü başlangıca göre kaydırır.
+            let origin = probe(&["-show_entries", "format=start_time"])[0];
+            let times = probe(&["-select_streams", "v:0", "-show_entries", "packet=pts_time"]);
+            let (first, last) = (times.iter().copied().fold(f64::MAX, f64::min), times.iter().copied().fold(0.0, f64::max));
+            let (start, end) = video_span(&segment.path).unwrap();
+            assert!((start + origin - first).abs() < 0.0015 && first > 0.02, "{start} + {origin} / {first}");
+            assert!((end + origin - last - 1.0 / 60.0).abs() < 0.0015, "{end} + {origin} / {last}");
+            // Çökmede kalan yarım segment.
+            let whole = fs::read(&segment.path).unwrap();
+            let half = dir.join("yarim.bin");
+            fs::write(&half, &whole[..whole.len() / 2]).unwrap();
+            let (_, cut) = video_span(&half).unwrap();
+            assert!(cut > 0.0 && cut < end, "{cut} / {end}");
+        }
+        fs::write(dir.join("bozuk.bin"), b"\x1a\x45\xdf\xa3 bozuk dosya").unwrap();
+        assert_eq!(video_span(&dir.join("bozuk.bin")), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Klip tek geçişte yazılır: istenen aralık, boşluksuz, ara dosya bırakmadan.
+    #[test]
+    fn clip_is_cut_from_segments_in_one_pass() {
+        let dir = std::env::temp_dir().join(format!("axt-export-{}", uuid::Uuid::new_v4()));
+        let segments = sample_segments(&dir, 14);
+        let out = dir.join("cikti").join("klip.mp4");
+        // 2-14 sn arası kayıt var; sondan 7 sn geriden 5 sn: 7-12 sn.
+        let length = export(&segments, &out, Some((7.0, 5.0))).unwrap();
+        assert!((length - 5.0).abs() < 0.1, "{length}");
+        let times = |stream: &str| -> Vec<f64> {
+            let o = hidden("ffprobe").args(["-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+            let mut t: Vec<f64> = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split(',').next()?.trim().parse().ok()).collect();
+            t.sort_by(f64::total_cmp);
+            t
+        };
+        for (stream, limit) in [("v:0", 0.025), ("a:0", 0.030), ("a:1", 0.030)] {
+            let t = times(stream);
+            assert!(t.len() > 200, "{stream}: {}", t.len());
+            assert!(t.windows(2).all(|w| w[1] - w[0] < limit), "{stream}: birleşimde boşluk");
+        }
+        let left: Vec<_> = fs::read_dir(out.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["klip.mp4"]);
+        // Tamponda istenenden az kayıt varsa baştan başlar.
+        assert!((export(&segments, &out, Some((60.0, 30.0))).unwrap() - 12.0).abs() < 0.1);
+        assert!((export(&segments, &out, None).unwrap() - 12.0).abs() < 0.1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// Gerçek tampon parçaları (AXT_SEGMENTS klasörü) birleşince görüntüde ve seste boşluk kalmaz.
     #[test]
