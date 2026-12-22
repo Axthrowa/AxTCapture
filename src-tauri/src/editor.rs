@@ -4,6 +4,7 @@ use crate::tool::{LONG, Tool};
 use crate::editor_core::{self as core, AudioEntry, MediaInfo, Proxy, Segment};
 use crate::engine::Engine;
 use crate::models::Clip;
+use crate::win::{Dialog, Pick};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -94,32 +95,17 @@ pub async fn editor_paths(app: AppHandle) -> Result<serde_json::Value, String> {
 #[tauri::command]
 pub async fn editor_pick_files(filter: String) -> Result<Vec<String>, String> {
     blocking(move || {
-        let f = match filter.as_str() {
-            "video" => "Videolar|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v",
-            "audio" => "Sesler|*.mp3;*.wav;*.ogg;*.m4a;*.aac;*.flac;*.opus",
-            "image" => "Görseller|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp",
-            _ => "Tüm medya|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.mp3;*.wav;*.ogg;*.m4a;*.aac;*.flac;*.opus;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp",
+        const VIDEO: &str = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v";
+        const AUDIO: &str = "*.mp3;*.wav;*.ogg;*.m4a;*.aac;*.flac;*.opus";
+        const IMAGE: &str = "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp";
+        let all = [VIDEO, AUDIO, IMAGE].join(";");
+        let kind = match filter.as_str() {
+            "video" => ("Videolar", VIDEO),
+            "audio" => ("Sesler", AUDIO),
+            "image" => ("Görseller", IMAGE),
+            _ => ("Tüm medya", all.as_str()),
         };
-        let script = format!(
-            r#"
-            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-            Add-Type -AssemblyName System.Windows.Forms
-            $d = New-Object System.Windows.Forms.OpenFileDialog
-            $d.Multiselect = $true
-            $d.Filter = '{f}|Tüm dosyalar|*.*'
-            $d.Title = 'AxT Capture - Medya seç'
-            if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write(($d.FileNames -join "`n")) }}
-            "#
-        );
-        let out = core::cmd("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
-            .output()
-            .map_err(|e| e.to_string())?;
-        let files: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
+        let files = Dialog { pick: Pick::Files, title: "AxT Capture - Medya seç", filters: &[kind, ("Tüm dosyalar", "*.*")], name: "", folder: None }.show()?;
         files.iter().for_each(|f| crate::asset_scope::allow_file(f));
         Ok(files)
     })
@@ -500,6 +486,25 @@ mod whisper_tests {
     use super::*;
 
     #[test]
+    fn unzip_keeps_folders_and_stays_inside_the_target() {
+        let root = std::env::temp_dir().join(format!("axt-zip-ğ-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let write = |name: &str| {
+            let zip = root.join("a.zip");
+            let mut out = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+            out.start_file(name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).unwrap();
+            out.write_all(&[7; 5000]).unwrap();
+            out.finish().unwrap();
+            zip
+        };
+        unzip(&write("Release/whisper-cli.exe"), &root.join("bin")).unwrap();
+        assert_eq!(fs::read(root.join("bin/Release/whisper-cli.exe")).unwrap(), [7; 5000]);
+        assert!(unzip(&write("../kacti.exe"), &root.join("bin")).is_err());
+        assert!(!root.join("kacti.exe").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn elevated_app_ignores_whisper_in_the_data_folder() {
         let (data, app) = (Path::new(r"C:\veri"), Path::new(r"C:\uygulama"));
         assert_eq!(whisper_dirs_in(data, Some(app), false), [data.join("whisper"), app.join("whisper")]);
@@ -625,6 +630,11 @@ fn download(app: &AppHandle, url: &str, sha: &str, target: &Path, from: f64, to:
     fs::rename(&tmp, target).map_err(|e| e.to_string())
 }
 
+fn unzip(zip: &Path, dir: &Path) -> Result<(), String> {
+    let file = fs::File::open(zip).map_err(|e| e.to_string())?;
+    zip::ZipArchive::new(file).and_then(|mut archive| archive.extract(dir)).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(), String> {
     if whisper_blocked(&app) {
@@ -639,16 +649,9 @@ pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(),
         if exe.is_none() {
             let zip = dir.join("whisper-bin-x64.zip");
             download(&app2, WHISPER_ZIP.0, WHISPER_ZIP.1, &zip, 0.0, 0.15)?;
-            let script = format!(
-                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                zip.to_string_lossy().replace('\'', "''"),
-                dir.join("bin").to_string_lossy().replace('\'', "''")
-            );
-            let st = core::cmd("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).status().map_err(|e| e.to_string())?;
+            let opened = unzip(&zip, &dir.join("bin"));
             let _ = fs::remove_file(&zip);
-            if !st.success() {
-                return Err("Whisper arşivi açılamadı.".into());
-            }
+            opened.map_err(|e| format!("Whisper arşivi açılamadı: {e}"))?;
         }
         let _ = have_model;
         // İstenen model yoksa onu indir (başka bir model kurulu olsa bile)

@@ -13,7 +13,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::models::{UserSettings, WindowInfo};
@@ -115,27 +115,6 @@ pub fn encodes(args: &[String]) -> bool {
         cache.push((key, ok));
     }
     ok
-}
-
-/// Sistemdeki ekran kartları (GPU seçici için), Windows'un sıralamasıyla.
-pub fn list_gpus() -> Vec<String> {
-    let out = hidden("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }",
-        ])
-        .stdin(Stdio::null())
-        .tool_output(QUICK);
-    out.map(|o| {
-        String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect()
-    })
-    .unwrap_or_default()
 }
 
 /// Kodlayıcı D3D11 karelerini doğrudan alabiliyorsa CPU'ya hiç kopya yapılmaz.

@@ -4,16 +4,7 @@ use super::*;
 
 /// Dosyayı Windows Geri Dönüşüm Kutusu'na taşır; başarısız olursa kalıcı siler.
 pub(crate) fn send_to_recycle_bin(path: &str) {
-    let script = format!(
-        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{}','OnlyErrorDialogs','SendToRecycleBin')",
-        path.replace('\'', "''")
-    );
-    let ok = hidden_command("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !ok || Path::new(path).exists() {
+    if crate::win::recycle(path).is_err() || Path::new(path).exists() {
         let _ = fs::remove_file(path);
     }
 }
@@ -102,9 +93,9 @@ pub(super) fn sound_for(settings: &UserSettings, clip: &Clip) -> bool {
 }
 
 pub(crate) fn copy_text(text: &str) {
-    let _ = hidden_command("powershell")
-        .args(["-NoProfile", "-Command", &format!("Set-Clipboard -Value '{}'", text.replace('\'', ""))])
-        .status();
+    if let Err(e) = crate::win::copy_text(text) {
+        eprintln!("[pano] {e}");
+    }
 }
 
 pub(super) fn beep() {

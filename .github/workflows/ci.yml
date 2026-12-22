@@ -33,6 +33,14 @@ jobs:
             exit 1
           fi
 
+      # Betiğe yazılan dosya adı komut olarak çalışabiliyordu; Windows işlevleri src-tauri/src/win.rs'te.
+      - name: No PowerShell in the app
+        run: |
+          if git grep -niE '(new|hidden|background|cmd|hidden_command)\("(powershell|pwsh)' -- src-tauri/src; then
+            echo "::error::Uygulama PowerShell açmamalı; win.rs'teki işlevleri kullan."
+            exit 1
+          fi
+
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*

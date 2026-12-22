@@ -67,7 +67,7 @@ export default function QualityPanel({ opt, setOpt, formData, setVideo, applyPre
           { value: 'libx264', label: 'CPU · Yazılım H.264' }
         ]} />
       </Row>
-      <Row title="GPU" text={gpus.length > 1 ? 'Birden fazla ekran kartı var; NVENC hangisinde çalışsın.' : 'Tek ekran kartı bulundu.'}>
+      <Row title="GPU" text={gpus.length > 1 ? 'Birden fazla NVIDIA kartı var; NVENC hangisinde çalışsın.' : gpus.length ? 'Tek NVIDIA kartı bulundu.' : 'NVIDIA kartı bulunamadı; bu seçim kullanılmaz.'}>
         <Choice
           value={String(opt.gpuIndex ?? -1)}
           onChange={(value) => setOpt({ gpuIndex: Number(value) })}

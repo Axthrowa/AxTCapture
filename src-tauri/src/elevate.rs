@@ -69,16 +69,7 @@ pub fn relaunch_if_needed(run_as_admin: bool) -> bool {
         return false;
     }
     let Ok(exe) = std::env::current_exe() else { return false };
-    let exe = exe.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Start-Process -FilePath '{exe}' -Verb RunAs -ArgumentList '{AFTER_PID}','{}'",
-        std::process::id()
-    );
-    hidden("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    crate::win::run_as_admin(&exe, &format!("{AFTER_PID} {}", std::process::id()))
 }
 
 /// Windows Oyun Modu (Ayarlar → Oyun → Oyun Modu) için kullanıcı kayıt değerleri.
