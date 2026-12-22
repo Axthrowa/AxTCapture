@@ -20,6 +20,7 @@ mod editor_core;
 mod elevate;
 mod engine;
 mod ffmpeg;
+mod fit;
 mod games;
 mod hdr;
 mod kick_listener;
@@ -790,6 +791,20 @@ async fn refresh_share_link(app: tauri::AppHandle, id: String) -> Result<Clip, S
 async fn copy_clip_file(path: String) -> Result<(), String> {
     asset_scope::ensure_in_roots(&path)?;
     tauri::async_runtime::spawn_blocking(move || win::copy_file(&path)).await.map_err(|e| e.to_string())?
+}
+
+/// Klibi seçilen boyuta sığdırıp panoya koyar. Kaynak değişmez, kopya kütüphaneye eklenmez.
+#[tauri::command]
+async fn fit_clip(app: tauri::AppHandle, id: String, megabytes: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = app.state::<Engine>().snapshot();
+        let clip = snap.clips.iter().find(|c| c.id == id).ok_or("Kayıt bulunamadı.")?;
+        let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+        let copy = fit::shareable(std::path::Path::new(&clip.path), &clip.title, megabytes)?;
+        win::copy_file(&copy.to_string_lossy())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Gizli anahtar kaydı: paylaşım (S3/HTTP), Discord webhook, NIM ve Steam anahtarı. Boş değer siler.
@@ -1708,6 +1723,7 @@ pub fn run() {
         share_clip,
         refresh_share_link,
         copy_clip_file,
+        fit_clip,
         store_share_secret,
         share_secret_status,
         send_to_discord,
