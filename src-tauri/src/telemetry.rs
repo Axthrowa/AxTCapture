@@ -42,8 +42,13 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Kaynağın çalıştığını gösteren her veri: olaysız geçen maçta gelen nabız da sayılır.
+fn is_feed(event: &GameEvent) -> bool {
+    event.source != "pencere" && event.kind != "status"
+}
+
 fn note_feed(event: &GameEvent) {
-    if event.source == "pencere" || event.kind == "heartbeat" {
+    if !is_feed(event) {
         return;
     }
     LAST_FEED_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
@@ -144,16 +149,36 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
     }
 }
 
+/// Port başka programdaysa boşalana kadar dener; uyarı bir kez verilir.
+fn bind_retry(port: u16, every: Duration, on_fail: impl Fn(String)) -> TcpListener {
+    let mut told = false;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(listener) => return listener,
+            Err(error) if !told => {
+                told = true;
+                on_fail(format!("GSI portu {port} açılamadı, yeniden denenecek: {error}"));
+            }
+            Err(_) => {}
+        }
+        thread::sleep(every);
+    }
+}
+
+/// Olay verisi susunca gösterilecek uyarı; yalnızca kaynağı menüde ya da maçta düzenli nabız yollayan oyunlar için.
+pub fn silence_hint(game: &str) -> Option<String> {
+    let fix = match game {
+        "Counter-Strike 2" | "Dota 2" => "Ayarlar'dan oyun bağlantısını kur ve oyunu yeniden başlat.",
+        "League of Legends" => "Oyunun maç verisi okunamıyor.",
+        _ => return None,
+    };
+    Some(format!("{game}: 5 dakikadır olay verisi gelmiyor, otomatik klip alınmaz. {fix}"))
+}
+
 fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
     let token = gsi_token();
     refresh_cfgs(&gsi_files(port, token).0);
-    let listener = match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(listener) => listener,
-        Err(error) => {
-            on_event(status(format!("GSI portu {port} açılamadı: {error}")));
-            return;
-        }
-    };
+    let listener = bind_retry(port, Duration::from_secs(10), |text| on_event(status(text)));
     on_event(status(format!("GSI dinleniyor · 127.0.0.1:{port}")));
     let mut cs2 = Cs2Track::default();
     let mut dota = DotaTrack::default();
@@ -296,9 +321,7 @@ struct Cs2Track {
     phase: String,
     map: String,
     total_hs: u32,
-    in_clutch: bool,
     ace_sent: bool,
-    clutch_sent: bool,
     seen: bool,
     team: String,
     stats: MatchStats,
@@ -400,9 +423,7 @@ impl Cs2Track {
             }
         }
         if round != self.round || map != self.map {
-            self.in_clutch = false;
             self.ace_sent = false;
-            self.clutch_sent = false;
         }
         // (tür, ayrıntılı kimlik, başlık, açıklama, süre)
         let mut picked: Vec<(&str, &str, String, String, u32)> = Vec::new();
@@ -433,19 +454,6 @@ impl Cs2Track {
             picked.push(("death", "death", format!("Ölüm - {place}"), format!("{map} · raunt {round}"), 16));
         } else if health > 0 {
             self.deaths_told = deaths;
-        }
-        if let (Some(allies), Some(enemies)) = (alive(payload, team, true), alive(payload, team, false)) {
-            if phase == "live" && health > 0 && allies <= 1 && enemies >= 1 {
-                self.in_clutch = true;
-            }
-        }
-        let win = payload
-            .pointer("/round/win_team")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if phase == "over" && self.phase != "over" && self.in_clutch && !self.clutch_sent && health > 0 && win == team {
-            self.clutch_sent = true;
-            picked.push(("clutch", "clutch", format!("Clutch - {place}"), format!("{map} · raunt {round}"), 25));
         }
         if round_hs > self.round_hs {
             self.total_hs += round_hs - self.round_hs;
@@ -635,10 +643,11 @@ impl DotaTrack {
         let aegis_now = self.seen && has_aegis && !self.aegis;
         self.aegis = has_aegis;
         let happened = [
-            ("objective", "Aegis alındı - Dota 2", 18, aegis_now),
-            ("kill", "Dota 2 öldürme", 18, kills > self.kills),
-            ("death", "Dota 2 ölüm", 16, deaths > self.deaths),
-            ("assist", "Dota 2 asist", 16, assists > self.assists),
+            ("objective", "Aegis alındı - Dota 2", 18, u32::from(aegis_now)),
+            // Aynı yükte gelen çift öldürme iki olaydır; seri (Double Kill…) olay sayısından bulunur.
+            ("kill", "Dota 2 öldürme", 18, kills.saturating_sub(self.kills).min(5)),
+            ("death", "Dota 2 ölüm", 16, u32::from(deaths > self.deaths)),
+            ("assist", "Dota 2 asist", 16, u32::from(assists > self.assists)),
         ];
         let known = std::mem::replace(&mut self.seen, true);
         self.kills = kills;
@@ -647,8 +656,9 @@ impl DotaTrack {
         self.map = map;
         let mut out: Vec<GameEvent> = happened
             .into_iter()
-            .filter(|(.., now)| known && *now)
-            .map(|(kind, title, seconds, _)| self.event(kind, title, &self.map, seconds, true))
+            .filter(|_| known)
+            .flat_map(|(kind, title, seconds, times)| (0..times).map(move |_| (kind, title, seconds)))
+            .map(|(kind, title, seconds)| self.event(kind, title, &self.map, seconds, true))
             .collect();
         for event in out.iter_mut().filter(|e| e.kind == "objective") {
             event.subkind = "aegis_picked".into();
@@ -907,25 +917,25 @@ fn active_weapon(player: &Value) -> String {
         .replace("weapon_", "")
 }
 
-fn alive(payload: &Value, team: &str, allies: bool) -> Option<u32> {
-    let all = payload.get("allplayers")?.as_object()?;
-    if team.is_empty() || all.is_empty() {
-        return None;
-    }
-    let mut count = 0u32;
-    for player in all.values() {
-        let their_team = player.get("team").and_then(|v| v.as_str()).unwrap_or("");
-        let health = num(player.pointer("/state/health"));
-        let side = if allies { their_team == team } else { !their_team.is_empty() && their_team != team };
-        if side && health > 0 {
-            count += 1;
-        }
-    }
-    Some(count)
-}
-
 /// Bulunan oyunlar için (cfg yolu, içerik) listesi; ikinci değer CS2 cfg'sinin kendisi (oyun bulunamazsa örnek).
 fn gsi_files(port: u16, token: &str) -> (Vec<(PathBuf, String)>, String) {
+    let (cs2, dota) = gsi_texts(port, token);
+    let mut files = Vec::new();
+    for library in steam_libraries() {
+        let cs2_dir = library.join("steamapps/common/Counter-Strike Global Offensive/game/csgo/cfg");
+        if cs2_dir.is_dir() {
+            files.push((cs2_dir.join("gamestate_integration_axt.cfg"), cs2.clone()));
+        }
+        let dota_dir = library.join("steamapps/common/dota 2 beta/game/dota/cfg/gamestate_integration");
+        if dota_dir.parent().is_some_and(|parent| parent.is_dir()) {
+            files.push((dota_dir.join("gamestate_integration_axt.cfg"), dota.clone()));
+        }
+    }
+    (files, cs2)
+}
+
+/// CS2 ve Dota 2 cfg metinleri.
+fn gsi_texts(port: u16, token: &str) -> (String, String) {
     let cs2 = gsi_cfg(
         "AxT Capture CS2",
         &format!("http://127.0.0.1:{port}/gsi/cs2"),
@@ -947,20 +957,10 @@ fn gsi_files(port: u16, token: &str) -> (Vec<(PathBuf, String)>, String) {
         token,
         r#""provider" "1"
    "map" "1"
-   "player" "1""#,
+   "player" "1"
+   "items" "1""#,
     );
-    let mut files = Vec::new();
-    for library in steam_libraries() {
-        let cs2_dir = library.join("steamapps/common/Counter-Strike Global Offensive/game/csgo/cfg");
-        if cs2_dir.is_dir() {
-            files.push((cs2_dir.join("gamestate_integration_axt.cfg"), cs2.clone()));
-        }
-        let dota_dir = library.join("steamapps/common/dota 2 beta/game/dota/cfg/gamestate_integration");
-        if dota_dir.parent().is_some_and(|parent| parent.is_dir()) {
-            files.push((dota_dir.join("gamestate_integration_axt.cfg"), dota.clone()));
-        }
-    }
-    (files, cs2)
+    (cs2, dota)
 }
 
 pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
@@ -1105,6 +1105,59 @@ mod tests {
         assert_eq!(fs::read_to_string(&old).unwrap(), cfg);
         assert!(!absent.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Olaysız ama sağlıklı maç "kaynak sustu" sayılıp gereksiz oturum kaydı başlatmamalı.
+    #[test]
+    fn healthy_quiet_source_counts_as_feed() {
+        let from = |kind: &str, source: &str| GameEvent { kind: kind.into(), source: source.into(), ..status(String::new()) };
+        assert!(is_feed(&from("heartbeat", "cs2-gsi")));
+        assert!(is_feed(&from("kill", "cs2-gsi")));
+        assert!(!is_feed(&from("heartbeat", "pencere")), "pencerenin açık olması kaynak değildir");
+        assert!(!is_feed(&status("GSI dinleniyor".into())), "dinleyici açıldı diye oyun veri yolluyor sayılmaz");
+    }
+
+    #[test]
+    fn busy_port_is_retried_until_free() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let told = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = std::sync::Arc::clone(&told);
+        let job = thread::spawn(move || {
+            bind_retry(port, Duration::from_millis(20), |_| { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); })
+        });
+        thread::sleep(Duration::from_millis(150));
+        drop(other);
+        assert_eq!(job.join().unwrap().local_addr().unwrap().port(), port, "port boşalınca dinlemeye başlamalı");
+        assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1, "uyarı her denemede yinelenmemeli");
+    }
+
+    #[test]
+    fn silence_is_reported_only_for_steady_sources() {
+        for game in ["Counter-Strike 2", "Dota 2", "League of Legends"] {
+            assert!(silence_hint(game).is_some_and(|t| t.contains(game)), "{game}");
+        }
+        for game in ["Minecraft", "War Thunder", "VALORANT", "Masaüstü", ""] {
+            assert!(silence_hint(game).is_none(), "{game}: olaysız geçen süre arıza değildir");
+        }
+    }
+
+    /// Takipçinin okuduğu her bölüm cfg'de istenmeli; istenmeyen bölümü oyun hiç yollamaz.
+    #[test]
+    fn dota_cfg_asks_for_items() {
+        let (_, dota) = gsi_texts(3000, "t");
+        for part in ["map", "player", "items"] {
+            assert!(dota.contains(&format!("\"{part}\" \"1\"")), "{part}");
+        }
+    }
+
+    #[test]
+    fn dota_reports_every_kill_in_one_payload() {
+        let state = |kills: u32| json!({ "map": { "name": "start", "game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS" }, "player": { "kills": kills, "deaths": 0, "assists": 0 } });
+        let mut track = DotaTrack::default();
+        track.push(&state(1));
+        assert_eq!(kinds(&track.push(&state(3))), ["kill", "kill"]);
+        assert_eq!(kinds(&track.push(&state(3))), ["heartbeat"]);
     }
 
     fn cs2(player: &str, kills: u32, assists: u32) -> Value {

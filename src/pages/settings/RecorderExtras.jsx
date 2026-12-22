@@ -74,7 +74,7 @@ export const EVENT_LABELS = {
 
 export function eventsFor(game) {
   const g = String(game || '').toLowerCase();
-  if (g.includes('counter-strike')) return ['kill', 'death', 'assist', 'ace', 'clutch', 'highlight'];
+  if (g.includes('counter-strike')) return ['kill', 'death', 'assist', 'ace', 'highlight'];
   if (g.includes('league of legends')) return ['kill', 'death', 'assist', 'ace', 'objective', 'highlight'];
   if (g.includes('dota')) return ['kill', 'death', 'assist', 'ace', 'highlight'];
   if (g.includes('rocket league')) return ['goal', 'assist', 'save', 'demolish', 'highlight'];

@@ -164,6 +164,7 @@ pub(super) fn capture_worker(
     let mut game = String::from("Masaüstü");
     let mut saw_game_at = Instant::now();
     let mut fallback_done = false;
+    let mut silence_told = false;
     let mut webcam_failed = false;
     let mut auto_session = false;
     let mut scanned: (u32, u32) = (0, 0);
@@ -408,6 +409,7 @@ pub(super) fn capture_worker(
                     if target.game != game {
                         saw_game_at = Instant::now();
                         fallback_done = false;
+                        silence_told = false;
                         crate::telemetry::reset_feed();
                     }
                     game = target.game.clone();
@@ -437,6 +439,15 @@ pub(super) fn capture_worker(
                     retry_at = Instant::now() + Duration::from_secs(3);
                     with_live(&live, |s| s.message = error);
                 }
+            }
+        }
+
+        // Kaynak hiç veri yollamıyorsa sessizce klipsiz kalmak yerine bir kez haber ver.
+        const SILENCE: Duration = Duration::from_secs(300);
+        if pipeline.is_some() && !silence_told && saw_game_at.elapsed() > SILENCE && crate::telemetry::feed_silent(SILENCE) {
+            silence_told = true;
+            if let Some(hint) = crate::telemetry::silence_hint(&game).filter(|_| user.auto_capture_events) {
+                crate::emit("notice", hint);
             }
         }
 

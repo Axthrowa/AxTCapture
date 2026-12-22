@@ -77,7 +77,6 @@ pub const GAMES: &[GameDef] = &[
             ev("knife", "Bıçak öldürme", "kill", true),
             ev("death", "Ölüm", "death", true),
             ev("assist", "Asist", "assist", true),
-            evt("clutch", "Clutch (raundu tek başına kazanma)", "clutch", true, 30, 6),
             evt("matchend", "Maç sonu (son raunt + skor ekranı)", "matchend", true, 12, 8),
         ],
     },
@@ -153,6 +152,7 @@ pub const GAMES: &[GameDef] = &[
             ev("high_five", "High five", "assist", false),
             ev("low_five", "Low five", "assist", false),
             ev("demolish", "Demo", "kill", true),
+            ev("demolished", "Parçalanma (demo yeme)", "death", true),
             ev("assist", "Asist", "assist", true),
         ],
     },
@@ -161,7 +161,7 @@ pub const GAMES: &[GameDef] = &[
         aliases: &["pubg", "tslgame"],
         source: "replay",
         source_label: "Maç replay dosyası + ekran algılama",
-        note: "Oyun ayarlarında Replay açık olmalı. Canlı öldürme ve asist ekrandan, maç sonunda yıkıp takımının bitirdiği anlar replay'den asist olur.",
+        note: "Oyun ayarlarında Replay açık olmalı. Canlı öldürme ve asist ekrandan, maç sonunda yıkıp takımının bitirdiği anlar replay'den asist olur. Dereceli maçta oyun replay bilgisini boş yazar; yalnızca ekran algılama çalışır.",
         streak_window: 12,
         setup: "",
         events: &[
@@ -229,7 +229,7 @@ pub const GAMES: &[GameDef] = &[
         aliases: &["aces"],
         source: "api",
         source_label: "Yerel oyun API'si (127.0.0.1:8111)",
-        note: "Oyunun kendi HUD mesajları okunur. Ayarlardan oyun içi kullanıcı adını gir.",
+        note: "Oyunun kendi HUD mesajları okunur; oyun dili İngilizce olmalı. Ayarlardan oyun içi kullanıcı adını gir.",
         streak_window: 15,
         setup: "warthunder",
         events: &[
@@ -245,7 +245,7 @@ pub const GAMES: &[GameDef] = &[
         aliases: &["javaw", "minecraft launcher"],
         source: "log",
         source_label: "Oyun günlüğü (logs/latest.log)",
-        note: "Ölüm/öldürme mesajları ve başarımlar günlük dosyasından okunur (Java sürümü).",
+        note: "Ölüm/öldürme mesajları ve başarımlar günlük dosyasından okunur (Java sürümü, oyun dili İngilizce olmalı).",
         streak_window: 0,
         setup: "",
         events: &[
