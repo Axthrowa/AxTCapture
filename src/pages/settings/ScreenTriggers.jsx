@@ -5,6 +5,16 @@ import { EVENT_LABELS } from './RecorderExtras';
 
 const EVENT_CHOICES = ['kill', 'knock', 'headshot', 'ace', 'clutch', 'death', 'assist', 'goal', 'save', 'demolish'];
 
+/** Tetikleyici ekler. Oyunun açık olay seçimi varsa olay oraya da yazılır; yoksa öğretilen olay sessizce atlanırdı. */
+export function addTriggers(opt, added) {
+  const gameProfiles = (opt.gameProfiles || []).map((p) => {
+    if (!p.events?.length) return p;
+    const events = added.filter((t) => t.game?.toLowerCase() === p.game?.toLowerCase()).map((t) => t.event);
+    return events.length ? { ...p, events: [...new Set([...p.events, ...events])] } : p;
+  });
+  return { screenTriggers: [...(opt.screenTriggers || []), ...added], gameProfiles };
+}
+
 /** Ekran görüntüsü üzerinde sürükleyerek bölge seçimi (kesir olarak [x, y, w, h]). */
 function RegionPicker({ src, region, onChange }) {
   const box = useRef(null);
@@ -101,7 +111,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
         cooldown: 6,
         enabled: true,
       };
-      setOpt({ screenTriggers: [...triggers, trigger] });
+      setOpt(addTriggers(opt, [trigger]));
       setDraft(null);
       setMessage('Algılayıcı eklendi. Ayarları kaydetmeyi unutma.');
     } catch (e) {

@@ -191,7 +191,7 @@ fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::Rep
     let before = std::time::Duration::from_secs(timing.pre_roll_seconds.max(3) as u64);
     let after = std::time::Duration::from_secs(timing.post_roll_seconds.clamp(2, 30) as u64);
     let mut saved = Vec::new();
-    for group in pubg_replay::group(&found.events, |kind| settings.event_enabled(GAME, kind)) {
+    for group in pubg_replay::group(&found.events, |kind| settings.event_enabled_sub(GAME, kind, pubg_replay::event_id(kind))) {
         if inside(group.first) || inside(group.last) {
             continue;
         }

@@ -689,7 +689,7 @@ impl UserSettings {
     }
 
     /// Ayrıntılı olay (ör. "3k", "baron_steal") için karar. Sıra:
-    /// ana anahtar → oyun anahtarı → oyun profilindeki olay listesi → katalog varsayılanı + genel anahtar.
+    /// ana anahtar → oyun anahtarı → oyun profilindeki olay listesi → katalog varsayılanı (ya da öğretilen tetikleyici) + genel anahtar.
     pub fn event_enabled_sub(&self, game: &str, kind: &str, sub: &str) -> bool {
         // Ses vurguları ("olası an") ayrı ayardır; ana anahtardan etkilenmez.
         if kind != "highlight" {
@@ -708,9 +708,14 @@ impl UserSettings {
         }
         let general = self.kind_enabled(kind);
         match crate::auto_events::event(game, id) {
-            Some(def) => general && def.default_on,
+            Some(def) => general && (def.default_on || self.taught(game, id)),
             None => general,
         }
+    }
+
+    /// Kullanıcı bu olayı ekrandan öğretti mi? Öğretilen olay, katalogda kapalı gelse de açık sayılır.
+    fn taught(&self, game: &str, id: &str) -> bool {
+        self.screen_triggers.iter().any(|t| t.enabled && t.event == id && t.game.eq_ignore_ascii_case(game))
     }
 
     /// Olay başına süre: profil → katalog önerisi → oyun/genel ayar. Dönen: (önce, sonra)
@@ -1254,6 +1259,24 @@ mod settings_tests {
         s.game_profiles[0].events = vec!["kill".into()];
         assert!(s.event_enabled_sub("Counter-Strike 2", "kill", ""));
         assert!(!s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
+    }
+
+    #[test]
+    fn taught_trigger_turns_its_event_on() {
+        let mut s = UserSettings::default();
+        assert!(!s.event_enabled_sub("Apex Legends", "death", "death"), "katalogda varsayılan kapalı");
+        s.screen_triggers = vec![ScreenTrigger { game: "apex legends".into(), event: "death".into(), enabled: true, ..Default::default() }];
+        assert!(s.event_enabled_sub("Apex Legends", "death", "death"));
+        assert!(!s.event_enabled_sub("VALORANT", "death", "death"), "başka oyunu etkilemez");
+        // Kullanıcının açık seçimleri tetikleyicinin önündedir.
+        s.auto_death = false;
+        assert!(!s.event_enabled_sub("Apex Legends", "death", "death"));
+        s.auto_death = true;
+        s.game_profiles = vec![GameProfile { game: "Apex Legends".into(), events: vec!["kill".into()], ..Default::default() }];
+        assert!(!s.event_enabled_sub("Apex Legends", "death", "death"));
+        s.game_profiles.clear();
+        s.screen_triggers[0].enabled = false;
+        assert!(!s.event_enabled_sub("Apex Legends", "death", "death"));
     }
 
     /// FAZ N · Geri uyumluluk: ilk sürümlerin (tek izli, etiketsiz) klip kaydı ve boş ayar dosyası okunur.

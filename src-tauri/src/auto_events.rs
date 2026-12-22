@@ -54,6 +54,7 @@ const SHOOTER: &[EventDef] = &[
     ev("4k", "4K", "kill", true),
     evt("ace", "Ace / 5K", "ace", true, 20, 6),
     ev("death", "Ölüm", "death", false),
+    ev("assist", "Asist", "assist", false),
     ev("win", "Galibiyet", "win", true),
 ];
 
@@ -204,6 +205,7 @@ pub const GAMES: &[GameDef] = &[
             ev("2k", "Double kill", "kill", true),
             ev("3k", "Multi kill", "kill", true),
             ev("death", "Elendin", "death", false),
+            ev("assist", "Asist", "assist", false),
             evt("victory_royale", "Victory Royale", "win", true, 20, 8),
         ],
     },
@@ -399,6 +401,16 @@ mod tests {
             ids.dedup();
             assert_eq!(before, ids.len(), "{} içinde yinelenen olay", g.game);
         }
+    }
+
+    #[test]
+    fn every_taught_shooter_offers_assist() {
+        let missing: Vec<&str> = GAMES
+            .iter()
+            .filter(|g| g.source == "screen" && g.events.iter().any(|e| e.id == "kill") && !g.events.iter().any(|e| e.id == "assist"))
+            .map(|g| g.game)
+            .collect();
+        assert!(missing.is_empty(), "asist seçilemiyor: {missing:?}");
     }
 
     #[test]
