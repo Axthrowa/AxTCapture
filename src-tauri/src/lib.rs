@@ -1362,7 +1362,7 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
 /// Kaplama penceresinin çalıştırabildiği komutlar (Overlay.jsx). Silme, klibi kimliğiyle çöpe taşır.
 const OVERLAY_COMMANDS: &[&str] = &[
     "snapshot", "storage_info", "hide_overlay", "save_instant_clip", "take_screenshot", "start_session", "stop_session",
-    "add_bookmark", "share_clip", "copy_text", "delete_clip", "trim_clip", "toggle_favorite", "frontend_log",
+    "add_bookmark", "share_clip", "copy_text", "delete_clip", "trim_clip", "toggle_favorite", "frontend_log", "release_window",
 ];
 
 fn command_allowed(window: &str, command: &str) -> bool {
@@ -1382,7 +1382,102 @@ fn tell_shown(app: &tauri::AppHandle, label: &str, shown: bool) {
     let _ = app.emit("window-shown", serde_json::json!({ "label": label, "shown": shown }));
 }
 
+/// Pencere açma ve bırakma sırayla yapılır; kapanmakta olan pencere gösterilmeye çalışılmaz.
+static WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Bırakılan ana pencerenin yeri: konum, boyut, ekranı kaplıyor mu.
+type Place = (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>, bool);
+static MAIN_PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
+
+/// Ana pencereyi öne getirir; yoksa kurar. Pencere kurmak olay döngüsünü beklediğinden ayrı iş
+/// parçacığında çalışır: olay işleyicisinin içinde Windows'ta kilitlenir.
+fn open_main(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let scale = app.state::<Engine>().settings().ui_scale;
+        if let Err(error) = show_main(&app, scale) {
+            eprintln!("Pencere açılamadı: {error}");
+            toast::show("AxT Capture penceresi açılamadı", false);
+        }
+    });
+}
+
+fn show_main(app: &tauri::AppHandle, scale: f32) -> tauri::Result<()> {
+    let _turn = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => {
+            let config = app.config().app.windows.iter().find(|w| w.label == "main").ok_or(tauri::Error::WindowNotFound)?;
+            let window = tauri::WebviewWindowBuilder::from_config(app, config)?.visible(false).build()?;
+            apply_ui_scale(app, scale);
+            restore_place(&window);
+            window
+        }
+    };
+    set_shown(&window, true);
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+fn restore_place(window: &tauri::WebviewWindow) {
+    let Some((at, size, maximized)) = *MAIN_PLACE.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    if maximized {
+        let _ = window.maximize();
+        return;
+    }
+    // O ekran artık takılı değilse pencere ortada açılır.
+    let (x, y) = (at.x as f64 + size.width as f64 / 2.0, at.y as f64 + 20.0);
+    if window.app_handle().monitor_from_point(x, y).ok().flatten().is_some() {
+        let _ = window.set_position(at);
+        let _ = window.set_size(size);
+    }
+}
+
+/// Tepsideyken boşta kalan pencereyi kapatır; WebView2 belleği geri verilir. Kaybolacak bir iş olup
+/// olmadığına arayüz karar verir (src/lib/idle.js). Görünen pencere kapatılmaz.
+#[tauri::command(async)]
+fn release_window(window: tauri::WebviewWindow) -> bool {
+    let _turn = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    if window.is_visible().unwrap_or(true) {
+        return false;
+    }
+    if window.label() == "main" && !window.is_minimized().unwrap_or(true) {
+        if let (Ok(at), Ok(size), Ok(maximized)) = (window.outer_position(), window.inner_size(), window.is_maximized()) {
+            *MAIN_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, size, maximized));
+        }
+    }
+    if window.destroy().is_err() {
+        return false;
+    }
+    let (app, label) = (window.app_handle(), window.label());
+    for _ in 0..100 {
+        if app.get_webview_window(label).is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    true
+}
+
+/// Tepsideyken hiç pencere kalmayabilir; uygulama yalnızca açıkça istenince kapanır.
+fn stay_in_tray(event: tauri::RunEvent) {
+    if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+        api.prevent_exit();
+    }
+}
+
+fn quit_app(app: &tauri::AppHandle) {
+    let _ = app.state::<Engine>().stop();
+    app.exit(0)
+}
+
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 fn toggle_overlay(app: &tauri::AppHandle) {
+    let _turn = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(window) = app.get_webview_window("overlay") {
         if window.is_visible().unwrap_or(false) {
             set_shown(&window, false);
@@ -1393,9 +1488,7 @@ fn toggle_overlay(app: &tauri::AppHandle) {
         }
         return;
     }
-    let monitor = app
-        .get_webview_window("main")
-        .and_then(|w| w.primary_monitor().ok().flatten());
+    let monitor = app.primary_monitor().ok().flatten();
     let builder = tauri::WebviewWindowBuilder::new(app, "overlay", tauri::WebviewUrl::App("index.html#overlay".into()))
         .title("AxT Capture kaplama")
         .transparent(true)
@@ -1504,6 +1597,7 @@ pub fn run() {
         check_update,
         install_update,
         hide_overlay,
+        release_window,
         copy_text,
         list_windows,
         select_window,
@@ -1630,11 +1724,7 @@ pub fn run() {
     ]);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                set_shown(&window, true);
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            open_main(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1643,7 +1733,6 @@ pub fn run() {
         .setup(|app| {
             let _ = HOST.set(app.handle().clone());
             asset_scope::allow_settings(&app.state::<Engine>().settings());
-            apply_ui_scale(app.handle(), app.state::<Engine>().snapshot().settings.ui_scale);
             let handle = app.handle().clone();
             let port = app.state::<Engine>().snapshot().settings.gsi_port;
             let reminded = std::sync::Mutex::new(String::new());
@@ -1845,10 +1934,7 @@ pub fn run() {
                     }
                     if was_open && !open {
                         if settings.focus_on_exit {
-                            if let Some(window) = watcher.get_webview_window("main") {
-                                set_shown(&window, true);
-                                let _ = window.set_focus();
-                            }
+                            open_main(&watcher);
                         }
                         let clips: Vec<_> = engine.snapshot().clips.into_iter().filter(|c| c.kind == "clip").take(6).collect();
                         let dir = std::path::PathBuf::from(&settings.output_dir).join("clips");
@@ -1917,15 +2003,8 @@ pub fn run() {
             let boot = app.state::<Engine>().snapshot().settings;
             apply_launch(boot.launch_on_startup);
             voice::forget_recordings();
-            if boot.start_minimized {
-                if let Some(window) = app.get_webview_window("main") {
-                    set_shown(&window, false);
-                }
-            } else {
-                if let Some(window) = app.get_webview_window("main") {
-                    set_shown(&window, true);
-                    let _ = window.set_focus();
-                }
+            if !boot.start_minimized {
+                open_main(app.handle());
             }
             {
                 let engine = app.state::<Engine>();
@@ -1945,16 +2024,8 @@ pub fn run() {
                 .menu(&menu)
                 .tooltip("AxT Capture")
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            set_shown(&window, true);
-                            let _ = window.set_focus();
-                        }
-                    }
-                    "quit" => {
-                        let _ = app.state::<Engine>().stop();
-                        app.exit(0)
-                    }
+                    "show" => open_main(app),
+                    "quit" => quit_app(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -1964,11 +2035,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            set_shown(&window, true);
-                            let _ = window.set_focus();
-                        }
+                        open_main(tray.app_handle());
                     }
                 });
             if let Some(icon) = icon {
@@ -1981,11 +2048,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let quit = window.app_handle().state::<Engine>().settings().quit_on_close;
-                if quit {
-                    return;
-                }
                 api.prevent_close();
+                let app = window.app_handle();
+                if window.label() == "main" && app.state::<Engine>().settings().quit_on_close {
+                    return quit_app(app);
+                }
                 let _ = window.hide();
                 tell_shown(window.app_handle(), window.label(), false);
             }
@@ -2005,8 +2072,9 @@ pub fn run() {
             invoke.resolver.reject("Bu pencere bu komutu çalıştıramaz.");
             true
         })
-        .run(tauri::generate_context!())
-        .expect("AxT Capture başlatılamadı");
+        .build(context())
+        .expect("AxT Capture başlatılamadı")
+        .run(|_, event| stay_in_tray(event));
 }
 
 #[cfg(test)]
@@ -2045,7 +2113,7 @@ mod window_access_tests {
         let bridge = include_str!("../../src/lib/desktop.js");
         let quoted = |text: &str| text.split('\'').next().unwrap_or("").to_string();
         let mut used: Vec<String> = ui.split("call('").skip(1).map(quoted).collect();
-        used.extend(["stop_session", "start_session"].map(String::from));
+        used.extend(["stop_session", "start_session", "release_window"].map(String::from));
         for helper in ui.split("desktop.").skip(1).map(|t| t.split('(').next().unwrap_or("")) {
             let body = bridge.split(&format!("\n  {helper}: ")).nth(1).unwrap_or_else(|| panic!("desktop.{helper} yok"));
             used.push(quoted(body.split("call('").nth(1).unwrap()));
@@ -2054,6 +2122,67 @@ mod window_access_tests {
         for command in used {
             assert!(command_allowed("overlay", &command), "{command}");
         }
+    }
+
+    /// Gerçek pencerelerle (AXT_WINDOW_TEST=1): ayrı veri klasörüyle açılır, ayarlara dokunmaz. Dışarıdan
+    /// bellek ölçülebilsin diye her aşamada adını yazıp AXT_WINDOW_TEST saniye bekler.
+    #[test]
+    fn hidden_window_is_released_and_comes_back() {
+        let Some(wait) = std::env::var("AXT_WINDOW_TEST").ok().and_then(|v| v.parse().ok()) else { return };
+        let stage = move |name: &str| {
+            println!("AŞAMA {name}");
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+        };
+        let mut context = context();
+        context.config_mut().identifier = "com.axthrowa.axtcapture.test".into();
+        let app = tauri::Builder::default().any_thread().invoke_handler(tauri::generate_handler![release_window]).build(context).unwrap();
+        let handle = app.handle().clone();
+        let steps = std::thread::spawn(move || {
+            let find = |label: &str| handle.get_webview_window(label);
+            let ask = |label: &str| find(label).unwrap().eval("window.__TAURI_INTERNALS__.invoke('release_window')").unwrap();
+            let gone = |label: &str| (0..100).any(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); find(label).is_none() });
+            let run = || -> Result<(), String> {
+                stage("başlangıç");
+                show_main(&handle, 1.0).map_err(|e| e.to_string())?;
+                stage("açık");
+                ask("main");
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let window = find("main").ok_or("görünen pencere kapandı")?;
+                let size = tauri::PhysicalSize::new(1300u32, 800u32);
+                window.set_size(size).unwrap();
+                window.set_position(tauri::PhysicalPosition::new(60, 50)).unwrap();
+                let at = window.outer_position().unwrap();
+                set_shown(&window, false);
+                stage("gizli");
+                ask("main");
+                if !gone("main") {
+                    return Err("gizli pencere kapanmadı".into());
+                }
+                stage("bırakıldı");
+                toggle_overlay(&handle);
+                set_shown(&find("overlay").ok_or("kaplama ana pencere olmadan açılmadı")?, false);
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                ask("overlay");
+                if !gone("overlay") {
+                    return Err("gizli kaplama kapanmadı".into());
+                }
+                let started = std::time::Instant::now();
+                show_main(&handle, 1.0).map_err(|e| e.to_string())?;
+                println!("yeniden açılış {:?}", started.elapsed());
+                let window = find("main").ok_or("pencere geri gelmedi")?;
+                let now = (window.outer_position().unwrap(), window.inner_size().unwrap(), window.is_visible().unwrap());
+                if now != (at, size, true) {
+                    return Err(format!("yeri değişti: {now:?}, beklenen {at:?} {size:?}"));
+                }
+                stage("yeniden");
+                Ok(())
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+            handle.exit(0);
+            result
+        });
+        app.run_return(|_, event| stay_in_tray(event));
+        assert_eq!(steps.join().unwrap().expect("çöktü"), Ok(()));
     }
 
     #[test]

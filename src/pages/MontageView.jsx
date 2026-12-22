@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { clipSource, desktop } from '../lib/desktop';
+import { useHold } from '../lib/useHold';
 
 const fmtDur = (v) => { const n = Math.max(0, Math.round(Number(v) || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
 import { 
@@ -22,6 +23,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedMontage, setGeneratedMontage] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
+  useHold(selectedIds.length > 0);
 
   // Otomatik ve sesli komut klipleri (kill, ace, clutch, maç sonu…); eskiden yeniye.
   const killClips = clips

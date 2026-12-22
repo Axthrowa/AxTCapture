@@ -6,6 +6,7 @@ import {
   Zap, AtSign, Plus, Hash, Monitor, Trash2, Clapperboard, Check, Smartphone,
 } from 'lucide-react';
 import { call, clipSource, desktop, eventLabel, fileUrl, formatBytes, formatClock, longDate } from '../lib/desktop';
+import { useHold } from '../lib/useHold';
 import ShareMenu from './ShareMenu';
 import { useTrackMixer } from './trackMixer';
 import { MarkerIcon, laneMarkers, markerStyle, releaseVideo } from './eventMarkers';
@@ -299,6 +300,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
   };
 
   const trimmed = duration > 0 && (trim[0] > 0.25 || trim[1] < duration - 0.25);
+  useHold(trimmed || !!adding || title !== clip.title || note !== (clip.notes || ''));
   const saveTrim = async () => {
     try {
       await desktop.trim(clip.id, trim[0], trim[1]);

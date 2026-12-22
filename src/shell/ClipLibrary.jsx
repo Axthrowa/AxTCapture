@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import VirtualGrid from '../components/VirtualGrid';
 import { clipSource, desktop, eventIcon, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+import { useHold } from '../lib/useHold';
 import { KINDS, clipKinds, tally } from '../lib/library';
 import { releaseVideo } from './eventMarkers';
 
@@ -404,6 +405,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
   const [view, setView] = usePref('axt.library.view', 'grid');
   const [sort, setSort] = usePref('axt.library.sort', 'date');
   const [selected, setSelected] = useState(() => new Set());
+  useHold(selected.size > 0);
   const [confirm, setConfirm] = useState(false);
   const anchor = useRef(null);
 

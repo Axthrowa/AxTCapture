@@ -1,11 +1,12 @@
 // Editörün masaüstü (Rust) komutları.
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { onEvent } from '../lib/events';
+import { track } from '../lib/idle';
 
 export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 // options: ham veri gönderen komutlarda başlıklar (x-token, x-name) — mutlaka iletilmeli
-const call = (cmd, args, options) => (isDesktop() ? invoke(cmd, args, options) : Promise.reject(new Error('Bu özellik masaüstü uygulamasında çalışır.')));
+const call = (cmd, args, options) => (isDesktop() ? track(invoke(cmd, args, options)) : Promise.reject(new Error('Bu özellik masaüstü uygulamasında çalışır.')));
 
 export const fileUrl = (path) => (path && isDesktop() ? convertFileSrc(path) : path || '');
 

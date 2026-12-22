@@ -17,15 +17,23 @@ import { HardDrive } from 'lucide-react';
 import { call, desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
 import { installZoomKeys } from './lib/uiScale';
-import { isShown, onShown, pollShown } from './lib/events';
+import { closeWhenHidden, isShown, onShown, pollShown } from './lib/events';
 import { Toast } from './components/ui';
 
 // Kullanıcının kendi aldığı ya da ürettiği klipler; bunların dışındakiler oyun olayıyla alınmıştır.
 const MANUAL_TYPES = new Set(['manual', 'replay', 'clip', 'session', 'edit', 'trim', 'screenshot', 'import', 'obs', 'montage', '']);
 
+// Tepsideyken kapatılan pencere, açılınca kaldığı sayfadan sürer.
+const RESUME_KEY = 'axt.resumeTab';
+const resumeTab = localStorage.getItem(RESUME_KEY) || 'library';
+localStorage.removeItem(RESUME_KEY);
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('library');
-  const [history, setHistory] = useState({ stack: ['library'], index: 0 });
+  const [activeTab, setActiveTab] = useState(resumeTab);
+  const [history, setHistory] = useState({ stack: [resumeTab], index: 0 });
+  const tabRef = useRef(activeTab);
+  tabRef.current = activeTab;
+  useEffect(() => closeWhenHidden(60000, () => localStorage.setItem(RESUME_KEY, tabRef.current)), []);
   const [selectedClip, setSelectedClip] = useState(null);
   const [clips, setClips] = useState([]);
   const [shots, setShots] = useState([]);

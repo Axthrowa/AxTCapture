@@ -1,5 +1,8 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as send } from "@tauri-apps/api/core";
 import { onEvent } from "./lib/events";
+import { track } from "./lib/idle";
+
+const invoke = (command, args) => track(send(command, args));
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 

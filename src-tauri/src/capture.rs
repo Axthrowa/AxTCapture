@@ -7,13 +7,14 @@
 //! yeniden kodlama yapmaz.
 
 use crate::tool::{LONG, QUICK, Tool};
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::models::{UserSettings, WindowInfo};
@@ -871,57 +872,143 @@ fn qpc_100ns() -> u64 {
 /// TCP'ye ayrı iş parçacığından yazar: ffmpeg kısa süre takılsa da yakalama döngüsü beklemez
 /// (beklerse WASAPI arabelleği taşar ve ses kopar).
 struct Sink {
-    tx: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    queue: Arc<(Mutex<SoundQueue>, Condvar)>,
     closed: Arc<AtomicBool>,
     writer: Option<std::thread::JoinHandle<()>>,
 }
 
+/// ffmpeg takılırsa iz başına bellekte tutulacak en çok ses (10 sn, yaklaşık 4 MB).
+const MAX_QUEUED: usize = RATE as usize * FRAME_BYTES * 10;
+
+enum Sound {
+    Samples(Vec<u8>),
+    /// Bayt sayısı; sessizlik bellekte yer tutmaz.
+    Silence(u64),
+}
+
+/// ffmpeg'e gidecek sesin sırası. Dolunca en eski ses atılır, yerine aynı uzunlukta sessizlik gider:
+/// akış zaman damgası taşımaz, eksik bayt sonraki tüm sesi görüntüden kaydırırdı.
+#[derive(Default)]
+struct SoundQueue {
+    /// En öndeki sessizlik (bayt).
+    lead: u64,
+    parts: VecDeque<Sound>,
+    held: usize,
+    dropped: u64,
+    done: bool,
+}
+
+impl SoundQueue {
+    fn push(&mut self, sound: Sound) {
+        match (sound, self.parts.back_mut()) {
+            (Sound::Silence(n), Some(Sound::Silence(last))) => *last += n,
+            (Sound::Silence(n), None) => self.lead += n,
+            (sound, _) => {
+                if let Sound::Samples(bytes) = &sound {
+                    self.held += bytes.len();
+                }
+                self.parts.push_back(sound);
+            }
+        }
+        while self.held > MAX_QUEUED {
+            match self.parts.pop_front() {
+                Some(Sound::Samples(bytes)) => {
+                    self.held -= bytes.len();
+                    self.dropped += bytes.len() as u64;
+                    self.lead += bytes.len() as u64;
+                }
+                Some(Sound::Silence(n)) => self.lead += n,
+                None => break,
+            }
+        }
+    }
+
+    /// Yazılacak sonraki parça; sessizlik en çok `limit` baytlık dilimlerle gelir.
+    fn next(&mut self, limit: usize) -> Option<Sound> {
+        if self.lead == 0 {
+            match self.parts.pop_front()? {
+                Sound::Silence(n) => self.lead = n,
+                Sound::Samples(bytes) => {
+                    self.held -= bytes.len();
+                    return Some(Sound::Samples(bytes));
+                }
+            }
+        }
+        let n = self.lead.min(limit as u64);
+        self.lead -= n;
+        Some(Sound::Silence(n))
+    }
+}
+
 impl Sink {
     fn new(mut stream: TcpStream) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let queue = Arc::new((Mutex::new(SoundQueue::default()), Condvar::new()));
         let closed = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&closed);
+        let (waiting, flag) = (Arc::clone(&queue), Arc::clone(&closed));
         let writer = std::thread::spawn(move || {
-            for chunk in rx {
-                if stream.write_all(&chunk).is_err() {
+            let zeros = [0u8; 4800 * FRAME_BYTES];
+            let (lock, more) = &*waiting;
+            loop {
+                let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let sound = loop {
+                    if let Some(sound) = queue.next(zeros.len()) {
+                        break sound;
+                    }
+                    if queue.done {
+                        return;
+                    }
+                    queue = more.wait(queue).unwrap_or_else(|e| e.into_inner());
+                };
+                drop(queue);
+                let sent = match &sound {
+                    Sound::Samples(bytes) => stream.write_all(bytes),
+                    Sound::Silence(n) => stream.write_all(&zeros[..*n as usize]),
+                };
+                if sent.is_err() {
                     flag.store(true, Ordering::Relaxed);
-                    break;
+                    return;
                 }
             }
         });
-        Self { tx: Some(tx), closed, writer: Some(writer) }
+        Self { queue, closed, writer: Some(writer) }
     }
 
     fn open(&self) -> bool {
         !self.closed.load(Ordering::Relaxed)
     }
 
-    fn send(&self, chunk: Vec<u8>) -> bool {
-        self.open() && self.tx.as_ref().is_some_and(|tx| tx.send(chunk).is_ok())
+    fn queue(&self) -> std::sync::MutexGuard<'_, SoundQueue> {
+        self.queue.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn send(&self, sound: Sound) -> bool {
+        if !self.open() {
+            return false;
+        }
+        self.queue().push(sound);
+        self.queue.1.notify_one();
+        true
     }
 
     fn write(&self, bytes: &[u8]) -> bool {
-        self.send(bytes.to_vec())
+        self.send(Sound::Samples(bytes.to_vec()))
     }
 
     fn silence(&self, frames: u64) -> bool {
-        let mut left = frames as usize * FRAME_BYTES;
-        while left > 0 {
-            let n = left.min(4800 * FRAME_BYTES);
-            if !self.send(vec![0u8; n]) {
-                return false;
-            }
-            left -= n;
-        }
-        true
+        self.send(Sound::Silence(frames * FRAME_BYTES as u64))
     }
 }
 
 impl Drop for Sink {
     fn drop(&mut self) {
-        self.tx.take();
+        self.queue().done = true;
+        self.queue.1.notify_one();
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
+        }
+        let dropped = self.queue().dropped;
+        if dropped > 0 {
+            eprintln!("[ses] ffmpeg yetişemedi: {:.1} sn ses yerine sessizlik yazıldı", dropped as f64 / (RATE as usize * FRAME_BYTES) as f64);
         }
     }
 }
@@ -1653,6 +1740,62 @@ mod probe_tests {
 #[cfg(test)]
 mod audio_bridge_tests {
     use super::*;
+
+    /// ffmpeg takılınca bellek sınırlı kalır; atılan sesin yeri sessizlikle dolar, sonraki ses kaymaz.
+    #[test]
+    fn stalled_ffmpeg_keeps_memory_bounded_and_sound_in_place() {
+        use std::io::Read;
+        const CHUNK: u64 = 480;
+        const CHUNKS: u64 = 6000; // 60 sn
+        const GAP: u64 = 3600 * RATE as u64 / 100; // 36 sn sessizlik, ortada
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut ffmpeg = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let sink = Sink::new(listener.accept().unwrap().0);
+        // Her çerçeve kendi sırasını taşır (0 sessizliktir).
+        let mut at = 0u64;
+        let mut most = 0;
+        for chunk in 0..CHUNKS {
+            if chunk == CHUNKS / 2 {
+                assert!(sink.silence(GAP));
+                at += GAP;
+            }
+            let bytes: Vec<u8> = (at + 1..=at + CHUNK).flat_map(|n| n.to_le_bytes()).collect();
+            assert!(sink.write(&bytes));
+            at += CHUNK;
+            let queue = sink.queue();
+            most = most.max(queue.parts.iter().map(|p| if let Sound::Samples(b) = p { b.len() } else { 0 }).sum::<usize>());
+        }
+        let dropped = sink.queue().dropped;
+        let reader = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            ffmpeg.read_to_end(&mut all).unwrap();
+            all
+        });
+        drop(sink);
+        let all = reader.join().unwrap();
+        assert!(most <= MAX_QUEUED, "bellekte {most} bayt");
+        assert!(dropped > 0);
+        assert_eq!(all.len() as u64, at * FRAME_BYTES as u64);
+        for (i, frame) in all.chunks_exact(FRAME_BYTES).enumerate() {
+            let n = u64::from_le_bytes(frame.try_into().unwrap());
+            assert!(n == 0 || n == i as u64 + 1, "{i}. çerçeve kaydı: {n}");
+        }
+        // Son 9 saniye eksiksiz ulaşır.
+        assert!(all.chunks_exact(FRAME_BYTES).rev().take(9 * RATE as usize).all(|f| f != [0u8; FRAME_BYTES]));
+    }
+
+    /// Bilgisayar uykudan dönünce saatlerce sessizlik istenir; bellek ayrılmaz.
+    #[test]
+    fn long_silence_takes_no_memory() {
+        let mut queue = SoundQueue::default();
+        queue.push(Sound::Samples(vec![1; FRAME_BYTES]));
+        for _ in 0..1000 {
+            queue.push(Sound::Silence(1 << 40));
+        }
+        assert_eq!((queue.parts.len(), queue.held), (2, FRAME_BYTES));
+        assert!(matches!(queue.next(64), Some(Sound::Samples(_))));
+        assert!(matches!(queue.next(64), Some(Sound::Silence(64))));
+    }
 
     /// Ses soketine önce başka bir program bağlanırsa kapatılır; ses yalnızca kaydı yapan ffmpeg'e gider.
     /// `cmd /c`: kullanıcının kendi FFmpeg'i asıl programı başlatan bir aracı (Chocolatey, Scoop) olabilir.

@@ -1,8 +1,9 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { track } from './idle';
 
 export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-export const call = (command, args) => (isDesktop() ? invoke(command, args) : Promise.reject(new Error('Masaüstü uygulamasında çalışır.')));
+export const call = (command, args) => (isDesktop() ? track(invoke(command, args)) : Promise.reject(new Error('Masaüstü uygulamasında çalışır.')));
 
 export const fileUrl = (path) => (path && isDesktop() ? convertFileSrc(path) : '');
 
