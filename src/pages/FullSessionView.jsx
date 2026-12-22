@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { pollShown } from '../lib/events';
 import { 
   Disc, 
   Square, 
@@ -123,11 +124,7 @@ export default function FullSessionView({ activeGame }) {
       })
       .catch(console.error);
 
-    const interval = setInterval(() => {
-      fetchStatus();
-    }, 2000);
-
-    return () => clearInterval(interval);
+    return pollShown(fetchStatus, 2000);
   }, []);
 
   // Real-time counter when recording

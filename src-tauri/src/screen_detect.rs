@@ -52,16 +52,19 @@ pub fn make_template(image: &Path, region_frac: [f32; 4], out: &Path) -> Result<
     }
 }
 
-fn decode_gray(input: &Path, filter: &str, keyframes: bool) -> Result<Vec<u8>, String> {
+/// Filtre grafiğinin [o] çıkışındaki ham kareler. Videoda yalnızca anahtar kareler çözülür;
+/// `passthrough` olmazsa ffmpeg onları kare hızını doldurmak için çoğaltır (2 yerine 64 kare).
+fn decode(input: &Path, graph: &str) -> Result<Vec<u8>, String> {
     let mut command = crate::capture::background("ffmpeg");
     command.args(["-hide_banner", "-loglevel", "error"]);
-    if keyframes {
+    let video = input.extension().is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "mkv" | "mp4" | "mov" | "webm"));
+    if video {
         command.args(["-skip_frame", "nokey"]);
     }
     let out = command
         .arg("-i")
         .arg(input)
-        .args(["-map", "0:v:0", "-vf", filter, "-f", "rawvideo", "-"])
+        .args(["-filter_complex", graph, "-map", "[o]", "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .tool_output(LONG)
@@ -85,7 +88,11 @@ fn load_template(path: &str) -> Result<std::sync::Arc<Template>, String> {
     if let Some(hit) = CACHE.lock().ok().and_then(|c| c.as_ref().and_then(|m| m.get(path).cloned())) {
         return Ok(hit);
     }
-    let raw = decode_gray(Path::new(path), &format!("scale={WIDTH}:-2,format=gray"), false)?;
+    // Silinmiş şablon için her segmentte boşuna süreç açılmasın.
+    if !Path::new(path).is_file() {
+        return Err("Şablon dosyası yok.".into());
+    }
+    let raw = decode(Path::new(path), &format!("[0:v:0]scale={WIDTH}:-2,format=gray[o]"))?;
     let w = WIDTH as usize;
     let h = raw.len() / w;
     if h < 2 {
@@ -136,9 +143,8 @@ fn best_ncc(image: &[u8], iw: usize, ih: usize, t: &Template) -> f32 {
     best
 }
 
-/// Bir video segmentinde (yalnız anahtar kareler) ya da tek görüntüde en yüksek eşleşme puanı.
-pub fn score(input: &Path, trigger: &ScreenTrigger) -> Result<f32, String> {
-    let template = load_template(&trigger.template)?;
+/// Şablonun aranacağı bölgenin süzgeci (gri) ve boyutu.
+fn search_area(trigger: &ScreenTrigger, template: &Template) -> (String, usize, usize) {
     let [x, y, w, h] = region(trigger);
     // Kayma toleransı için genişletilmiş bölge.
     let bx = (x - w * MARGIN).max(0.0);
@@ -147,22 +153,102 @@ pub fn score(input: &Path, trigger: &ScreenTrigger) -> Result<f32, String> {
     let bh = ((y + h + h * MARGIN).min(1.0) - by).max(0.001);
     let big_w = ((template.w as f32 * bw / w).round() as usize).max(template.w);
     let big_h = ((template.h as f32 * bh / h).round() as usize).max(template.h);
-    let filter = format!("{},scale={big_w}:{big_h},format=gray", crop_expr([bx, by, bw, bh]));
-    let is_video = input
-        .extension()
-        .map(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "mkv" | "mp4" | "mov" | "webm"))
-        .unwrap_or(false);
-    let raw = decode_gray(input, &filter, is_video)?;
-    let frame = big_w * big_h;
-    Ok(raw
-        .chunks_exact(frame)
-        .map(|image| best_ncc(image, big_w, big_h, &template))
-        .fold(-1.0, f32::max))
+    (format!("{},scale={big_w}:{big_h},format=gray", crop_expr([bx, by, bw, bh])), big_w, big_h)
+}
+
+/// Bir video segmentinde (yalnız anahtar kareler) ya da tek görüntüde en yüksek eşleşme puanı.
+pub fn score(input: &Path, trigger: &ScreenTrigger) -> Result<f32, String> {
+    load_template(&trigger.template)?;
+    scan(input, false, std::slice::from_ref(trigger))?.scores[0].ok_or_else(|| "Kare çözülemedi.".into())
+}
+
+/// Bir segmentin taraması: HUD bölgesinin RGB kareleri ve her tetikleyicinin puanı.
+#[derive(Default)]
+pub struct Scan {
+    pub hud: Vec<u8>,
+    pub scores: Vec<Option<f32>>,
+}
+
+/// Dosyayı tek süreçte bir kez çözer. Bölgeler aynı genişliğe doldurulup alt alta dizilir; piksel
+/// değerleri ayrı ayrı çözmekle birebir aynıdır. Şablonu okunamayan tetikleyicinin puanı None olur.
+pub fn scan(input: &Path, hud: bool, triggers: &[ScreenTrigger]) -> Result<Scan, String> {
+    let templates: Vec<_> = triggers.iter().map(|t| load_template(&t.template).ok()).collect();
+    let mut areas: Vec<(String, usize, usize)> = hud.then(crate::hud_detect::region).into_iter().collect();
+    areas.extend(triggers.iter().zip(&templates).filter_map(|(t, template)| Some(search_area(t, template.as_ref()?))));
+    let Some(width) = areas.iter().map(|(_, w, _)| *w).max() else {
+        return Ok(Scan { hud: Vec::new(), scores: vec![None; triggers.len()] });
+    };
+    let count = areas.len();
+    let labels = |prefix: &str| (0..count).map(|i| format!("[{prefix}{i}]")).collect::<String>();
+    let mut graph = format!("[0:v:0]split={count}{}", labels("s"));
+    for (i, (filter, _, h)) in areas.iter().enumerate() {
+        graph.push_str(&format!(";[s{i}]{filter},format=rgb24,pad={width}:{h}:0:0[p{i}]"));
+    }
+    graph.push_str(&if count > 1 { format!(";{}vstack=inputs={count}[o]", labels("p")) } else { ";[p0]null[o]".into() });
+    let raw = decode(input, &graph)?;
+
+    let row = width * 3;
+    let frame = row * areas.iter().map(|(_, _, h)| h).sum::<usize>();
+    let mut top = 0;
+    // Bölgenin her karedeki satırları; griye çevrilmiş bölgede üç kanal eşittir, biri yeter.
+    let mut take = |w: usize, h: usize, step: usize| -> Vec<Vec<u8>> {
+        let at = top;
+        top += h;
+        raw.chunks_exact(frame)
+            .map(|f| (at..at + h).flat_map(|y| f[y * row..y * row + w * 3].iter().step_by(step).copied()).collect())
+            .collect()
+    };
+    let mut areas = areas.into_iter();
+    let hud = match hud.then(|| areas.next()).flatten() {
+        Some((_, w, h)) => take(w, h, 1).concat(),
+        None => Vec::new(),
+    };
+    let scores = templates
+        .iter()
+        .map(|template| {
+            let template = template.as_ref()?;
+            let (_, w, h) = areas.next()?;
+            Some(take(w, h, 3).iter().map(|image| best_ncc(image, w, h, template)).fold(-1.0, f32::max))
+        })
+        .collect();
+    Ok(Scan { hud, scores })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Segmentte yalnızca anahtar kareler (saniyede bir) incelenir; bozuk şablon diğerlerini engellemez.
+    #[test]
+    fn one_scan_covers_hud_and_all_triggers() {
+        let dir = std::env::temp_dir().join(format!("axt-scan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("seg.mkv");
+        let made = crate::capture::hidden("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "mandelbrot=size=1280x720:rate=60:start_scale=1:end_scale=0.9,trim=duration=2"])
+            .args(crate::ffmpeg::h264_cpu(16, "veryfast"))
+            .args(["-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*1)"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let trigger = |name: &str, at: [f32; 4]| {
+            let template = dir.join(name);
+            make_template(&video, at, &template).unwrap();
+            ScreenTrigger { region: at.to_vec(), template: template.to_string_lossy().into(), ..Default::default() }
+        };
+        let (left, right) = (trigger("sol.png", [0.3, 0.4, 0.1, 0.08]), trigger("sag.png", [0.55, 0.45, 0.12, 0.06]));
+        let broken = ScreenTrigger { template: dir.join("yok.png").to_string_lossy().into(), ..left.clone() };
+        let elsewhere = ScreenTrigger { template: left.template.clone(), ..right.clone() };
+        let found = scan(&video, true, &[left.clone(), broken, right, elsewhere]).unwrap();
+        let (_, w, h) = crate::hud_detect::region();
+        assert_eq!(found.hud.len(), 2 * w * h * 3, "2 saniyede 2 anahtar kare");
+        assert!(found.scores[0].unwrap() > 0.95 && found.scores[2].unwrap() > 0.95, "{:?}", found.scores);
+        assert_eq!(found.scores[1], None);
+        assert!(found.scores[3].unwrap() < 0.9, "{:?}", found.scores);
+        assert_eq!(scan(&video, false, &[left.clone()]).unwrap().scores[0], found.scores[0], "tek ve toplu tarama aynı puanı verir");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ncc_finds_shifted_pattern() {

@@ -372,6 +372,7 @@ pub struct UserSettings {
     #[serde(default)]
     pub linked_dirs: Vec<String>,
     /// Oyun yokken masaüstünü kaydet; kapalıysa anlık tekrar bir oyun açılınca başlar.
+    /// Yeni kurulumda kapalı; bu alanı taşımayan eski ayar dosyasında açık sayılır.
     #[serde(default = "yes")]
     pub capture_without_game: bool,
     /// Ekran tabanlı olay algılayıcıları (şablon eşleme).
@@ -1015,7 +1016,7 @@ impl Default for UserSettings {
             ffmpeg_dir: String::new(),
             min_free_gb: min_free(),
             linked_dirs: Vec::new(),
-            capture_without_game: true,
+            capture_without_game: false,
             screen_triggers: Vec::new(),
             hud_detect: true,
             pubg_hud_assist: false,

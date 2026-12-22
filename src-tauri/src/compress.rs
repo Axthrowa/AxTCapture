@@ -5,7 +5,7 @@ use crate::tool::{LONG, QUICK, Tool};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use crate::capture::{hidden, probe_duration};
+use crate::capture::{background, hidden, probe_duration};
 
 /// Kullanılabilir en verimli kodlayıcı ve kalite ayarı. Sabit kalite (CQ) ile görsel kalite korunur;
 /// dosya boyutu sahnenin karmaşıklığına göre kendiliğinden ayarlanır.
@@ -83,7 +83,7 @@ pub fn recompress(path: &Path) -> Result<u64, String> {
     }
     let before = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     let temp: PathBuf = path.with_extension("compress.mp4");
-    let status = hidden("ffmpeg")
+    let status = background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(path)
         .args(["-map", "0", "-map_metadata", "0", "-c:a", "copy"])

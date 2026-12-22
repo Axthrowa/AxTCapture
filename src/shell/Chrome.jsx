@@ -4,6 +4,7 @@ import {
   Gamepad2, Crosshair, Settings, Radio, CircleDot, FolderHeart,
 } from 'lucide-react';
 import { desktop, formatBytes } from '../lib/desktop';
+import { pollShown } from '../lib/events';
 import logo from '../assets/logo.png';
 
 function Key({ children }) {
@@ -99,10 +100,10 @@ function StorageRing({ onClick }) {
     let alive = true;
     const load = () => desktop.storage().then((v) => alive && setInfo(v)).catch(() => {});
     load();
-    const timer = setInterval(load, 15000);
+    const stop = pollShown(load, 15000);
     return () => {
       alive = false;
-      clearInterval(timer);
+      stop();
     };
   }, []);
   const used = info?.bytes || 0;

@@ -120,6 +120,14 @@ pub fn run(on_event: Arc<dyn Fn(GameEvent) + Send + Sync>) {
     let mut offset: Option<u64> = None;
     let mut carry = String::new();
     loop {
+        // Oyun kapalıyken günlük açılmaz. Açılınca dosyanın o anki sonundan başlanır.
+        if !crate::games::is_open("Minecraft") {
+            path = None;
+            offset = None;
+            carry.clear();
+            thread::sleep(Duration::from_secs(5));
+            continue;
+        }
         thread::sleep(Duration::from_millis(700));
         if path.is_none() || searched.elapsed() > Duration::from_secs(15) {
             searched = Instant::now();

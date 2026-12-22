@@ -6,7 +6,7 @@ use crate::tool::{LONG, QUICK, Tool};
 use std::path::Path;
 use std::process::Stdio;
 
-use crate::capture::hidden;
+use crate::capture::{background, hidden};
 use crate::models::Marker;
 
 /// Olaydan önce ve sonra efekt uygulanan süre (saniye).
@@ -134,7 +134,7 @@ pub fn render(source: &Path, output: &Path, markers: &[Marker], duration: f64, l
         return Err("Klipte olay anı yok.".into());
     }
     let audio = has_audio(source);
-    let mut command = hidden("ffmpeg");
+    let mut command = background("ffmpeg");
     command
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(source)
