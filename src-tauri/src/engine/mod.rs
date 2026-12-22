@@ -335,12 +335,20 @@ impl Engine {
         let live = Arc::clone(&self.live);
         let preferred = Arc::clone(&self.preferred);
         let root = self.output_root();
-        let handle = thread::Builder::new()
+        let spawned = thread::Builder::new()
             .name("axt-capture".into())
-            .spawn(move || capture_worker(rx, settings, clips, live, preferred, root))
-            .expect("kayıt iş parçacığı");
-        *guard = Some(Worker { tx, handle });
-        true
+            .spawn(move || capture_worker(rx, settings, clips, live, preferred, root));
+        match spawned {
+            Ok(handle) => {
+                *guard = Some(Worker { tx, handle });
+                true
+            }
+            // Çağıran, komutu gönderirken "Kayıt kapalı." hatasını alır.
+            Err(e) => {
+                eprintln!("[kayıt] iş parçacığı açılamadı: {e}");
+                false
+            }
+        }
     }
 
     fn send(&self, cmd: Cmd) -> Result<(), String> {
@@ -512,11 +520,7 @@ impl Engine {
         zoom: f64,
         captions: Vec<Caption>,
     ) -> Result<Clip, String> {
-        if end <= start {
-            return Err("Bitiş, başlangıçtan sonra olmalı.".into());
-        }
-        let speed = if speed <= 0.0 { 1.0 } else { speed.clamp(0.25, 1.0) };
-        let zoom = zoom.clamp(1.0, 2.0);
+        let (speed, zoom) = edit_values(start, end, speed, zoom)?;
         let source = self
             .clips
             .lock()
@@ -534,7 +538,7 @@ impl Engine {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let new_id = new_id();
         let output = clips_dir(&settings, &self.output_root()).join(format!("{new_id}.mp4"));
-        let _ = fs::create_dir_all(output.parent().unwrap());
+        let _ = output.parent().map(fs::create_dir_all);
         let mut filters = Vec::new();
         if (speed - 1.0).abs() > 0.01 {
             filters.push(format!("setpts={:.4}*PTS", 1.0 / speed));
@@ -552,8 +556,7 @@ impl Engine {
             if text.is_empty() {
                 continue;
             }
-            let from = (caption.start - start).max(0.0) / speed;
-            let to = (caption.end - start).max(from) / speed;
+            let (from, to) = caption_times(caption, start, speed);
             filters.push(format!(
                 "drawtext=fontfile='C\\:/Windows/Fonts/segoeui.ttf':text='{text}':fontsize=32:fontcolor=white:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-90:enable='between(t,{from:.3},{to:.3})'"
             ));
@@ -1182,6 +1185,23 @@ fn after_save(settings: &UserSettings, clip: &Clip) {
 }
 
 /// ffmpeg `atempo` tek adımda 0.5-2 arası çalışır; 0.25x gibi hızlar zincirlenir (0.5 × 0.5).
+/// Düzenleme sınırlarını denetler; (hız, yakınlaştırma) desteklenen aralıkta döner.
+fn edit_values(start: f64, end: f64, speed: f64, zoom: f64) -> Result<(f64, f64), String> {
+    if [start, end, speed, zoom].iter().any(|v| !v.is_finite()) || start < 0.0 {
+        return Err("Düzenleme değerleri geçersiz.".into());
+    }
+    if end <= start {
+        return Err("Bitiş, başlangıçtan sonra olmalı.".into());
+    }
+    Ok((if speed <= 0.0 { 1.0 } else { speed.clamp(0.25, 1.0) }, zoom.clamp(1.0, 2.0)))
+}
+
+/// Yazının, kırpılıp yavaşlatılmış klipteki başı ve sonu.
+fn caption_times(caption: &Caption, start: f64, speed: f64) -> (f64, f64) {
+    let from = (caption.start - start).max(0.0);
+    (from / speed, (caption.end - start).max(from) / speed)
+}
+
 fn atempo_chain(speed: f64) -> String {
     let mut left = speed.clamp(0.0625, 16.0);
     let mut steps = Vec::new();
@@ -1316,18 +1336,34 @@ mod live_tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn edit_values_stay_in_range() {
+        assert_eq!(edit_values(1.0, 3.0, 0.5, 1.5), Ok((0.5, 1.5)));
+        assert_eq!(edit_values(1.0, 3.0, 0.0, 0.0), Ok((1.0, 1.0)));
+        assert_eq!(edit_values(1.0, 3.0, 9.0, 9.0), Ok((1.0, 2.0)));
+        for (start, end, speed, zoom) in [(3.0, 3.0, 1.0, 1.0), (-1.0, 3.0, 1.0, 1.0), (f64::NAN, 3.0, 1.0, 1.0), (1.0, f64::INFINITY, 1.0, 1.0), (1.0, 3.0, f64::NAN, 1.0), (1.0, 3.0, 1.0, f64::NAN)] {
+            assert!(edit_values(start, end, speed, zoom).is_err(), "{start} {end} {speed} {zoom}");
+        }
+    }
+
+    /// Yavaşlatılan klipte yazı, konuşmayla aynı oranda uzar.
+    #[test]
+    fn caption_times_follow_the_speed() {
+        let caption = Caption { start: 12.0, end: 13.0, text: "a".into() };
+        assert_eq!(caption_times(&caption, 10.0, 1.0), (2.0, 3.0));
+        assert_eq!(caption_times(&caption, 10.0, 0.5), (4.0, 6.0));
+        assert_eq!(caption_times(&caption, 12.5, 0.5), (0.0, 1.0));
+    }
+
     /// Oturum kaydederken çöken uygulamanın segmentleri bir sonraki açılışta tek dosyaya döner.
     #[test]
     fn crashed_session_is_recovered_from_segments() {
-        if Command::new("ffmpeg").arg("-version").output().is_err() {
-            return;
-        }
         let root = std::env::temp_dir().join(format!("axt-recover-{}", new_id()));
         let dir = root.join("buffer");
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(root.join("clips")).unwrap();
         for index in 1..=3 {
-            let status = Command::new("ffmpeg")
+            let status = hidden_command("ffmpeg")
                 .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-t", "2", "-pix_fmt", "yuv420p"])
                 .args(crate::ffmpeg::h264_cpu(20, "veryfast"))
                 .arg(dir.join(format!("g0001_{index:06}.mkv")))
