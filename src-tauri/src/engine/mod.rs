@@ -1190,6 +1190,27 @@ mod live_tests {
         }
     }
 
+    /// Var olan bir ada yeniden adlandırma diğer klibin dosyasını ezmez; yeni ad sonek alır.
+    #[test]
+    fn rename_to_taken_name_keeps_both_files() {
+        let root = std::env::temp_dir().join(format!("axt-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut settings = UserSettings::default();
+        settings.output_dir = root.to_string_lossy().to_string();
+        let engine = Engine::for_test(settings);
+        let dir = root.join("clips");
+        for (id, bytes) in [("ilk", "birinci"), ("ace", "ikinci")] {
+            let path = dir.join(format!("{id}.mp4"));
+            fs::write(&path, bytes).unwrap();
+            engine.clips.lock().unwrap().push(Clip { id: id.into(), path: path.to_string_lossy().to_string(), ..Default::default() });
+        }
+        let renamed = engine.rename_clip("ilk", "ace".into()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("ace.mp4")).unwrap(), "ikinci", "diğer klibin dosyası ezilmemeli");
+        assert_eq!(fs::read_to_string(&renamed.path).unwrap(), "birinci");
+        assert!(renamed.path.ends_with("ace-2.mp4"), "{}", renamed.path);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// Klasörden silinen dosyanın kaydı düşer, yeniden adlandırılan bağlanır, klasörü olmayan kalır.
     #[test]
     fn deleted_files_leave_the_library() {
