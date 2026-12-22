@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
+use crate::auto_status::Setup;
 use crate::models::{default_output_dir, MatchStats};
 
 #[derive(Debug, Clone, Default)]
@@ -54,10 +55,62 @@ fn now_ms() -> u64 {
 
 /// Kaynağın çalıştığını gösteren her veri: olaysız geçen maçta gelen nabız da sayılır.
 fn is_feed(event: &GameEvent) -> bool {
-    event.source != "pencere" && event.kind != "status" && !event.unsure
+    // Ses vurgusu ve test düğmesi bizden gelir; oyunun veri yolladığını göstermez.
+    !matches!(event.source.as_str(), "pencere" | "test" | "ses-oyun" | "ses-mikrofon") && event.kind != "status" && !event.unsure
+}
+
+/// Düzenli veri yollayan kaynak bu süre susarsa arıza sayılır.
+pub const SILENCE: Duration = Duration::from_secs(300);
+
+/// Olay olmasa da menüde ya da maçta düzenli nabız yollayan oyunlar.
+pub fn steady(game: &str) -> bool {
+    matches!(game, "Counter-Strike 2" | "Dota 2" | "League of Legends")
+}
+
+/// Oyun başına: pencere ne zamandır açık, kaynağından en son ne zaman veri geldi?
+#[derive(Default)]
+struct Feeds(std::collections::HashMap<String, Feed>);
+
+#[derive(Default)]
+struct Feed {
+    /// (açıldığı an, pencerenin en son görüldüğü an)
+    window: Option<(Instant, Instant)>,
+    data: Option<Instant>,
+}
+
+impl Feeds {
+    /// Pencere 2 saniyede bir yoklanır; bu kadar görünmezse oyun kapanmıştır.
+    const CLOSED: Duration = Duration::from_secs(10);
+
+    fn note(&mut self, event: &GameEvent, now: Instant) {
+        if event.game.is_empty() {
+            return;
+        }
+        if event.source == "pencere" {
+            let window = &mut self.0.entry(event.game.clone()).or_default().window;
+            let opened = window.filter(|(_, seen)| now.duration_since(*seen) < Self::CLOSED).map_or(now, |(opened, _)| opened);
+            *window = Some((opened, now));
+        } else if is_feed(event) {
+            self.0.entry(event.game.clone()).or_default().data = Some(now);
+        }
+    }
+
+    /// (ne zamandır açık, son veri kaç saniye önce)
+    fn of(&self, game: &str, now: Instant) -> (Option<Duration>, Option<Duration>) {
+        let Some(feed) = self.0.get(game) else { return (None, None) };
+        let open = feed.window.filter(|(_, seen)| now.duration_since(*seen) < Self::CLOSED).map(|(opened, _)| now.duration_since(opened));
+        (open, feed.data.map(|at| now.duration_since(at)))
+    }
+}
+
+static FEEDS: std::sync::LazyLock<std::sync::Mutex<Feeds>> = std::sync::LazyLock::new(Default::default);
+
+pub fn feed(game: &str) -> (Option<Duration>, Option<Duration>) {
+    FEEDS.lock().unwrap_or_else(|e| e.into_inner()).of(game, Instant::now())
 }
 
 fn note_feed(event: &GameEvent) {
+    FEEDS.lock().unwrap_or_else(|e| e.into_inner()).note(event, Instant::now());
     if !is_feed(event) {
         return;
     }
@@ -163,6 +216,9 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
     }
 }
 
+/// GSI dinleyicisi portu alamadı ve yeniden deniyor.
+static PORT_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Port başka programdaysa boşalana kadar dener; uyarı bir kez verilir.
 fn bind_retry(port: u16, every: Duration, on_fail: impl Fn(String)) -> TcpListener {
     let mut told = false;
@@ -182,7 +238,7 @@ fn bind_retry(port: u16, every: Duration, on_fail: impl Fn(String)) -> TcpListen
 /// Olay verisi susunca gösterilecek uyarı; yalnızca kaynağı menüde ya da maçta düzenli nabız yollayan oyunlar için.
 pub fn silence_hint(game: &str) -> Option<String> {
     let fix = match game {
-        "Counter-Strike 2" | "Dota 2" => "Ayarlar'dan oyun bağlantısını kur ve oyunu yeniden başlat.",
+        "Counter-Strike 2" | "Dota 2" => "Ayarlar → Otomatik klip'te durumuna bak ve oyunu yeniden başlat.",
         "League of Legends" => "Oyunun maç verisi okunamıyor.",
         _ => return None,
     };
@@ -191,8 +247,12 @@ pub fn silence_hint(game: &str) -> Option<String> {
 
 fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
     let token = gsi_token();
-    refresh_cfgs(&gsi_files(port, token).0);
-    let listener = bind_retry(port, Duration::from_secs(10), |text| on_event(status(text)));
+    refresh_cfgs(&gsi_files(port, token));
+    let listener = bind_retry(port, Duration::from_secs(10), |text| {
+        PORT_BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
+        on_event(status(text));
+    });
+    PORT_BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
     on_event(status(format!("GSI dinleniyor · 127.0.0.1:{port}")));
     let mut cs2 = Cs2Track::default();
     let mut dota = DotaTrack::default();
@@ -939,8 +999,8 @@ fn active_weapon(player: &Value) -> String {
         .replace("weapon_", "")
 }
 
-/// Bulunan oyunlar için (cfg yolu, içerik) listesi; ikinci değer CS2 cfg'sinin kendisi (oyun bulunamazsa örnek).
-fn gsi_files(port: u16, token: &str) -> (Vec<(PathBuf, String)>, String) {
+/// Bulunan oyunlar için (cfg yolu, içerik) listesi.
+fn gsi_files(port: u16, token: &str) -> Vec<(PathBuf, String)> {
     let (cs2, dota) = gsi_texts(port, token);
     let mut files = Vec::new();
     for library in steam_libraries() {
@@ -953,7 +1013,7 @@ fn gsi_files(port: u16, token: &str) -> (Vec<(PathBuf, String)>, String) {
             files.push((dota_dir.join("gamestate_integration_axt.cfg"), dota.clone()));
         }
     }
-    (files, cs2)
+    files
 }
 
 /// CS2 ve Dota 2 cfg metinleri.
@@ -985,25 +1045,57 @@ fn gsi_texts(port: u16, token: &str) -> (String, String) {
     (cs2, dota)
 }
 
-pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
-    let (files, cs2) = gsi_files(port, gsi_token());
-    let mut written = Vec::new();
-    for (path, text) in files {
-        fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
-        fs::write(&path, text).map_err(|e| e.to_string())?;
-        written.push(path.to_string_lossy().to_string());
+fn files_setup(files: &[(PathBuf, String)]) -> Setup {
+    if files.is_empty() {
+        Setup::NotFound("Oyun Steam kütüphanelerinde bulunamadı.".into())
+    } else if files.iter().all(|(path, text)| fs::read_to_string(path).is_ok_and(|now| now == *text)) {
+        Setup::Ready
+    } else {
+        Setup::Missing("Oyunun veri yollaması için gereken GSI dosyası yok.".into())
     }
-    written.extend(crate::rocket_league::enable_stats_api(&steam_libraries()));
-    if written.is_empty() {
-        let note = default_output_dir().join("gamestate_integration_axt.cfg");
-        fs::create_dir_all(note.parent().unwrap()).ok();
-        fs::write(&note, &cs2).map_err(|e| e.to_string())?;
-        return Err(format!(
-            "Steam kütüphanesinde CS2 veya Dota bulunamadı. Örnek cfg şuraya yazıldı: {}",
-            note.display()
-        ));
+}
+
+/// Bu oyunun cfg dosyaları (CS2 ya da Dota 2).
+fn game_files(port: u16, game: &str) -> Vec<(PathBuf, String)> {
+    let dota = game == "Dota 2";
+    gsi_files(port, gsi_token()).into_iter().filter(|(path, _)| path.to_string_lossy().contains("dota 2 beta") == dota).collect()
+}
+
+pub fn gsi_setup(port: u16, game: &str) -> Setup {
+    match files_setup(&game_files(port, game)) {
+        Setup::Ready if PORT_BUSY.load(std::sync::atomic::Ordering::Relaxed) => {
+            Setup::Blocked(format!("Oyun verisinin geldiği {port} numaralı bağlantı noktasını başka bir program kullanıyor."))
+        }
+        setup => setup,
     }
-    Ok(written)
+}
+
+/// Oyunun olay kaynağını kurar (GSI cfg'si ya da Rocket League Stats API ayarı) ve sonucu dosyadan doğrular.
+pub fn install_hook(port: u16, game: &str) -> Result<(), String> {
+    let setup = if game == "Rocket League" {
+        let roots = steam_libraries();
+        crate::rocket_league::enable_stats_api(&roots);
+        crate::rocket_league::setup(&roots)
+    } else {
+        let files = game_files(port, game);
+        for (path, text) in &files {
+            fs::create_dir_all(path.parent().unwrap_or(path)).map_err(|e| e.to_string())?;
+            fs::write(path, text).map_err(|e| format!("{} yazılamadı: {e}", path.display()))?;
+        }
+        if files.is_empty() {
+            let (cs2, dota) = gsi_texts(port, gsi_token());
+            let sample = default_output_dir().join("gamestate_integration_axt.cfg");
+            fs::create_dir_all(default_output_dir()).ok();
+            fs::write(&sample, if game == "Dota 2" { dota } else { cs2 }).map_err(|e| e.to_string())?;
+            return Err(format!("{game} Steam kütüphanelerinde bulunamadı. Örnek cfg şuraya yazıldı: {}", sample.display()));
+        }
+        files_setup(&files)
+    };
+    match setup {
+        Setup::Ready | Setup::Blocked(_) => Ok(()),
+        Setup::Missing(_) => Err("Oyunun ayar dosyası değiştirilemedi. Uygulamayı yönetici olarak çalıştırıp yeniden dene.".into()),
+        Setup::NotFound(reason) => Err(reason),
+    }
 }
 
 /// Daha önce kurduğumuz cfg'leri güncel içeriğe getirir (eski sürümler belirteçsiz yazıyordu); yenisini kurmaz.
@@ -1022,12 +1114,14 @@ fn gsi_cfg(title: &str, uri: &str, token: &str, data: &str) -> String {
 }
 
 pub(crate) fn steam_libraries() -> Vec<PathBuf> {
+    // Steam başka diske kurulmuş olabilir; yeri kayıt defterinde yazar.
+    static STEAM: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let mut roots = vec![
         PathBuf::from(r"C:\Program Files (x86)\Steam"),
         PathBuf::from(r"C:\Program Files\Steam"),
     ];
-    let vdf = PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf");
-    if let Ok(text) = fs::read_to_string(&vdf) {
+    roots.extend(STEAM.get_or_init(crate::people::steam_root).clone());
+    for text in roots.clone().iter().filter_map(|root| fs::read_to_string(root.join("steamapps/libraryfolders.vdf")).ok()) {
         let mut rest = text.as_str();
         while let Some(pos) = rest.find("\"path\"") {
             rest = &rest[pos + 6..];
@@ -1137,6 +1231,43 @@ mod tests {
         assert!(is_feed(&from("kill", "cs2-gsi")));
         assert!(!is_feed(&from("heartbeat", "pencere")), "pencerenin açık olması kaynak değildir");
         assert!(!is_feed(&status("GSI dinleniyor".into())), "dinleyici açıldı diye oyun veri yolluyor sayılmaz");
+        for source in ["ses-oyun", "ses-mikrofon", "test"] {
+            assert!(!is_feed(&from("highlight", source)), "{source}: bizden gelen olay, oyunun veri yolladığını göstermez");
+        }
+    }
+
+    /// Durum rozeti: oyun ne zamandır açık, kaynağından en son ne zaman veri geldi?
+    #[test]
+    fn feed_is_tracked_per_game() {
+        let from = |game: &str, source: &str| GameEvent { kind: "heartbeat".into(), game: game.into(), source: source.into(), ..Default::default() };
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let secs = Duration::from_secs;
+        let mut feeds = Feeds::default();
+        for s in (0..=20).step_by(2) {
+            feeds.note(&from("Dota 2", "pencere"), at(s));
+        }
+        feeds.note(&from("Dota 2", "dota-gsi"), at(12));
+        feeds.note(&from("VALORANT", "ses-oyun"), at(12));
+        assert_eq!(feeds.of("Dota 2", at(20)), (Some(secs(20)), Some(secs(8))));
+        assert_eq!(feeds.of("VALORANT", at(20)), (None, None));
+        assert_eq!(feeds.of("Dota 2", at(60)), (None, Some(secs(48))), "oyun kapandı");
+        feeds.note(&from("Dota 2", "pencere"), at(100));
+        assert_eq!(feeds.of("Dota 2", at(101)).0, Some(secs(1)), "yeniden açılınca süre baştan başlar");
+    }
+
+    #[test]
+    fn missing_or_foreign_cfg_is_reported() {
+        let dir = std::env::temp_dir().join(format!("axt-gsi-setup-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let files = vec![(dir.join("a.cfg"), "yeni".to_string())];
+        assert!(matches!(files_setup(&files), Setup::Missing(_)));
+        fs::write(&files[0].0, "eski").unwrap();
+        assert!(matches!(files_setup(&files), Setup::Missing(_)));
+        fs::write(&files[0].0, "yeni").unwrap();
+        assert_eq!(files_setup(&files), Setup::Ready);
+        assert!(matches!(files_setup(&[]), Setup::NotFound(_)));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

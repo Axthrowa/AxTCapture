@@ -4,7 +4,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search, Play, Plug, ScanEye, Radio, FileText, Sparkles, Gamepad2 } from 'lucide-react';
 import { call } from '../../lib/desktop';
 import { pollShown } from '../../lib/events';
-import { Toggle } from '../../components/ui';
+import { RESULT, STATE, actionFor } from '../../lib/autoClipStatus';
+import { Button, Toggle } from '../../components/ui';
+import { TEACH_PRESETS } from './CompetitivePanel';
 
 const SOURCE_BADGE = {
   api: { label: 'Resmi API', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', icon: Radio },
@@ -14,6 +16,15 @@ const SOURCE_BADGE = {
   screen: { label: 'Ekran algılama', cls: 'bg-orange-500/15 text-orange-300 border-orange-500/30', icon: ScanEye },
   generic: { label: 'Genel algılama', cls: 'bg-gray-500/15 text-gray-300 border-gray-500/30', icon: Sparkles },
 };
+
+function Pill({ look, title }) {
+  if (!look) return null;
+  return (
+    <span title={title} className={`flex shrink-0 items-center gap-1.5 text-[11px] font-semibold ${look.cls}`}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />{look.label}
+    </span>
+  );
+}
 
 function NumberBox({ value, onChange, placeholder }) {
   return (
@@ -29,11 +40,13 @@ function NumberBox({ value, onChange, placeholder }) {
   );
 }
 
-export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls, onInstallPlugins, onTeach }) {
+export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls, onTeach }) {
   const [catalog, setCatalog] = useState({ games: [], generic: [] });
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState('');
   const [log, setLog] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [installed, setInstalled] = useState({}); // oyun → son kurulumun sonucu
   const [testing, setTesting] = useState('');
 
   useEffect(() => {
@@ -41,7 +54,8 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
   }, []);
   useEffect(() => {
     let alive = true;
-    const tick = () => call('auto_clip_events').then((l) => alive && setLog(Array.isArray(l) ? l : [])).catch(() => {});
+    const read = (command, set) => call(command).then((l) => alive && set(Array.isArray(l) ? l : [])).catch(() => {});
+    const tick = () => { read('auto_clip_events', setLog); read('auto_clip_status', setStatuses); };
     tick();
     const stop = pollShown(tick, 2000);
     return () => { alive = false; stop(); };
@@ -57,10 +71,30 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
     setOpt({ gameProfiles: [...rest, { ...current, ...patch, game }] });
   };
 
+  const statusOf = (game) => statuses.find((s) => s.game === game);
+  // Tek bir genel ayar her oyunu durduruyorsa nedeni her satırda değil bir kez yazılır.
+  const blocked = statuses.length > 0 && statuses.every((s) => s.state === 'off' && s.note === statuses[0].note) ? statuses[0].note : '';
+  const openGames = statuses.filter((s) => s.open).map((s) => s.game).join('|');
+  const others = statuses.filter((s) => !catalog.games?.some((g) => g.game === s.game)
+    && (s.open || (opt.screenTriggers || []).some((t) => t.game?.toLowerCase() === s.game.toLowerCase())));
+
+  const install = async (game) => {
+    let result = { ok: true, text: 'Kuruldu. Oyun açıksa yeniden başlat.' };
+    try { await call('install_game_hook', { game }); } catch (e) { result = { ok: false, text: String(e) }; }
+    setInstalled((all) => ({ ...all, [game]: result }));
+    call('auto_clip_status').then(setStatuses).catch(() => {});
+  };
+  const teach = (game, event = 'kill') => onTeach?.({ event, ...TEACH_PRESETS.find((p) => p.game === game), game });
+  const teachGame = (g) => teach(g.game, g.events.find((e) => e.kind !== 'highlight')?.id);
+  const eventName = (e) => (catalog.games?.find((g) => g.game === e.game)?.events || catalog.generic || []).find((x) => x.id === e.event)?.label || e.event;
+
   const games = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('tr');
-    return (catalog.games || []).filter((g) => !q || g.game.toLocaleLowerCase('tr').includes(q) || g.events.some((e) => e.label.toLocaleLowerCase('tr').includes(q)));
-  }, [catalog, query]);
+    const running = openGames.split('|');
+    return (catalog.games || [])
+      .filter((g) => !q || g.game.toLocaleLowerCase('tr').includes(q) || g.events.some((e) => e.label.toLocaleLowerCase('tr').includes(q)))
+      .sort((a, b) => running.includes(b.game) - running.includes(a.game));
+  }, [catalog, query, openGames]);
 
   const isEventOn = (g, e) => {
     const list = profileOf(g.game).events || [];
@@ -114,14 +148,14 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
         {log.length === 0 ? (
           <p className="text-xs text-gray-500">Henüz olay gelmedi. Bir oyunda öldürme/gol olunca ya da aşağıdaki “Test” düğmesiyle burada görünür.</p>
         ) : (
-          <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+          <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
             {log.map((e, i) => (
-              <div key={i} className="flex items-center gap-2 text-[11px]">
+              <div key={i} title={`${e.event} · ${e.source}`} className="flex items-center gap-2 text-[11px]">
                 <span className="w-14 shrink-0 tabular-nums text-gray-500">{e.at}</span>
                 <span className="w-40 shrink-0 truncate text-gray-300">{e.game || '—'}</span>
-                <span className="w-28 shrink-0 truncate font-semibold text-white">{e.event}</span>
-                <span className="truncate text-gray-500">{e.source}</span>
-                <span className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${e.clipped ? 'bg-lime-400/20 text-lime-300' : 'bg-gray-700/60 text-gray-400'}`}>{e.clipped ? 'klip' : 'atlandı'}</span>
+                <span className="w-28 shrink-0 truncate font-semibold text-white">{eventName(e)}</span>
+                <span className="mr-auto truncate text-gray-400" title={e.note}>{e.note}</span>
+                <Pill look={RESULT[e.result]} />
               </div>
             ))}
           </div>
@@ -133,7 +167,8 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
         <div className="flex items-center justify-between gap-3 border-b border-gray-800 p-4">
           <div>
             <div className="text-sm font-semibold text-white">Otomatik klip oyunları</div>
-            <p className="mt-1 text-xs text-gray-400">Oyunu aç/kapat, olayları tek tek seç. Rozet, olayların nereden geldiğini gösterir.</p>
+            <p className="mt-1 text-xs text-gray-400">Oyunu aç/kapat, olayları tek tek seç. Sağdaki durum, oyunun klip almaya hazır olup olmadığını gösterir.</p>
+            {blocked && <p className="mt-1 text-xs font-semibold text-amber-300">Şu an hiçbir oyunda otomatik klip alınmaz: {blocked}</p>}
           </div>
           <label className="flex w-56 items-center gap-2 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5">
             <Search className="h-3.5 w-3.5 text-gray-500" />
@@ -147,14 +182,31 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
             const badge = SOURCE_BADGE[g.source] || SOURCE_BADGE.generic;
             const BadgeIcon = badge.icon;
             const onCount = g.events.filter((e) => isEventOn(g, e)).length;
+            const status = enabled ? statusOf(g.game) : { state: 'off', note: 'Bu oyunu listeden kapattın.' };
+            const action = actionFor(g.setup, status?.state);
+            const result = installed[g.game];
+            // Oyun açıkken ya da bir şey bozukken neden, satır açılmadan görünür.
+            const loud = status && enabled && !blocked && (status.open || ['missing', 'silent'].includes(status.state));
+            const toggleOpen = () => setOpen(expanded ? '' : g.game);
             return (
               <div key={g.game}>
-                <div role="button" tabIndex={0} onClick={() => setOpen(expanded ? '' : g.game)} onKeyDown={(e) => e.key === 'Enter' && setOpen(expanded ? '' : g.game)} className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-gray-800/40">
-                  {expanded ? <ChevronDown className="h-4 w-4 text-gray-500" /> : <ChevronRight className="h-4 w-4 text-gray-500" />}
-                  <Gamepad2 className="h-4 w-4 text-gray-400" />
-                  <span className="text-sm font-semibold text-white">{g.game}</span>
-                  <span className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}><BadgeIcon className="h-3 w-3" />{badge.label}</span>
-                  <span className="ml-auto text-[11px] text-gray-500">{enabled ? `${onCount}/${g.events.length} olay` : 'kapalı'}</span>
+                <div role="button" tabIndex={0} aria-expanded={expanded} onClick={toggleOpen} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && toggleOpen()} className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-gray-800/40">
+                  {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" /> : <ChevronRight className="h-4 w-4 shrink-0 text-gray-500" />}
+                  <Gamepad2 className="h-4 w-4 shrink-0 text-gray-400" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-white">{g.game}</div>
+                    {(result || loud) && <p className={`mt-0.5 text-[11px] ${result && !result.ok ? 'text-red-300' : 'text-gray-400'}`}>{result?.text || status.note}</p>}
+                  </div>
+                  <span className={`flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}><BadgeIcon className="h-3 w-3" />{badge.label}</span>
+                  <span className="ml-auto flex shrink-0 items-center gap-3">
+                    {action && !blocked && (
+                      <Button onClick={(e) => { e.stopPropagation(); if (action === 'install') install(g.game); else if (action === 'teach') teachGame(g); else setOpen(g.game); }}>
+                        {{ install: 'Kur', teach: 'Öğret', name: 'Adını yaz' }[action]}
+                      </Button>
+                    )}
+                    <Pill look={STATE[status?.state]} title={status?.note} />
+                    {enabled && <span className="w-16 text-right text-[11px] text-gray-500">{onCount}/{g.events.length} olay</span>}
+                  </span>
                   <Toggle
                     checked={enabled}
                     label={`${g.game} otomatik klip`}
@@ -163,13 +215,14 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
                 </div>
                 {expanded && (
                   <div className={`space-y-3 bg-gray-950/40 px-4 pb-4 pt-1 ${enabled ? '' : 'opacity-50'}`}>
+                    {status?.note && <p className="text-xs text-white">{status.note}</p>}
                     <p className="text-[11px] text-gray-400"><b className="text-gray-300">{g.sourceLabel}.</b> {g.note}</p>
                     <div className="flex flex-wrap items-center gap-2">
                       {(g.setup === 'gsi' || g.setup === 'rl_stats') && (
-                        <button onClick={onInstallPlugins} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white">{g.setup === 'gsi' ? 'GSI dosyasını kur' : 'Stats API eklentisini kur'}</button>
+                        <Button onClick={() => install(g.game)}>{g.setup === 'gsi' ? 'GSI dosyasını kur' : 'Stats API’yi aç'}</Button>
                       )}
                       {g.setup === 'screen' && (
-                        <button onClick={() => onTeach?.({ game: g.game, event: g.events.find((e) => e.kind !== 'highlight')?.id || 'kill' })} className="rounded-lg bg-orange-600/80 px-3 py-1.5 text-[11px] font-bold text-white">Ekran tetikleyicisi öğret</button>
+                        <Button onClick={() => teachGame(g)}>Ekran tetikleyicisi öğret</Button>
                       )}
                       {g.setup === 'warthunder' && (
                         <label className="flex items-center gap-2 text-[11px] text-gray-400">Oyun içi kullanıcı adın
@@ -221,6 +274,16 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
             <span key={e.id} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-0.5 text-[11px] text-gray-300">{e.label}</span>
           ))}
         </div>
+        {others.map((s) => (
+          <div key={s.game} className="mt-3 flex items-center gap-3">
+            <div className="mr-auto min-w-0">
+              <div className="text-sm font-semibold text-white">{s.game}</div>
+              <p className="mt-0.5 text-[11px] text-gray-400">{s.note}</p>
+            </div>
+            {s.state === 'untaught' && <Button onClick={() => teach(s.game)}>Öğret</Button>}
+            <Pill look={STATE[s.state]} />
+          </div>
+        ))}
       </div>
     </div>
   );

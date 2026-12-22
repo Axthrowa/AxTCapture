@@ -6,12 +6,13 @@
 
 use std::io::Read;
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::auto_status::Setup;
 use crate::telemetry::GameEvent;
 
 pub const PORT: u16 = 49123;
@@ -293,42 +294,63 @@ fn statfeed_id(name: &str) -> String {
     }
 }
 
-/// Stats API'yi açar: oyunun okuduğu ayar dosyasında PacketSendRate 0 ise 30 yapar.
-pub fn enable_stats_api(roots: &[PathBuf]) -> Vec<String> {
+fn config_dirs(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = roots.iter().map(|r| r.join("steamapps/common/rocketleague/TAGame/Config")).collect();
     dirs.push(PathBuf::from(r"C:\Program Files\Epic Games\rocketleague\TAGame\Config"));
-    enable_in(&dirs)
+    dirs
 }
 
-fn enable_in(dirs: &[PathBuf]) -> Vec<String> {
-    let mut written = Vec::new();
+/// Stats API'yi açar: oyunun okuduğu ayar dosyasında PacketSendRate 0 ise 30 yapar.
+pub fn enable_stats_api(roots: &[PathBuf]) {
+    enable_in(&config_dirs(roots));
+}
+
+pub fn setup(roots: &[PathBuf]) -> Setup {
+    setup_in(&config_dirs(roots))
+}
+
+/// Oyunun okuduğu ayar dosyası. Resmi belge: TAStatsAPI.ini varsa o geçerlidir, yoksa DefaultStatsAPI.ini.
+fn stats_file(dir: &Path) -> PathBuf {
+    let own = dir.join("TAStatsAPI.ini");
+    if own.is_file() { own } else { dir.join("DefaultStatsAPI.ini") }
+}
+
+/// Satır `PacketSendRate=…` ise değeri.
+fn send_rate(line: &str) -> Option<f32> {
+    let (key, value) = line.split_once('=')?;
+    key.trim().eq_ignore_ascii_case("PacketSendRate").then(|| value.trim().parse().unwrap_or(0.0))
+}
+
+fn setup_in(dirs: &[PathBuf]) -> Setup {
+    let texts: Vec<String> = dirs.iter().filter_map(|dir| std::fs::read_to_string(stats_file(dir)).ok()).collect();
+    if texts.is_empty() {
+        Setup::NotFound("Rocket League bu bilgisayarda bulunamadı.".into())
+    } else if texts.iter().all(|text| text.lines().find_map(send_rate).unwrap_or(0.0) > 0.0) {
+        Setup::Ready
+    } else {
+        Setup::Missing("Oyunun Stats API'si kapalı.".into())
+    }
+}
+
+fn enable_in(dirs: &[PathBuf]) {
     for dir in dirs {
-        // Resmi belge: TAStatsAPI.ini varsa o geçerlidir, yoksa DefaultStatsAPI.ini.
-        let own = dir.join("TAStatsAPI.ini");
-        let path = if own.is_file() { own } else { dir.join("DefaultStatsAPI.ini") };
+        let path = stats_file(dir);
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let mut changed = false;
         let lines: Vec<String> = text
             .lines()
             .map(|line| {
-                let key = line.split('=').next().unwrap_or("").trim();
-                if key.eq_ignore_ascii_case("PacketSendRate") {
-                    let value: f32 = line.split('=').nth(1).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-                    if value <= 0.0 {
-                        changed = true;
-                        return "PacketSendRate=30".to_string();
-                    }
+                if send_rate(line).is_some_and(|rate| rate <= 0.0) {
+                    changed = true;
+                    return "PacketSendRate=30".to_string();
                 }
                 line.to_string()
             })
             .collect();
-        if changed && std::fs::write(&path, lines.join("\r\n") + "\r\n").is_ok() {
-            written.push(path.to_string_lossy().to_string());
-        } else if !changed {
-            written.push(format!("{} (zaten açık)", path.display()));
+        if changed {
+            let _ = std::fs::write(&path, lines.join("\r\n") + "\r\n");
         }
     }
-    written
 }
 
 #[cfg(test)]
@@ -393,7 +415,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let off = "[TAGame.MatchStatsExporter_TA]\r\nPacketSendRate=0\r\n";
         std::fs::write(dir.join("DefaultStatsAPI.ini"), off).unwrap();
+        assert!(matches!(setup_in(&[dir.clone()]), Setup::Missing(_)));
         enable_in(&[dir.clone()]);
+        assert_eq!(setup_in(&[dir.clone()]), Setup::Ready);
+        assert!(matches!(setup_in(&[root.join("yok")]), Setup::NotFound(_)));
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
         assert!(read("DefaultStatsAPI.ini").contains("PacketSendRate=30"));
         std::fs::write(dir.join("DefaultStatsAPI.ini"), off).unwrap();

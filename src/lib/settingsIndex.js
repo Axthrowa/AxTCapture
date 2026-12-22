@@ -111,6 +111,8 @@ const ROWS = {
   autoclip: [
     ['Olayları otomatik yakala', 'auto clipping öldürme ölüm asist kill'],
     ['Otomatik klip süresi', 'olay öncesi sonrası saniye'],
+    ['Son algılanan olaylar', 'günlük neden klip alınmadı atlandı test'],
+    ['Otomatik klip oyunları', 'durum rozeti gsi stats api kur bağlantı config öğret olay gelmiyor'],
     ['Tüm oyunlarda olay türleri', 'öldürme ölüm asist ace clutch kill death assist'],
     ['Otomatik klip sesi', 'bip'],
     ['Ses vurguları', 'highlight ani ses'],

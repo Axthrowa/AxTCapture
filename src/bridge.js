@@ -452,10 +452,6 @@ async function handle(url, init) {
     const clip = mapClip(await invoke("make_montage", { ids: body.clipIds || [], title: body.title || null }));
     return json({ success: true, montage: clip, clip });
   }
-  if (path === "/api/cs2/install-cfg") {
-    const paths = await invoke("install_game_hooks");
-    return json({ success: true, installedCount: paths.length, paths });
-  }
   if (path === "/api/games/supported") {
     const games = await invoke("list_games");
     return json({ games, activeGame: live.game || null, totalCount: games.length });

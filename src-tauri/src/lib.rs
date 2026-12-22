@@ -6,6 +6,7 @@ mod asset_scope;
 mod assets;
 mod autoedit;
 mod auto_events;
+mod auto_status;
 mod capture;
 mod cleanup;
 mod cloud;
@@ -1076,9 +1077,21 @@ fn store_youtube_token(token: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn install_game_hooks(state: State<Engine>) -> Result<Vec<String>, String> {
-    let port = state.snapshot().settings.gsi_port;
-    telemetry::install_gsi(port)
+fn install_game_hook(state: State<Engine>, game: String) -> Result<(), String> {
+    telemetry::install_hook(state.settings().gsi_port, &game)
+}
+
+/// Her oyunun otomatik klip durumu ve klip alınmıyorsa nedeni (dosya okur; ana iş parçacığında koşmaz).
+#[tauri::command(async)]
+fn auto_clip_status(state: State<Engine>) -> Vec<auto_status::Status> {
+    let settings = state.settings();
+    let mut names: Vec<String> = auto_events::GAMES.iter().map(|g| g.game.to_string()).collect();
+    for game in games::list() {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&game.name)) {
+            names.push(game.name);
+        }
+    }
+    names.iter().map(|game| auto_status::status(&settings, game)).collect()
 }
 
 /// Auto Clipping: oyun ve olay kataloğu (ayarlar ekranı).
@@ -1592,7 +1605,8 @@ pub fn run() {
         reveal_file,
         frontend_log,
         export_edit,
-        install_game_hooks,
+        install_game_hook,
+        auto_clip_status,
         auto_clip_catalog,
         list_games,
         auto_clip_events,

@@ -68,6 +68,19 @@ fn api_source(source: &str) -> bool {
     matches!(source, "cs2-gsi" | "dota-gsi" | "lol-live" | "rl-stats")
 }
 
+/// Günlükteki bir olay. `result`: saving | clip | match | marked | skipped | failed
+#[derive(Clone, serde::Serialize)]
+struct LoggedEvent {
+    #[serde(skip)]
+    id: u64,
+    at: String,
+    game: String,
+    event: String,
+    source: String,
+    result: &'static str,
+    note: String,
+}
+
 /// Maç bitince arka planda yapılacak iş: vurguları kes ve/veya özet video yap.
 pub struct MatchJob {
     pub game: String,
@@ -108,8 +121,8 @@ pub struct Engine {
     last_clip: Mutex<HashMap<String, Instant>>,
     /// Oyunun kendisi çoklu öldürme bildirmiyorsa (ekran algılama) arka arkaya öldürme sayacı.
     kill_streak: Mutex<HashMap<String, (SystemTime, u32)>>,
-    /// Son otomatik olaylar (ayarlar ekranındaki "olay geldi mi?" göstergesi): (zaman, oyun, olay, kaynak, klip?)
-    event_log: Mutex<Vec<(String, String, String, String, bool)>>,
+    /// Son otomatik olaylar ve sonuçları (ayarlar ekranındaki günlük), en yeni önce.
+    event_log: Mutex<Vec<LoggedEvent>>,
     /// Otomatik klibin olay sonrası süresi sürerken gelen olaylar aynı klibe eklenir (Medal gibi).
     auto_open: Mutex<Option<Instant>>,
     replay_wanted: AtomicBool,
@@ -599,6 +612,8 @@ impl Engine {
         }
         let at = event.when();
         if event.unsure {
+            let entry = self.log_event(&event);
+            self.settle(entry, "marked", "Emin olunamadı; klip yerine yalnızca uzun kayda işaret konur");
             if !self.clipped_within("belki", 30) && self.bookmark_event(format!("Olası: {}", event.title), event.kind, at).is_ok() {
                 self.mark_clipped("belki");
             }
@@ -675,22 +690,16 @@ impl Engine {
             }
         }
         self.apply_streak(&mut event);
-        let allowed = self.clip_allowed(&settings, &event);
-        if event.kind != "heartbeat" {
-            // Ses vurgusu klip değil, yalnızca işarettir (sesli klip açık mikrofon hariç)
-            let clipped = allowed && !(event.kind == "highlight" && !(event.source == "ses-mikrofon" && settings.voice_clipping));
-            let id = if event.subkind.is_empty() { event.kind.clone() } else { event.subkind.clone() };
-            let mut log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
-            log.insert(0, (Local::now().format("%H:%M:%S").to_string(), event.game.clone(), id, event.source.clone(), clipped));
-            log.truncate(20);
-        }
-        if !allowed {
+        let entry = self.log_event(&event);
+        if let Err(reason) = self.clip_allowed(&settings, &event) {
+            self.settle(entry, "skipped", reason);
             if settings.auto_buffer && event.in_match && !self.paused.load(Ordering::Relaxed) && !self.worker_alive() {
                 let _ = self.start_for_mode(&settings);
             }
             return None;
         }
         if !self.worker_alive() {
+            self.settle(entry, "skipped", "Kayıt çalışmıyordu");
             if settings.auto_buffer && !self.paused.load(Ordering::Relaxed) {
                 let _ = self.start_for_mode(&settings);
             }
@@ -699,6 +708,7 @@ impl Engine {
         let mode = self.live.lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
         // Ses vurgusu: zaman çizgisinde "olası an" işareti; yalnızca sesli klip açıksa mikrofon klip üretir.
         if event.kind == "highlight" && !(event.source == "ses-mikrofon" && settings.voice_clipping) {
+            self.settle(entry, "marked", "Ses vurgusu klip üretmez, yalnızca işaretlenir");
             if mode == "session" {
                 if !self.clipped_within("ses-yer-imi", 30) {
                     let _ = self.bookmark_event(event.title.clone(), event.kind.clone(), at);
@@ -713,6 +723,7 @@ impl Engine {
         // Tüm maçı kaydet: olay anında klip alınmaz, maç sonunda tampondan kesilir.
         let in_open_match = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.game == event.game);
         if settings.match_capture(&event.game) != "normal" && api_source(&event.source) && in_open_match {
+            self.settle(entry, "match", "Maç bitince kesilir");
             self.match_events.lock().unwrap_or_else(|e| e.into_inner()).push((at, event.kind.clone(), event.title.clone()));
             self.add_highlight();
             return None;
@@ -731,10 +742,14 @@ impl Engine {
         self.mark_clipped(&event.kind);
         match self.save_labeled(at, before, after, event.title, event.kind, event.detail) {
             Ok(clip) => {
+                self.settle(entry, "clip", "");
                 self.add_highlight();
                 Some(clip)
             }
-            Err(_) => None,
+            Err(error) => {
+                self.settle(entry, "failed", &error);
+                None
+            }
         }
     }
 
@@ -840,35 +855,66 @@ impl Engine {
 
     /// Son olaylar (en yeni önce): ayarlardaki canlı gösterge için.
     pub fn event_log(&self) -> serde_json::Value {
-        let log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
-        serde_json::Value::Array(
-            log.iter()
-                .map(|(at, game, id, source, clipped)| serde_json::json!({ "at": at, "game": game, "event": id, "source": source, "clipped": clipped }))
-                .collect(),
-        )
+        serde_json::json!(*self.event_log.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    fn clip_allowed(&self, settings: &UserSettings, event: &GameEvent) -> bool {
+    /// Olayı günlüğe "kaydediliyor" olarak ekler; sonucu `settle` yazar. Nabız günlüğe girmez.
+    fn log_event(&self, event: &GameEvent) -> Option<u64> {
+        if event.kind == "heartbeat" {
+            return None;
+        }
+        let mut log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
+        let id = log.first().map_or(1, |e| e.id + 1);
+        let entry = LoggedEvent {
+            id,
+            at: Local::now().format("%H:%M:%S").to_string(),
+            game: event.game.clone(),
+            event: if event.subkind.is_empty() { event.kind.clone() } else { event.subkind.clone() },
+            source: event.source.clone(),
+            result: "saving",
+            note: String::new(),
+        };
+        log.insert(0, entry);
+        log.truncate(20);
+        Some(id)
+    }
+
+    fn settle(&self, entry: Option<u64>, result: &'static str, note: &str) {
+        let mut log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(line) = log.iter_mut().find(|e| Some(e.id) == entry) {
+            line.result = result;
+            line.note = note.into();
+        }
+    }
+
+    /// Olay klip üretir mi? Üretmezse nedeni.
+    fn clip_allowed(&self, settings: &UserSettings, event: &GameEvent) -> Result<(), &'static str> {
         if event.kind == "heartbeat" || event.kind == "status" {
-            return false;
+            return Err("Oyun olayı değil");
         }
         if settings.muted_games.iter().any(|name| name.eq_ignore_ascii_case(&event.game)) {
-            return false;
+            return Err("Bu oyunu susturdun");
         }
         if event.source == "manual" {
-            return true;
+            return Ok(());
         }
-        if settings.capture_off(&event.game) || !settings.event_enabled_sub(&event.game, &event.kind, &event.subkind) {
-            return false;
+        if settings.capture_off(&event.game) {
+            return Err("Bu oyunun kaydı kapalı");
+        }
+        if !settings.event_enabled_sub(&event.game, &event.kind, &event.subkind) {
+            return Err("Bu olay kapalı");
         }
         if event.kind == "ace" || event.kind == "clutch" {
-            return true;
+            return Ok(());
         }
         // Açık otomatik klip varsa olay ona eklenir; bekleme süresi uygulanmaz.
         if self.auto_open.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|until| Instant::now() < until) {
-            return true;
+            return Ok(());
         }
-        !self.clipped_within(&event.kind, 8)
+        if self.clipped_within(&event.kind, 8) {
+            return Err("Az önce aynı olaydan klip alındı");
+        }
+        Ok(())
     }
 
     fn clipped_within(&self, kind: &str, seconds: u64) -> bool {
@@ -1454,6 +1500,34 @@ mod live_tests {
         }
     }
 
+    /// Günlük, olayın klip olup olmadığını ve olmadıysa nedenini söyler.
+    #[test]
+    fn event_log_says_why_there_is_no_clip() {
+        let last = |engine: &Engine| {
+            let log = engine.event_log();
+            (log[0]["result"].as_str().unwrap_or("").to_string(), log[0]["note"].as_str().unwrap_or("").to_string())
+        };
+        let kill = || GameEvent { title: "Öldürme".into(), ..event("VALORANT", "kill", "ekran") };
+        let quiet = UserSettings { auto_buffer: false, ..Default::default() };
+
+        let engine = Engine::for_test(quiet.clone());
+        engine.ingest(kill());
+        assert_eq!(last(&engine), ("skipped".into(), "Kayıt çalışmıyordu".into()), "kayıt yokken klip alındı denmez");
+
+        let engine = Engine::for_test(UserSettings { auto_kill: false, ..quiet.clone() });
+        engine.ingest(kill());
+        assert_eq!(last(&engine), ("skipped".into(), "Bu olay kapalı".into()));
+
+        let engine = Engine::for_test(quiet.clone());
+        let _seen = fake_worker(&engine, "replay");
+        engine.ingest(kill());
+        assert_eq!(last(&engine), ("failed".into(), "deneme".into()), "kaydedilemeyen klip alınmış görünmez");
+        engine.ingest(GameEvent { title: "Ses".into(), ..event("VALORANT", "highlight", "ses-oyun") });
+        assert_eq!(last(&engine).0, "marked");
+        engine.ingest(GameEvent { unsure: true, title: "Öldürme".into(), ..event("VALORANT", "kill", "ekran") });
+        assert_eq!(last(&engine).0, "marked");
+    }
+
     /// Kodlayıcı yokken klip "sıkıştırıldı" sayılmaz; yoksa donanım gelince de hiç sıkıştırılmaz.
     #[test]
     fn clip_is_not_marked_compressed_without_an_encoder() {
@@ -1499,14 +1573,14 @@ mod live_tests {
     fn only_game_events_make_clips() {
         let engine = Engine::for_test(UserSettings::default());
         let settings = UserSettings::default();
-        assert!(!engine.clip_allowed(&settings, &event("Masaüstü", "heartbeat", "pencere")));
-        assert!(!engine.clip_allowed(&settings, &event("Counter-Strike 2", "heartbeat", "cs2-gsi")));
-        assert!(!engine.clip_allowed(&settings, &event("", "status", "")));
-        assert!(engine.clip_allowed(&settings, &event("Counter-Strike 2", "kill", "cs2-gsi")));
-        assert!(engine.clip_allowed(&settings, &event("PUBG: BATTLEGROUNDS", "knock", "ekran")));
+        assert!(engine.clip_allowed(&settings, &event("Masaüstü", "heartbeat", "pencere")).is_err());
+        assert!(engine.clip_allowed(&settings, &event("Counter-Strike 2", "heartbeat", "cs2-gsi")).is_err());
+        assert!(engine.clip_allowed(&settings, &event("", "status", "")).is_err());
+        assert!(engine.clip_allowed(&settings, &event("Counter-Strike 2", "kill", "cs2-gsi")).is_ok());
+        assert!(engine.clip_allowed(&settings, &event("PUBG: BATTLEGROUNDS", "knock", "ekran")).is_ok());
         let mut off = UserSettings::default();
         off.auto_death = false;
-        assert!(!engine.clip_allowed(&off, &event("League of Legends", "death", "lol-live")));
+        assert!(engine.clip_allowed(&off, &event("League of Legends", "death", "lol-live")).is_err());
         assert!(engine.ingest(event("Masaüstü", "heartbeat", "pencere")).is_none());
     }
 

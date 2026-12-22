@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CircleDashed, FlaskConical, GraduationCap, Wrench, Download, Upload } from 'lucide-react';
+import { CheckCircle2, CircleDashed, FlaskConical, GraduationCap, Download, Upload } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
 import { addTriggers } from './ScreenTriggers';
 
@@ -10,7 +10,7 @@ export const BF6_PRESET = { game: 'Battlefield 6', region: [0.4, 0.5, 0.2, 0.12]
 
 // Resmi verisi olmayan oyunlar: kendi öldürme bildiriminin genelde çıktığı bölge (öğretirken düzeltilebilir).
 // Oyun adları games.rs'deki algılanan adlarla aynı olmalı.
-const TEACH_PRESETS = [
+export const TEACH_PRESETS = [
   { ...BF6_PRESET, hint: 'Öldürme simgesi nişangahın altında çıkar.' },
   { game: 'VALORANT', region: [0.42, 0.74, 0.16, 0.1], label: 'VALORANT öldürme', event: 'kill', hint: 'Öldürünce yetenek çubuğunun üstünde kafatası simgeleri belirir.' },
   { game: 'Apex Legends', region: [0.38, 0.6, 0.24, 0.08], label: 'Apex öldürme', event: 'kill', hint: 'Nişangahın altında “ELIMINATED / KNOCKED DOWN” yazısı.' },
@@ -71,10 +71,9 @@ function Card({ title, method, ok, events, children }) {
   );
 }
 
-/** Rekabetçi oyunlarda otomatik klip: CS2/LoL resmi veriyle, PUBG yerleşik ekran algılamayla, BF6 öğretilen şablonla. */
+/** Maç modu, PUBG'nin canlı ekran seçenekleri ve ekrandan öğretilen oyunlar; oyunların durumu AutoClipPanel'dedir. */
 export default function CompetitivePanel({ opt, setOpt, onTeach }) {
   const [snap, setSnap] = useState(null);
-  const [hooks, setHooks] = useState('');
   const [clipId, setClipId] = useState('');
   const [result, setResult] = useState('');
 
@@ -85,7 +84,6 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
   const pubgClips = (snap?.clips || []).filter((c) => c.kind !== 'screenshot' && isPubg(c.game)).slice(0, 40);
   const taught = (game) => (opt.screenTriggers || []).some((t) => t.game.toLowerCase() === game.toLowerCase() && t.enabled !== false);
   const [packNote, setPackNote] = useState('');
-  const gsi = snap?.gsi || '';
 
   const tryClip = async () => {
     const clip = pubgClips.find((c) => c.id === clipId) || pubgClips[0];
@@ -152,28 +150,6 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
         </label>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <Card title="Counter-Strike 2" method="Resmi GSI" ok={/dinleniyor|cs2/i.test(gsi)} events="Öldürme, kafadan vuruş, 2K/3K/4K, ace, asist, ölüm">
-          <p className="text-[11px] text-gray-500">{gsi || 'Durum bilinmiyor'}</p>
-          <button
-            onClick={async () => {
-              try {
-                const paths = await call('install_game_hooks');
-                setHooks(`${paths.length} dosya yazıldı. CS2 açıksa yeniden başlat.`);
-              } catch (e) {
-                setHooks(String(e));
-              }
-            }}
-            className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
-          >
-            <Wrench className="w-3.5 h-3.5" /> GSI dosyasını kur
-          </button>
-          {hooks && <p className="text-[11px] text-gray-400">{hooks}</p>}
-        </Card>
-
-        <Card title="League of Legends" method="Resmi Live Client API" ok events="Öldürme, double/triple/quadra/penta, ace, ejder/baron/Herald/Voidgrub (çalma dahil), kule/inhibitör, asist, ölüm">
-          <p className="text-[11px] text-gray-500">Kurulum gerekmez; maç başlayınca 127.0.0.1:2999 adresinden okunur.</p>
-        </Card>
-
         <Card
           title="PUBG: BATTLEGROUNDS"
           method={opt.pubgReplay !== false ? 'Maç sonu replay (Medal yöntemi)' : opt.hudDetect !== false ? 'Ekran algılama' : 'Kapalı'}
