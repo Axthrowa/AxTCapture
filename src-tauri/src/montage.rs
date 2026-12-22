@@ -77,20 +77,6 @@ fn has_audio(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn encoder_args() -> Vec<String> {
-    let list = background("ffmpeg")
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .tool_output(QUICK)
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    if list.contains("h264_nvenc") {
-        ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "20", "-b:v", "0"].map(String::from).to_vec()
-    } else {
-        crate::ffmpeg::h264_cpu(20, "veryfast")
-    }
-}
-
 /// Montaj filtresi: her parça kırpılır, ortak boyuta (siyah kenarla) ve 60 FPS'e getirilir, sesi
 /// stereo 48 kHz'e çevrilir (sessiz klibe sessizlik eklenir), başı/sonu yumuşatılır, sonra sırayla eklenir.
 pub fn filter(pieces: &[Piece], audio: &[bool], (w, h): (u32, u32)) -> String {
@@ -144,7 +130,7 @@ pub fn build_titled(clips: &[Clip], output: &Path, title: &str) -> Result<PathBu
     }
     command
         .args(["-filter_complex", &filter(&pieces, &audio, (w, h)), "-map", "[v]", "-map", "[a]"])
-        .args(encoder_args())
+        .args(crate::editor_core::h264_args(20))
         .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
     if !title.trim().is_empty() {
         command.arg("-metadata").arg(format!("title={}", title.trim()));

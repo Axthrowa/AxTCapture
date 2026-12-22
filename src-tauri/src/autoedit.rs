@@ -113,20 +113,6 @@ fn has_audio(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn encoder() -> Vec<String> {
-    let list = hidden("ffmpeg")
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .tool_output(QUICK)
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    if list.contains("h264_nvenc") {
-        ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21"].map(String::from).to_vec()
-    } else {
-        crate::ffmpeg::h264_cpu(20, "veryfast")
-    }
-}
-
 /// Şablonu uygular. Klipte olay işareti yoksa düzenlenecek bir şey olmadığından hata döner.
 pub fn render(source: &Path, output: &Path, markers: &[Marker], duration: f64, look: Template) -> Result<(), String> {
     let pieces = plan(markers, duration);
@@ -143,7 +129,7 @@ pub fn render(source: &Path, output: &Path, markers: &[Marker], duration: f64, l
         command.args(["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]);
     }
     let status = command
-        .args(encoder())
+        .args(crate::editor_core::h264_args(21))
         .args(["-movflags", "+faststart"])
         .arg(output)
         .stdin(Stdio::null())
