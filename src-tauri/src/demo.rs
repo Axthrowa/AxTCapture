@@ -354,7 +354,47 @@ pub fn own_steam_ids() -> Vec<String> {
     crate::people::own_account_ids().into_iter().map(|id| (76_561_197_960_265_728u64 + id as u64).to_string()).collect()
 }
 
+/// Demodaki kendi olayın; tür, kimlik ve başlık canlı algılamanınkiyle aynıdır.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnEvent {
+    pub second: f64,
+    pub kind: &'static str,
+    /// Olay kataloğundaki kimlik (headshot, 2k…).
+    pub sub: &'static str,
+    pub title: String,
+}
+
 impl DemoMatch {
+    /// Kendi öldürme, ölüm ve asistlerin, oluş sırasıyla. `me` bilinmiyorsa boş.
+    pub fn own_events(&self) -> Vec<OwnEvent> {
+        if self.me.is_empty() {
+            return Vec::new();
+        }
+        let place = crate::people::pretty_map(&self.map);
+        let mut streak = (0, 0);
+        let mut out = Vec::new();
+        for k in &self.kills {
+            let (kind, sub, title) = if k.victim_id == self.me {
+                ("death", "death", format!("Ölüm - {place}"))
+            } else if k.attacker_id == self.me && k.attacker_team != k.victim_team {
+                streak = if streak.0 == k.round { (k.round, streak.1 + 1) } else { (k.round, 1) };
+                if streak.1 == 5 {
+                    ("ace", "ace", format!("ACE - {place}"))
+                } else {
+                    let knife = k.weapon.contains("knife") || k.weapon.contains("bayonet");
+                    let (sub, title) = crate::telemetry::cs2_kill(streak.1, k.headshot, knife, &place);
+                    ("kill", sub, title)
+                }
+            } else if k.assister_id == self.me {
+                ("assist", "assist", format!("Asist - {place}"))
+            } else {
+                continue;
+            };
+            out.push(OwnEvent { second: k.second, kind, sub, title });
+        }
+        out
+    }
+
     /// Demodaki kendi oyuncun (Steam kimliğinden).
     pub fn me(&self, ids: &[String]) -> Option<&DemoPlayer> {
         self.players.iter().find(|p| ids.contains(&p.steam_id))

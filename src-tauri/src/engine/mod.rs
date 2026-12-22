@@ -27,6 +27,7 @@ mod relink;
 mod screen;
 mod library;
 mod matches;
+mod missed;
 mod store;
 pub(crate) mod fs_atomic;
 mod worker;
@@ -1414,7 +1415,7 @@ mod live_tests {
         };
         engine.store_match(record("m-nuke", 20, 17, 7));
         engine.store_match(record("m-baska", 3, 9, 1));
-        assert_eq!(engine.attach_demos(), 1);
+        assert_eq!(engine.attach_demos(), ["m-nuke"]);
         let matches = engine.snapshot().matches;
         let nuke = matches.iter().find(|m| m.id == "m-nuke").unwrap().demo.as_ref().expect("demo bağlanmalı");
         assert_eq!((nuke.t_score + nuke.ct_score, nuke.players.len()), (24, 10));
@@ -1422,7 +1423,7 @@ mod live_tests {
         assert_eq!((me.kills, me.deaths, me.assists), (20, 17, 7));
         assert!(matches.iter().find(|m| m.id == "m-baska").unwrap().demo.is_none());
         // İkinci tarama önbellekten gelir ve yeni bir şey bağlamaz.
-        assert_eq!(engine.attach_demos(), 0);
+        assert!(engine.attach_demos().is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -427,6 +427,25 @@ fn open_gpu_settings() {
     let _ = command.status();
 }
 
+/// Demosu yeni bağlanan maçlarda canlı algılamanın kaçırdığı anları uzun kayıttan tamamlar.
+fn complete_missed(app: &tauri::AppHandle, matches: &[String]) {
+    let engine = app.state::<Engine>();
+    let (mut clips, mut marks) = (0, 0);
+    for id in matches {
+        let (made, marked) = engine.complete_from_demo(id);
+        for clip in &made {
+            finish_clip(&engine, clip);
+            let _ = app.emit("clip-saved", clip);
+        }
+        clips += made.len();
+        marks += marked;
+    }
+    if marks > 0 {
+        let _ = app.emit("library-changed", 0);
+        let _ = app.emit("notice", format!("Maç demosundan {marks} kaçan an bulundu, {clips} klip kesildi"));
+    }
+}
+
 /// Maça demo bağla: dosya seçtirir (CS2 replays klasöründen başlar), ayrıştırır, kaydeder.
 #[tauri::command]
 async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<models::MatchRecord>, String> {
@@ -441,7 +460,9 @@ async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<m
         }
         .show()?;
         let Some(path) = picked.first() else { return Ok(None) };
-        app.state::<Engine>().import_demo(&id, std::path::Path::new(path)).map(Some)
+        let record = app.state::<Engine>().import_demo(&id, std::path::Path::new(path))?;
+        complete_missed(&app, &[id]);
+        Ok(Some(record))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -449,7 +470,13 @@ async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<m
 
 #[tauri::command]
 async fn attach_match_demos(app: tauri::AppHandle) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(app.state::<Engine>().attach_demos())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let attached = app.state::<Engine>().attach_demos();
+        complete_missed(&app, &attached);
+        Ok(attached.len())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1893,8 +1920,10 @@ pub fn run() {
                     cleanup::run(std::path::Path::new(&settings.output_dir), &settings);
                     engine.expire_shares();
                     // İndirilen CS2 demolarını maçlarla eşleştir (oyun kapalıyken; ayrıştırma önbelleklidir).
-                    if !open && engine.attach_demos() > 0 {
+                    let attached = if open { Vec::new() } else { engine.attach_demos() };
+                    if !attached.is_empty() {
                         let _ = watcher.emit("notice", "Maç demosu bulundu: tüm oyuncuların istatistikleri eklendi".to_string());
+                        complete_missed(&watcher, &attached);
                         let _ = watcher.emit("state", engine.snapshot());
                     }
                     engine.trash_expire();

@@ -508,16 +508,7 @@ impl Cs2Track {
             picked.push(("ace", "ace", format!("ACE - {place}"), format!("{map} · raunt {round}"), 30));
         } else if kills > self.kills || round_kills > self.round_kills {
             let knife = weapon.contains("knife") || weapon.contains("bayonet");
-            // Ayrıntılı olay kimliği (Medal: 2K/3K/4K, Headshot, bıçak)
-            let (sub, title) = if round_kills >= 2 {
-                (match round_kills { 2 => "2k", 3 => "3k", _ => "4k" }, format!("{round_kills}K - {place}"))
-            } else if round_hs > self.round_hs {
-                ("headshot", format!("Headshot - {place}"))
-            } else if knife {
-                ("knife", format!("Bıçak - {place}"))
-            } else {
-                ("kill", format!("Kill - {place}"))
-            };
+            let (sub, title) = cs2_kill(round_kills, round_hs > self.round_hs, knife, &place);
             picked.push(("kill", sub, title, format!("{weapon} · {map} · raunt {round}"), 20));
         }
         if assists > self.assists {
@@ -659,6 +650,19 @@ impl Cs2Track {
 
             ..Default::default()
         }
+    }
+}
+
+/// CS2 öldürmesinin ayrıntılı kimliği (Medal: 2K/3K/4K, Headshot, bıçak) ve başlığı. Demo da bunu kullanır.
+pub(crate) fn cs2_kill(round_kills: u32, headshot: bool, knife: bool, place: &str) -> (&'static str, String) {
+    if round_kills >= 2 {
+        (match round_kills { 2 => "2k", 3 => "3k", _ => "4k" }, format!("{round_kills}K - {place}"))
+    } else if headshot {
+        ("headshot", format!("Headshot - {place}"))
+    } else if knife {
+        ("knife", format!("Bıçak - {place}"))
+    } else {
+        ("kill", format!("Kill - {place}"))
     }
 }
 

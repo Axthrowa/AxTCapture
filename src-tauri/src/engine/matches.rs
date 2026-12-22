@@ -110,8 +110,8 @@ impl Engine {
 
     /// CS2 replays klasörlerindeki demoları (önbellekli) demosu olmayan CS2 maçlarıyla eşleştirir.
     /// Eşleşme: aynı harita ve demodaki kendi oyuncunun K/D sayısı maç kaydındakiyle aynı.
-    /// Dönen: eşleşen maç sayısı.
-    pub fn attach_demos(&self) -> usize {
+    /// Dönen: demosu yeni bağlanan maçların kimlikleri.
+    pub fn attach_demos(&self) -> Vec<String> {
         let waiting = self
             .matches
             .lock()
@@ -119,7 +119,7 @@ impl Engine {
             .iter()
             .any(|r| r.demo.is_none() && r.game == "Counter-Strike 2" && r.kills + r.deaths > 0);
         if !waiting {
-            return 0;
+            return Vec::new();
         }
         let cache = self.output_root().join("demos");
         let ids = crate::demo::own_steam_ids();
@@ -132,7 +132,7 @@ impl Engine {
             .collect();
         let root = self.output_root();
         let mut matches = self.matches.lock().unwrap_or_else(|e| e.into_inner());
-        let mut attached = 0;
+        let mut attached = Vec::new();
         for record in matches.iter_mut().filter(|r| r.demo.is_none() && r.game == "Counter-Strike 2" && r.kills + r.deaths > 0) {
             let found = demos.iter().find(|d| {
                 d.map == record.map
@@ -142,10 +142,10 @@ impl Engine {
                 let mut demo = demo.clone();
                 demo.me = demo.me(&ids).map(|p| p.steam_id.clone()).unwrap_or_default();
                 record.demo = Some(demo);
-                attached += 1;
+                attached.push(record.id.clone());
             }
         }
-        if attached > 0 {
+        if !attached.is_empty() {
             save_matches(&root, &matches);
         }
         attached
@@ -408,28 +408,35 @@ impl Engine {
         spans.sort_by(|x, y| x.1 .0.partial_cmp(&y.1 .0).unwrap_or(std::cmp::Ordering::Equal));
         let mut made = Vec::new();
         for (m, (a, b)) in spans {
-            let mut clip = self.trim(session.id.clone(), a, b)?;
-            let place = crate::people::pretty_map(&m.map);
-            clip.title = if place.is_empty() { format!("Maç · {}", m.game) } else { format!("Maç · {place}") };
-            clip.kind = "clip".into();
-            clip.event_type = "match".into();
-            clip.detail = format!("Uzun kayıttan · {}/{}/{}", m.kills, m.deaths, m.assists);
-            clip.game = m.game.clone();
-            clip.map = m.map.clone();
-            clip.markers = session
-                .bookmarks
-                .iter()
-                .filter(|bm| bm.seconds >= a && bm.seconds <= b)
-                .map(|bm| Marker { seconds: bm.seconds - a, kind: marker_kind(&bm.kind), label: bm.label.clone() })
-                .collect();
-            let mut list = self.clips.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(stored) = list.iter_mut().find(|c| c.id == clip.id) {
-                *stored = clip.clone();
-            }
-            save_clips(&self.output_root(), &list);
-            made.push(clip);
+            made.push(self.cut(&session, a, b, |clip| {
+                let place = crate::people::pretty_map(&m.map);
+                clip.title = if place.is_empty() { format!("Maç · {}", m.game) } else { format!("Maç · {place}") };
+                clip.event_type = "match".into();
+                clip.detail = format!("Uzun kayıttan · {}/{}/{}", m.kills, m.deaths, m.assists);
+                clip.game = m.game.clone();
+                clip.map = m.map.clone();
+                clip.markers = session
+                    .bookmarks
+                    .iter()
+                    .filter(|bm| bm.seconds >= a && bm.seconds <= b)
+                    .map(|bm| Marker { seconds: bm.seconds - a, kind: marker_kind(&bm.kind), label: bm.label.clone() })
+                    .collect();
+            })?);
         }
         Ok(made)
+    }
+
+    /// Uzun kayıttan bir aralığı ayrı klip yapar; kayıt yerinde kalır.
+    pub(super) fn cut(&self, source: &Clip, start: f64, end: f64, describe: impl FnOnce(&mut Clip)) -> Result<Clip, String> {
+        let mut clip = self.trim(source.id.clone(), start, end)?;
+        clip.kind = "clip".into();
+        describe(&mut clip);
+        let mut list = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stored) = list.iter_mut().find(|c| c.id == clip.id) {
+            *stored = clip.clone();
+        }
+        save_clips(&self.output_root(), &list);
+        Ok(clip)
     }
 
     pub(super) fn store_match(&self, record: MatchRecord) {
