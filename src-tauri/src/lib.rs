@@ -1084,7 +1084,13 @@ fn install_game_hooks(state: State<Engine>) -> Result<Vec<String>, String> {
 /// Auto Clipping: oyun ve olay kataloğu (ayarlar ekranı).
 #[tauri::command]
 fn auto_clip_catalog() -> serde_json::Value {
-    auto_events::catalog_json()
+    auto_events::catalog_json(&games::list().into_iter().map(|g| g.name).collect::<Vec<_>>())
+}
+
+/// Tanınan oyunların süreçleri, adları ve türleri.
+#[tauri::command]
+fn list_games() -> Vec<games::ListedGame> {
+    games::list()
 }
 
 /// Son gelen otomatik olaylar (canlı gösterge).
@@ -1096,7 +1102,7 @@ fn auto_clip_events(state: State<Engine>) -> serde_json::Value {
 /// "Test olayı gönder": seçili oyun ve olay için otomatik klip hattını uçtan uca dener.
 #[tauri::command]
 fn auto_clip_test(game: String, event: String) -> Result<(), String> {
-    let def = auto_events::event(&game, &event).copied().or_else(|| auto_events::GENERIC.iter().find(|e| e.id == event).copied());
+    let def = auto_events::event(&game, &event).or_else(|| auto_events::GENERIC.iter().find(|e| e.id == event)).copied();
     let def = def.ok_or("Bilinmeyen olay.")?;
     telemetry::report(telemetry::GameEvent {
         subkind: event.clone(),
@@ -1588,6 +1594,7 @@ pub fn run() {
         export_edit,
         install_game_hooks,
         auto_clip_catalog,
+        list_games,
         auto_clip_events,
         auto_clip_test,
         list_monitors,

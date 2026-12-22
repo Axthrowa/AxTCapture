@@ -56,7 +56,6 @@ export function RegionPicker({ src, region, onChange, children }) {
 export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   const triggers = Array.isArray(opt.screenTriggers) ? opt.screenTriggers : [];
   const [shots, setShots] = useState([]);
-  const [games, setGames] = useState([]);
   const [clips, setClips] = useState([]);
   const [lesson, setLesson] = useState(null); // klipten öğretme sihirbazı: { game, region, event, label }
   const [draft, setDraft] = useState(null); // { shot, region, game, event, label, threshold }
@@ -64,22 +63,25 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   const [message, setMessage] = useState('');
   const [testing, setTesting] = useState({}); // id -> sonuç metni
   const box = useRef(null);
-  const [catalog, setCatalog] = useState([]);
+  const [catalog, setCatalog] = useState({ games: [], generic: [] });
+  const games = catalog.games.map((g) => g.game);
 
   // Auto Clipping kataloğu: seçili oyunun olayları (ör. VALORANT → Ace, bıçak öldürme)
   useEffect(() => {
-    call('auto_clip_catalog').then((c) => setCatalog(c?.games || [])).catch(() => {});
+    call('auto_clip_catalog').then(setCatalog).catch(() => {});
   }, []);
   const choicesFor = (game) => {
-    const g = catalog.find((x) => x.game.toLowerCase() === String(game || '').toLowerCase());
-    return g ? g.events.map((e) => [e.id, e.label, e.kind]) : EVENT_CHOICES.map((k) => [k, EVENT_LABELS[k] || k]);
+    const g = catalog.games.find((x) => x.game.toLowerCase() === String(game || '').toLowerCase());
+    // Ses vurgusu ekrandan öğretilmez.
+    const own = (g?.events || catalog.generic).filter((e) => e.kind !== 'highlight').map((e) => [e.id, e.label, e.kind]);
+    if (g && g.source !== 'generic') return own;
+    return [...own, ...EVENT_CHOICES.filter((k) => !own.some(([id]) => id === k)).map((k) => [k, EVENT_LABELS[k] || k, k])];
   };
   const labelFor = (game, id) => choicesFor(game).find(([k]) => k === id)?.[1] || EVENT_LABELS[id] || id;
 
   useEffect(() => {
     fetch('/api/screenshots').then((r) => r.json()).then((list) => setShots(Array.isArray(list) ? list : [])).catch(() => {});
     fetch('/api/clips').then((r) => r.json()).then((list) => setClips((Array.isArray(list) ? list : []).filter((c) => c.path && c.game && !c.missing && c.kind !== 'screenshot'))).catch(() => {});
-    fetch('/api/games/supported').then((r) => r.json()).then((d) => setGames([...new Set((d.games || []).map((g) => g.name))])).catch(() => {});
   }, []);
 
   // "Öğret" düğmesi (Rekabetçi oyunlar): oyun ve önerilen bölgeyle taslak aç.

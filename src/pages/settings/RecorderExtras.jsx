@@ -72,17 +72,6 @@ export const EVENT_LABELS = {
   highlight: 'Ses vurgusu (bağırma / ani ses)',
 };
 
-export function eventsFor(game) {
-  const g = String(game || '').toLowerCase();
-  if (g.includes('counter-strike')) return ['kill', 'death', 'assist', 'ace', 'highlight'];
-  if (g.includes('league of legends')) return ['kill', 'death', 'assist', 'ace', 'objective', 'highlight'];
-  if (g.includes('dota')) return ['kill', 'death', 'assist', 'ace', 'highlight'];
-  if (g.includes('rocket league')) return ['goal', 'assist', 'save', 'demolish', 'highlight'];
-  if (g.includes('pubg') || g.includes('battlegrounds')) return ['kill', 'knock', 'death', 'down', 'win', 'highlight'];
-  if (g.includes('battlefield')) return ['kill', 'headshot', 'highlight'];
-  return ['kill', 'death', 'ace', 'highlight'];
-}
-
 const MODES = [['', 'Varsayılan'], ['clips', 'Anlık tekrar (klip)'], ['session', 'Uzun kayıt (oyun açıkken)'], ['off', 'Bu oyunu kaydetme']];
 const LENGTHS = [[0, 'Varsayılan'], [15, '15 sn'], [30, '30 sn'], [60, '1 dk'], [120, '2 dk'], [300, '5 dk'], [600, '10 dk']];
 const RESOLUTIONS = [['', 'Varsayılan'], ['640x360', '360p'], ['1280x720', '720p'], ['1920x1080', '1080p'], ['2560x1440', '1440p'], ['3840x2160', '2160p']];
@@ -97,25 +86,17 @@ const fromTri = (v) => (v === 'on' ? true : v === 'off' ? false : null);
 
 export function GameProfilesPanel({ opt, setOpt }) {
   const profiles = Array.isArray(opt.gameProfiles) ? opt.gameProfiles : [];
-  const [games, setGames] = useState([]);
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
   const [custom, setCustom] = useState('');
-  const [catalogGames, setCatalogGames] = useState([]);
+  const [catalog, setCatalog] = useState({ games: [], generic: [] });
   useEffect(() => {
-    call('auto_clip_catalog').then((c) => setCatalogGames((c?.games || []).map((g) => g.game))).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    fetch('/api/games/supported')
-      .then((r) => r.json())
-      .then((data) => setGames([...new Set((data.games || []).map((g) => g.name))]))
-      .catch(() => {});
+    call('auto_clip_catalog').then(setCatalog).catch(() => {});
   }, []);
 
   const all = useMemo(
-    () => [...new Set([...profiles.map((p) => p.game), ...games])].sort((a, b) => a.localeCompare(b, 'tr')),
-    [games, profiles]
+    () => [...new Set([...profiles.map((p) => p.game), ...catalog.games.map((g) => g.game)])].sort((a, b) => a.localeCompare(b, 'tr')),
+    [catalog, profiles]
   );
   const shown = all.filter((g) => g.toLowerCase().includes(query.toLowerCase()));
   const current = selected || shown[0] || '';
@@ -144,12 +125,14 @@ export function GameProfilesPanel({ opt, setOpt }) {
     mutedGames: (opt.mutedGames || []).filter((g) => g !== current),
   });
 
-  const events = eventsFor(current);
-  const inCatalog = catalogGames.some((g) => g.toLowerCase() === String(current).toLowerCase());
+  // Listede olmayan, adı elle yazılmış oyun
+  const events = catalog.generic;
+  const inCatalog = catalog.games.some((g) => g.game.toLowerCase() === String(current).toLowerCase());
   const chosen = profile.events?.length ? profile.events : null;
-  const isOn = (kind) => (chosen ? chosen.includes(kind) : true);
+  const defaults = events.filter((e) => e.defaultOn || (opt.screenTriggers || []).some((t) => t.enabled !== false && t.event === e.id && t.game?.toLowerCase() === current.toLowerCase())).map((e) => e.id);
+  const isOn = (kind) => (chosen || defaults).includes(kind);
   const toggleEvent = (kind, on) => {
-    const base = chosen || events;
+    const base = chosen || defaults;
     const next = on ? [...new Set([...base, kind])] : base.filter((k) => k !== kind);
     save({ events: next.length ? next : ['__none__'] });
   };
@@ -258,9 +241,9 @@ export function GameProfilesPanel({ opt, setOpt }) {
               {!muted && inCatalog && (
                 <p className="max-w-[260px] text-right text-[11px] text-slate-400">Bu oyunun olayları (2K, 3K, Headshot…) ve olay başına süreler: <b className="text-slate-300">Otomatik klip</b> sayfasında.</p>
               )}
-              {!muted && !inCatalog && events.map((kind) => (
+              {!muted && !inCatalog && events.map(({ id: kind, label }) => (
                 <label key={kind} className="flex items-center justify-end gap-2 text-xs text-slate-300">
-                  {EVENT_LABELS[kind]}
+                  {label}
                   <Toggle checked={isOn(kind)} onChange={(on) => toggleEvent(kind, on)} />
                 </label>
               ))}
