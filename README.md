@@ -45,7 +45,16 @@ npm run desktop
 
 Yayın derlemesi: `npm run package` (`src-tauri/target/release/bundle/nsis/` altında kurulum dosyası çıkar).
 
-İmzalı sürüm ve otomatik güncelleme dosyaları:
+Sürüm tek komutla değişir; `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` ve `tauri.conf.json` birlikte güncellenir:
+
+```powershell
+node scripts/set-version.mjs 2.8.0
+node scripts/set-version.mjs --check
+```
+
+Sürüm yayınlama (GitHub Actions): sürümü değiştirip birleştir, sonra `git tag v2.8.0` ve `git push origin v2.8.0`. `release.yml` etiketle dosyalardaki sürümü karşılaştırır, imzalı kurulumu, `.sig`, taşınabilir exe ve `latest.json`'ı üretip GitHub Release'e yükler. Notlar `docs/SURUM_x.y.z.md`, yoksa `docs/SURUM_x.y.0.md`'den gelir. Depoda `TAURI_SIGNING_PRIVATE_KEY` (anahtar dosyasının içeriği) ve `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` gizli değişkenleri tanımlı olmalı.
+
+Yerelde imzalı sürüm ve otomatik güncelleme dosyaları:
 
 ```powershell
 powershell -File scripts\release.ps1 -BaseUrl "https://<dosyaların yükleneceği adres>" -Notes "Yenilikler"
