@@ -37,7 +37,8 @@ function VoiceCommandRow({ opt, setOpt }) {
           />
           <Toggle checked={!!opt.voiceCommand} disabled={whisper && !whisper.available} onChange={(voiceCommand) => setOpt({ voiceCommand })} />
         </div>
-        {whisper && !whisper.available && (
+        {whisper?.blocked && <p className="max-w-[240px] text-right text-[11px] text-gray-400">{whisper.blocked}</p>}
+        {whisper && !whisper.available && !whisper.blocked && (
           <button onClick={install} disabled={!!busy} className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-on-brand disabled:opacity-50">
             Whisper'ı kur
           </button>

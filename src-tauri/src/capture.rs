@@ -740,10 +740,11 @@ impl Pipeline {
         if std::env::var_os("AXT_DEBUG").is_some() {
             eprintln!("[axt] {:?}", command);
         }
-        let mut child = command.spawn().map_err(|e| format!("ffmpeg başlatılamadı (PATH'te mi?): {e}"))?;
+        let mut child = command.spawn().map_err(|e| format!("ffmpeg başlatılamadı: {e}"))?;
         raise_priority(&child);
         crate::tool::bind_to_app(&child);
         let stdin = child.stdin.take();
+        let ffmpeg_pid = child.id();
 
         let stop = Arc::new(AtomicBool::new(false));
         let mut audio = Vec::new();
@@ -765,7 +766,7 @@ impl Pipeline {
                 "Oyun" | "Sistem" if highlights => Some(PeakMeter::new(false, &target.game, 0.0)),
                 _ => None,
             };
-            audio.push(std::thread::spawn(move || audio_thread(source, listener, flag, meter, clock)));
+            audio.push(std::thread::spawn(move || audio_thread(source, listener, flag, meter, clock, ffmpeg_pid)));
         }
         let overlay = crate::audio_mix::start_overlay(user, target.hwnd);
 
@@ -988,8 +989,8 @@ impl Timeline {
     }
 }
 
-fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool>, mut meter: Option<PeakMeter>, clock: AudioClock) {
-    let Some(stream) = accept(&listener, &stop) else { return };
+fn audio_thread(source: AudioSource, listener: TcpListener, stop: Arc<AtomicBool>, mut meter: Option<PeakMeter>, clock: AudioClock, ffmpeg_pid: u32) {
+    let Some(stream) = accept(&listener, &stop, ffmpeg_pid) else { return };
     let _ = stream.set_nodelay(true);
     let sink = Sink::new(stream);
     let mut line = Timeline { clock, written: 0 };
@@ -1051,11 +1052,13 @@ fn discord_loop(mut pid: u32, sink: &Sink, stop: &AtomicBool, line: &mut Timelin
     }
 }
 
-fn accept(listener: &TcpListener, stop: &AtomicBool) -> Option<TcpStream> {
+/// Kaydı yapan ffmpeg'in bağlantısını bekler. Porta önce bağlanan başka bir program sesi alamaz.
+fn accept(listener: &TcpListener, stop: &AtomicBool, ffmpeg_pid: u32) -> Option<TcpStream> {
     let _ = listener.set_nonblocking(true);
     let deadline = Instant::now() + Duration::from_secs(20);
     while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
         match listener.accept() {
+            Ok((stream, _)) if !crate::tool::is_our_connection(&stream, ffmpeg_pid) => drop(stream),
             Ok((stream, _)) => {
                 let _ = stream.set_nonblocking(false);
                 return Some(stream);
@@ -1648,7 +1651,7 @@ mod probe_tests {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let worker = std::thread::spawn(move || audio_thread(source, listener, flag, None, AudioClock::now()));
+        let worker = std::thread::spawn(move || audio_thread(source, listener, flag, None, AudioClock::now(), std::process::id()));
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         client.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let started = Instant::now();
@@ -1665,6 +1668,46 @@ mod probe_tests {
         drop(client);
         worker.join().unwrap();
         println!("{kind}: {:.2} s of audio in 3 s", total as f64 / (RATE as f64 * FRAME_BYTES as f64));
+    }
+}
+
+#[cfg(test)]
+mod audio_bridge_tests {
+    use super::*;
+
+    /// Ses soketine önce başka bir program bağlanırsa kapatılır; ses yalnızca kaydı yapan ffmpeg'e gider.
+    /// `cmd /c`: kullanıcının kendi FFmpeg'i asıl programı başlatan bir aracı (Chocolatey, Scoop) olabilir.
+    #[test]
+    fn audio_goes_only_to_our_ffmpeg() {
+        for through_shim in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let intruder = TcpStream::connect(address).unwrap();
+            let mut command = if through_shim { hidden("cmd") } else { hidden("ffmpeg") };
+            if through_shim {
+                command.arg("/c").arg(crate::ffmpeg::program("ffmpeg"));
+            }
+            command.args(["-v", "quiet", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i"]).arg(format!("tcp://{address}"));
+            let mut child = command.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+            crate::tool::bind_to_app(&child);
+            let stream = accept(&listener, &AtomicBool::new(false), child.id()).expect("ffmpeg bağlanmalı");
+            let peer = stream.peer_addr().unwrap();
+            drop(stream);
+            let _ = child.kill();
+            let _ = child.wait();
+            assert_ne!(peer, intruder.local_addr().unwrap(), "aracı: {through_shim}");
+        }
+    }
+
+    /// Kendi bağlantımız hiç yanlışlıkla reddedilmez (reddedilirse kayıt sessiz kalır).
+    #[test]
+    fn own_connection_is_always_accepted() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        for _ in 0..200 {
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let stream = accept(&listener, &AtomicBool::new(false), std::process::id()).unwrap();
+            assert_eq!(stream.peer_addr().unwrap(), client.local_addr().unwrap());
+        }
     }
 }
 

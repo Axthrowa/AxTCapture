@@ -288,7 +288,7 @@ function PacksTab({ ctx }) {
   if (!isDesktop()) return <Empty>Paketler masaüstü uygulamasında çalışır.</Empty>;
   return (
     <div className="space-y-3">
-      <div className="text-[10px] text-white/45 leading-relaxed">Paket listesi (<code>packs.json</code>) adresini gir. Her pakette lisans ve yazar bilgisi bulunur; indirilen paketler çevrimdışı da çalışır.</div>
+      <div className="text-[10px] text-white/45 leading-relaxed">Paket listesi (<code>packs.json</code>) adresini gir. Her pakette lisans ve yazar bilgisi bulunur, her dosyanın sha256 özeti olmalı; indirilen paketler çevrimdışı da çalışır.</div>
       <div className="flex gap-1.5">
         <input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="https://…/packs.json"
           className="flex-1 min-w-0 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none" />

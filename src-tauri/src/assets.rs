@@ -1,7 +1,7 @@
 //! FAZ C1 · Varlık paketleri ve çevrimiçi varlık arama (GIPHY, Pixabay).
 //!
 //! - Paket manifesti (`packs.json`) ayarlanabilir bir adresten okunur; her paket dosya listesi +
-//!   isteğe bağlı sha256 ile indirilir ve `<editör kökü>/assets/<paket>/` altına yazılır.
+//!   zorunlu sha256 ile indirilir ve `<editör kökü>/assets/<paket>/` altına yazılır.
 //! - GIPHY (GIF / sticker) ve Pixabay (yeşil ekran videoları) aramaları burada yapılır; sonuçlar
 //!   tek bir biçime (`RemoteAsset`) çevrilir. Seçilen dosya yerele indirilir ki proje taşınabilir kalsın.
 //! - Hiçbir varlık uygulamaya gömülmez; lisans/atıf bilgisi her dosyanın yanında saklanır.
@@ -107,6 +107,14 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
         h.update(&buf[..n]);
     }
     Ok(hex::encode(h.finalize()))
+}
+
+/// Paket listesi herhangi bir adresten gelebilir: her dosyanın sha256 özeti verilmiş olmalı.
+fn require_hashes(pack: &Pack) -> Result<(), String> {
+    match pack.files.iter().find(|f| f.sha256.len() != 64 || !f.sha256.bytes().all(|b| b.is_ascii_hexdigit())) {
+        Some(f) => Err(format!("Paket indirilmedi: \"{}\" için sha256 özeti yok ya da geçersiz.", f.name)),
+        None => Ok(()),
+    }
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {
@@ -450,11 +458,12 @@ pub async fn assets_install(app: AppHandle, pack: Pack) -> Result<String, String
         if pack.id.trim().is_empty() || pack.files.is_empty() {
             return Err("Paket boş ya da kimliği yok.".into());
         }
+        require_hashes(&pack)?;
         let dir = assets_root(&app).join("packs").join(safe_name(&pack.id));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         for (i, f) in pack.files.iter().enumerate() {
             let target = dir.join(safe_name(&f.name));
-            if target.exists() && (f.sha256.is_empty() || sha256_file(&target).map(|h| h.eq_ignore_ascii_case(&f.sha256)).unwrap_or(false)) {
+            if target.exists() && sha256_file(&target).is_ok_and(|h| h.eq_ignore_ascii_case(&f.sha256)) {
                 continue;
             }
             let label = format!("{} ({}/{})", pack.name, i + 1, pack.files.len());
@@ -626,6 +635,15 @@ mod tests {
         assert!(file.exists());
         assert!(verify_sha256(&file, &"0".repeat(64), "x").is_err());
         assert!(!file.exists(), "doğrulanmayan dosya diskte kalmamalı");
+    }
+
+    #[test]
+    fn pack_without_a_full_hash_is_refused() {
+        let pack = |hash: &str| Pack { files: vec![PackFile { name: "boom.mp4".into(), sha256: hash.into(), ..Default::default() }], ..Default::default() };
+        assert!(require_hashes(&pack(&"aB".repeat(32))).is_ok());
+        for bad in ["", "abc", &"zz".repeat(32)] {
+            assert!(require_hashes(&pack(bad)).unwrap_err().contains("boom.mp4"), "{bad}");
+        }
     }
 
     #[test]

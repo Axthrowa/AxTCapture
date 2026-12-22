@@ -5,6 +5,7 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 use windows::Win32::Foundation::HANDLE;
+use windows::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL};
 use windows::Win32::System::JobObjects::*;
 
 /// Bilgi okuma, tek kare, kodlayıcı denemesi: bundan uzun süren süreç takılmıştır.
@@ -86,6 +87,52 @@ pub fn bind_to_app(child: &Child) {
         unsafe {
             let _ = AssignProcessToJobObject(job, HANDLE(child.as_raw_handle() as _));
         }
+    }
+}
+
+/// Bu bilgisayardaki TCP bağlantısının öteki ucu `child` ya da onun açtığı bir süreç mi?
+/// Windows bağlantı listesini vermezse true: ses kaydı bu denetim yüzünden kesilmemeli.
+pub fn is_our_connection(stream: &std::net::TcpStream, child: u32) -> bool {
+    let (Ok(peer), Ok(local)) = (stream.peer_addr(), stream.local_addr()) else { return false };
+    let Some(rows) = tcp_rows() else { return true };
+    let port = |raw: u32| u16::from_be(raw as u16);
+    rows.iter()
+        .find(|r| port(r.dwLocalPort) == peer.port() && port(r.dwRemotePort) == local.port())
+        .is_some_and(|r| r.dwOwningPid == child || in_app_job(r.dwOwningPid))
+}
+
+fn tcp_rows() -> Option<Vec<MIB_TCPROW_OWNER_PID>> {
+    const AF_INET: u32 = 2;
+    const ROW: usize = std::mem::size_of::<MIB_TCPROW_OWNER_PID>() / 4;
+    let mut bytes = 0u32;
+    // Liste iki çağrı arasında büyüyebilir; yer payı bırakılıp yeniden denenir.
+    for _ in 0..5 {
+        let mut table = vec![0u32; bytes as usize / 4 + 64 * ROW];
+        bytes = (table.len() * 4) as u32;
+        let code = unsafe { GetExtendedTcpTable(Some(table.as_mut_ptr() as _), &mut bytes, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) };
+        if code == 0 {
+            let row = |r: &[u32]| MIB_TCPROW_OWNER_PID {
+                dwState: r[0], dwLocalAddr: r[1], dwLocalPort: r[2], dwRemoteAddr: r[3], dwRemotePort: r[4], dwOwningPid: r[5],
+            };
+            return Some(table[1..].chunks_exact(ROW).take(table[0] as usize).map(row).collect());
+        }
+    }
+    None
+}
+
+fn in_app_job(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let job = app_job();
+    if job.is_invalid() {
+        return false;
+    }
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut inside = windows::core::BOOL(0);
+        let ok = IsProcessInJob(process, Some(job), &mut inside).is_ok();
+        let _ = CloseHandle(process);
+        ok && inside.as_bool()
     }
 }
 

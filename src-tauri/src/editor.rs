@@ -486,13 +486,25 @@ pub async fn editor_library_save(app: AppHandle, data: String) -> Result<(), Str
 // ---------------------------------------------------------------------------
 
 fn whisper_dirs(app: &AppHandle) -> Vec<PathBuf> {
-    let mut dirs = vec![root(app).join("whisper")];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            dirs.push(d.join("whisper"));
-        }
+    let exe = std::env::current_exe().ok();
+    whisper_dirs_in(&root(app), exe.as_deref().and_then(Path::parent), crate::elevate::is_elevated())
+}
+
+/// Yönetici yetkisiyle veri klasöründeki whisper çalıştırılmaz: oraya yönetici olmayan programlar da yazabilir.
+fn whisper_dirs_in(data: &Path, app_dir: Option<&Path>, elevated: bool) -> Vec<PathBuf> {
+    Some(data).filter(|_| !elevated).into_iter().chain(app_dir).map(|d| d.join("whisper")).collect()
+}
+
+#[cfg(test)]
+mod whisper_tests {
+    use super::*;
+
+    #[test]
+    fn elevated_app_ignores_whisper_in_the_data_folder() {
+        let (data, app) = (Path::new(r"C:\veri"), Path::new(r"C:\uygulama"));
+        assert_eq!(whisper_dirs_in(data, Some(app), false), [data.join("whisper"), app.join("whisper")]);
+        assert_eq!(whisper_dirs_in(data, Some(app), true), [app.join("whisper")]);
     }
-    dirs
 }
 
 fn whisper_find(app: &AppHandle) -> (Option<PathBuf>, Option<PathBuf>) {
@@ -533,6 +545,13 @@ fn whisper_models(app: &AppHandle) -> Vec<String> {
     out
 }
 
+const WHISPER_ELEVATED: &str = "Uygulama yönetici olarak çalışırken Whisper güvenlik için kapalıdır. Kullanmak için uygulamayı yönetici olmadan aç.";
+
+/// Whisper yok sayılıyor mu (yönetici yetkisi ve uygulamanın yanında whisper yok).
+fn whisper_blocked(app: &AppHandle) -> bool {
+    crate::elevate::is_elevated() && whisper_find(app).0.is_none()
+}
+
 /// Kurulu whisper programı ve modeli (sesli komut için).
 pub(crate) fn whisper_paths() -> Option<(PathBuf, PathBuf)> {
     let app = crate::host()?;
@@ -547,6 +566,7 @@ pub async fn editor_whisper_status(app: AppHandle) -> Result<serde_json::Value, 
     let (exe, model) = whisper_find(&app);
     Ok(serde_json::json!({
         "available": exe.is_some() && model.is_some(),
+        "blocked": if whisper_blocked(&app) { WHISPER_ELEVATED } else { "" },
         "exe": exe.map(|p| p.to_string_lossy().to_string()),
         "model": model.map(|p| p.to_string_lossy().to_string()),
         "models": whisper_models(&app),
@@ -607,6 +627,9 @@ fn download(app: &AppHandle, url: &str, sha: &str, target: &Path, from: f64, to:
 
 #[tauri::command]
 pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(), String> {
+    if whisper_blocked(&app) {
+        return Err(WHISPER_ELEVATED.into());
+    }
     let dir = root(&app).join("whisper");
     let model = if matches!(model.as_str(), "tiny" | "base" | "small" | "medium") { model } else { "base".to_string() };
     let app2 = app.clone();
@@ -662,6 +685,9 @@ pub struct TranscribeArgs {
 
 #[tauri::command]
 pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<Vec<Segment>, String> {
+    if whisper_blocked(&app) {
+        return Err(WHISPER_ELEVATED.into());
+    }
     let (exe, model) = whisper_find_model(&app, &args.model);
     let exe = exe.ok_or("Whisper kurulu değil.")?;
     let model = model.ok_or("Whisper modeli bulunamadı.")?;
