@@ -19,18 +19,10 @@ pub fn mic_test() -> Result<(), String> {
     if !path.exists() {
         return Err("Mikrofon kaydı oluşmadı.".into());
     }
-    let script = format!("(New-Object System.Media.SoundPlayer '{}').PlaySync()", path.display());
-    let mut command = std::process::Command::new("powershell");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let status = command.args(["-NoProfile", "-Command", &script]).status().map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("Mikrofon testi çalınamadı.".into());
-    }
-    Ok(())
+    let played = crate::win::play_wav(&path);
+    // Mikrofon kaydı diskte kalmasın.
+    let _ = std::fs::remove_file(&path);
+    if played { Ok(()) } else { Err("Mikrofon testi çalınamadı.".into()) }
 }
 
 pub(crate) fn discord_pid() -> u32 {

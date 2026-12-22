@@ -500,16 +500,6 @@ pub fn take_pending() -> Vec<String> {
     PENDING.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
 }
 
-/// Dosyayı Windows panosuna kopyalar (Discord'a / Gezgin'e yapıştırılabilir).
-pub fn copy_file_to_clipboard(path: &str) -> Result<(), String> {
-    let escaped = path.replace('\'', "''");
-    let status = crate::capture::hidden("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &format!("Set-Clipboard -LiteralPath '{escaped}'")])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if status.success() { Ok(()) } else { Err("Panoya kopyalanamadı.".into()) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

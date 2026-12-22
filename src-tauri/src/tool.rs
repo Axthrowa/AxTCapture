@@ -160,12 +160,14 @@ mod tests {
 
     #[test]
     fn output_keeps_both_streams_and_exit_code() {
+        use std::os::windows::process::CommandExt;
         // İki akış da boru arabelleğinden (64 KB) büyük: biri okunmazsa süreç takılır.
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-Command", "[Console]::Out.Write('a'*200000); [Console]::Error.Write('b'*200000); exit 3"])
+        let out = Command::new("cmd")
+            .raw_arg(format!("/c (for /l %i in (1,1,1000) do @(echo {0}& echo {0}1>&2)) & exit 3", "a".repeat(200)))
             .tool_output(QUICK)
             .unwrap();
-        assert_eq!((out.stdout.len(), out.stderr.len(), out.status.code()), (200_000, 200_000, Some(3)));
+        assert_eq!(out.status.code(), Some(3));
+        assert!(out.stdout.len() >= 200_000 && out.stderr.len() >= 200_000, "{} {}", out.stdout.len(), out.stderr.len());
         assert!(Command::new("axt-olmayan-program").tool_status(QUICK).is_err());
     }
 

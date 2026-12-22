@@ -42,6 +42,7 @@ mod teach;
 mod tool;
 mod toast;
 mod voice;
+mod win;
 mod warthunder;
 mod minecraft;
 mod youtube;
@@ -49,6 +50,7 @@ mod youtube;
 use std::sync::OnceLock;
 
 use engine::Engine;
+use win::{Dialog, Pick};
 use models::{AppSnapshot, Clip, UserSettings, WindowInfo};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -429,27 +431,17 @@ fn open_gpu_settings() {
 #[tauri::command]
 async fn import_match_demo(app: tauri::AppHandle, id: String) -> Result<Option<models::MatchRecord>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let start = demo::replay_dirs().into_iter().next().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
-        let script = format!(
-            r#"
-            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-            Add-Type -AssemblyName System.Windows.Forms
-            $f = New-Object System.Windows.Forms.OpenFileDialog
-            $f.Title = 'AxT Capture - Maç demosunu seç'
-            $f.Filter = 'CS2 demo (*.dem)|*.dem'
-            $f.InitialDirectory = '{}'
-            if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($f.FileName) }}
-            "#,
-            start.replace('\'', "")
-        );
-        let mut command = capture::hidden("powershell");
-        command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
-        let output = command.output().map_err(|e| e.to_string())?;
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if path.is_empty() {
-            return Ok(None);
+        let start = demo::replay_dirs().into_iter().next();
+        let picked = Dialog {
+            pick: Pick::File,
+            title: "AxT Capture - Maç demosunu seç",
+            filters: &[("CS2 demo (*.dem)", "*.dem")],
+            name: "",
+            folder: start.as_deref(),
         }
-        app.state::<Engine>().import_demo(&id, std::path::Path::new(&path)).map(Some)
+        .show()?;
+        let Some(path) = picked.first() else { return Ok(None) };
+        app.state::<Engine>().import_demo(&id, std::path::Path::new(path)).map(Some)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -466,26 +458,11 @@ async fn pick_folder() -> Result<Option<String>, String> {
 }
 
 fn pick_folder_blocking() -> Result<Option<String>, String> {
-    let script = r#"
-        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-        Add-Type -AssemblyName System.Windows.Forms
-        $f = New-Object System.Windows.Forms.FolderBrowserDialog
-        $f.Description = 'AxT Capture - Kayit Klasorunu Secin'
-        $f.ShowNewFolderButton = $true
-        if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            [Console]::Out.Write($f.SelectedPath)
-        }
-    "#;
-    let mut command = capture::hidden("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    let output = command.output().map_err(|e| e.to_string())?;
-    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if path.is_empty() {
-        Ok(None)
-    } else {
-        asset_scope::allow_tree(&path);
-        Ok(Some(path))
+    let picked = Dialog { pick: Pick::Folder, title: "AxT Capture - Klasör seç", filters: &[], name: "", folder: None }.show()?;
+    if let Some(path) = picked.first() {
+        asset_scope::allow_tree(path);
     }
+    Ok(picked.into_iter().next())
 }
 
 #[tauri::command]
@@ -596,7 +573,7 @@ async fn export_clips(app: tauri::AppHandle, ids: Vec<String>, folder: String) -
 
 #[tauri::command]
 async fn list_gpus() -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(capture::list_gpus).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(win::nvidia_cards).await.unwrap_or_default()
 }
 
 #[tauri::command]
@@ -772,7 +749,7 @@ async fn refresh_share_link(app: tauri::AppHandle, id: String) -> Result<Clip, S
 #[tauri::command]
 async fn copy_clip_file(path: String) -> Result<(), String> {
     asset_scope::ensure_in_roots(&path)?;
-    tauri::async_runtime::spawn_blocking(move || cloud::copy_file_to_clipboard(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || win::copy_file(&path)).await.map_err(|e| e.to_string())?
 }
 
 /// Gizli anahtar kaydı: paylaşım (S3/HTTP), Discord webhook, NIM ve Steam anahtarı. Boş değer siler.
@@ -828,33 +805,18 @@ async fn trash_purge(app: tauri::AppHandle, ids: Vec<String>) -> Result<u64, Str
     tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().trash_purge(&ids)).await.map_err(|e| e.to_string())
 }
 
-/// Windows dosya iletişim kutusu (PowerShell, STA). `save`: kaydet, değilse aç. İptalde None.
-fn file_dialog(save: bool, title: &str, filter: &str, default_name: &str) -> Option<String> {
-    let kind = if save { "SaveFileDialog" } else { "OpenFileDialog" };
-    let script = format!(
-        r#"
-        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-        Add-Type -AssemblyName System.Windows.Forms
-        $d = New-Object System.Windows.Forms.{kind}
-        $d.Filter = '{filter}'
-        $d.Title = '{title}'
-        {name}
-        if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($d.FileName) }}
-        "#,
-        name = if default_name.is_empty() { String::new() } else { format!("$d.FileName = '{}'", default_name.replace('\'', "''")) },
-    );
-    let mut command = capture::hidden("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
-    let out = command.output().ok()?;
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!path.is_empty()).then_some(path)
+/// Yedek dosyası seçtirir; iptalde None.
+fn backup_file(pick: Pick, title: &str, name: &str) -> Result<Option<String>, String> {
+    let filters = [("AxT yedeği", "*.axtbackup"), ("Tüm dosyalar", "*.*")];
+    let filters = if pick == Pick::Save { &filters[..1] } else { &filters[..] };
+    Ok(Dialog { pick, title, filters, name, folder: None }.show()?.into_iter().next())
 }
 
 #[tauri::command]
 async fn backup_create(app: tauri::AppHandle, projects: bool) -> Result<Option<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let name = format!("AxT-yedek-{}.axtbackup", chrono::Local::now().format("%Y%m%d-%H%M"));
-        let Some(path) = file_dialog(true, "AxT Capture - Yedeği kaydet", "AxT yedeği|*.axtbackup", &name) else { return Ok(None) };
+        let Some(path) = backup_file(Pick::Save, "AxT Capture - Yedeği kaydet", &name)? else { return Ok(None) };
         app.state::<Engine>().backup_write(std::path::Path::new(&path), projects).map(Some)
     })
     .await
@@ -865,7 +827,7 @@ async fn backup_create(app: tauri::AppHandle, projects: bool) -> Result<Option<s
 async fn backup_restore(app: tauri::AppHandle, with_settings: bool) -> Result<Option<serde_json::Value>, String> {
     let handle = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = file_dialog(false, "AxT Capture - Yedeği geri yükle", "AxT yedeği|*.axtbackup|Tüm dosyalar|*.*", "") else { return Ok(None) };
+        let Some(path) = backup_file(Pick::File, "AxT Capture - Yedeği geri yükle", "")? else { return Ok(None) };
         handle.state::<Engine>().backup_restore(std::path::Path::new(&path), with_settings).map(Some)
     })
     .await

@@ -71,7 +71,7 @@ export function PerfPanel({ resolution, fps, mbps, encoder }) {
       busy = false;
     };
     tick();
-    const stop = pollShown(tick, 2000);
+    const stop = pollShown(tick, 5000);
     return () => {
       alive = false;
       stop();
@@ -81,7 +81,7 @@ export function PerfPanel({ resolution, fps, mbps, encoder }) {
   const perMinute = Math.round((Number(mbps) || 0) * 7.5);
   return (
     <>
-      <Row title="Sistem yükü" text={`Canlı ölçüm (2 sn'de bir). Bu ayarla klipler dakikada yaklaşık ${perMinute} MB yer kaplar.`}>
+      <Row title="Sistem yükü" text={`Canlı ölçüm (5 sn'de bir). Bu ayarla klipler dakikada yaklaşık ${perMinute} MB yer kaplar.`}>
         <div className="space-y-2.5">
           <Bar label="İşlemci" value={stats?.cpu ?? -1} hint={stats ? `${stats.cores} çekirdek` : ''} />
           <Bar label="Ekran kartı" value={stats?.gpu ?? -1} hint={stats?.vramTotalMb ? `${(stats.vramUsedMb / 1024).toFixed(1)}/${(stats.vramTotalMb / 1024).toFixed(0)} GB` : 'yalnızca NVIDIA'} />

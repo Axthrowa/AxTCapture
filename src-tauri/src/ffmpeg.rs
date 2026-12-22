@@ -159,7 +159,7 @@ mod tests {
         // Kurulu uygulamada PATH'e bakılmaz: çıplak ad değil, var olmayan tam yol döner.
         let gone = root.join("yok");
         assert_eq!(resolve("ffmpeg", "", Some(&gone), false, false), (gone.join("ffmpeg.exe"), "missing"));
-        assert_eq!(program("powershell"), PathBuf::from("powershell"));
+        assert_eq!(program("explorer"), PathBuf::from("explorer"));
         // Ağ paylaşımından program çalıştırılmaz (aynı klasör, UNC yazımıyla).
         for unc in [format!(r"\\?\{custom_str}"), format!("//?/{custom_str}")] {
             assert_eq!(resolve("ffmpeg", &unc, Some(&bundled), false, true).1, "bundled", "{unc}");
