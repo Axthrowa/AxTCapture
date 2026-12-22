@@ -55,6 +55,8 @@ pub fn has_secret(name: &str) -> bool {
 pub const DISCORD_WEBHOOK: &str = "discord-webhook";
 pub const NIM_API_KEY: &str = "nim-api-key";
 pub const STEAM_API_KEY: &str = "steam-api-key";
+pub const OBS_PASSWORD: &str = "obs-password";
+pub const YOUTUBE_CLIENT_SECRET: &str = "youtube-client-secret";
 
 /// Keyring'deki değer; yoksa ayardaki değer (keyring'e yazılamadığı için bellekte kalmış olabilir).
 pub fn secret_or(name: &str, fallback: &str) -> String {
@@ -70,6 +72,8 @@ pub fn migrate_secrets(settings: &mut UserSettings, store: impl Fn(&str, &str) -
         (DISCORD_WEBHOOK, &mut settings.discord_webhook),
         (NIM_API_KEY, &mut settings.nim_api_key),
         (STEAM_API_KEY, &mut settings.steam_api_key),
+        (OBS_PASSWORD, &mut settings.obs_password),
+        (YOUTUBE_CLIENT_SECRET, &mut settings.youtube_client_secret),
     ] {
         let value = field.trim().to_string();
         if value.is_empty() {
@@ -506,6 +510,8 @@ mod tests {
         map.insert("discordWebhook".into(), "https://discord.com/api/webhooks/1/x".into());
         map.insert("nimApiKey".into(), "nvapi-1".into());
         map.insert("steamApiKey".into(), " ABC ".into());
+        map.insert("obsPassword".into(), "obs-gizli".into());
+        map.insert("youtubeClientSecret".into(), "yt-gizli".into());
         let old = raw.to_string();
         let mut s: UserSettings = serde_json::from_str(&old).unwrap();
         assert_eq!(s.discord_webhook, "https://discord.com/api/webhooks/1/x");
@@ -514,7 +520,7 @@ mod tests {
             stored.borrow_mut().push((n.to_string(), v.to_string()));
             Ok(())
         }));
-        assert_eq!(stored.borrow().len(), 3);
+        assert_eq!(stored.borrow().len(), 5);
         assert!(stored.borrow().contains(&(STEAM_API_KEY.to_string(), "ABC".to_string())));
         assert!(s.discord_webhook.is_empty() && s.nim_api_key.is_empty() && s.steam_api_key.is_empty());
         // İkinci açılış: taşınacak bir şey yok, dosya yeniden yazılmaz.
@@ -525,7 +531,7 @@ mod tests {
         assert!(!migrate_secrets(&mut s, |_, _| Err("yok".into())));
         assert_eq!(s.nim_api_key, "nvapi-1");
         let text = serde_json::to_string(&s).unwrap();
-        for key in ["discordWebhook", "nimApiKey", "steamApiKey", "nvapi-1", "webhooks"] {
+        for key in ["discordWebhook", "nimApiKey", "steamApiKey", "obsPassword", "youtubeClientSecret", "nvapi-1", "webhooks", "gizli"] {
             assert!(!text.contains(key), "{key} serileştirilmemeli");
         }
     }

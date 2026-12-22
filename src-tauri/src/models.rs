@@ -273,7 +273,8 @@ pub struct UserSettings {
     pub discord_webhook: String,
     #[serde(default)]
     pub obs_url: String,
-    #[serde(default)]
+    /// FAZ A3 · Sır: keyring'de (`cloud::OBS_PASSWORD`); `settings.json`'a elle yazılan değer açılışta taşınır.
+    #[serde(default, skip_serializing)]
     pub obs_password: String,
     #[serde(default)]
     pub youtube_auto: bool,
@@ -281,7 +282,8 @@ pub struct UserSettings {
     pub youtube_privacy: String,
     #[serde(default)]
     pub youtube_client_id: String,
-    #[serde(default)]
+    /// FAZ A3 · Sır: keyring'de (`cloud::YOUTUBE_CLIENT_SECRET`); elle yazılan değer açılışta taşınır.
+    #[serde(default, skip_serializing)]
     pub youtube_client_secret: String,
     #[serde(default)]
     pub kick_enabled: bool,

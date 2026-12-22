@@ -36,7 +36,7 @@ pub fn enqueue(settings: &UserSettings, path: &str, title: &str) {
     let title = title.to_string();
     let privacy = settings.youtube_privacy.clone();
     let id = settings.youtube_client_id.clone();
-    let secret = settings.youtube_client_secret.clone();
+    let secret = crate::cloud::secret_or(crate::cloud::YOUTUBE_CLIENT_SECRET, &settings.youtube_client_secret);
     std::thread::spawn(move || {
         crate::affinity::pin_background();
         // Oyun sırasında yükleme kare hızını düşürür; oyun kapanınca yüklenir.
