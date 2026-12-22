@@ -1,0 +1,116 @@
+name: Release
+
+# v* etiketi itilince imzalı sürüm yayınlar: kurulum + .sig, taşınabilir exe, latest.json.
+# Gerekli gizli değişkenler: TAURI_SIGNING_PRIVATE_KEY (anahtar dosyasının içeriği) ve
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD (parolasız anahtar için boş bırakılabilir).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # Etiket (v2.8.0) ile package.json, Cargo.toml, Cargo.lock ve tauri.conf.json aynı sürümde olmalı.
+      - name: Version check
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          node scripts/set-version.mjs --check "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Signing key present
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY gizli değişkeni tanımlı değil."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      # Sabit sürüm ve SHA-256 ile LGPL FFmpeg; kurulumda <kurulum>\ffmpeg\ altına girer.
+      - name: Bundled FFmpeg
+        shell: pwsh
+        run: ./scripts/fetch-ffmpeg.ps1
+
+      # İmza anahtarı yalnızca bu adımda ortama girer.
+      - name: tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          echo '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/release-config.json"
+          npx tauri build --config src-tauri/tauri.ffmpeg.json --config "$RUNNER_TEMP/release-config.json"
+
+      # GitHub dosya adlarındaki boşlukları noktaya çevirir; adresler tutsun diye boşluksuz ad verilir.
+      - name: Collect files
+        run: |
+          nsis="src-tauri/target/release/bundle/nsis"
+          setup="$nsis/AxT Capture_${VERSION}_x64-setup.exe"
+          name="AxT-Capture_${VERSION}_x64-setup.exe"
+          mkdir -p release
+          cp "$setup" "release/$name"
+          cp "$setup.sig" "release/$name.sig"
+          cp src-tauri/target/release/axt-capture.exe "release/AxT-Capture_${VERSION}_portable.exe"
+
+          # Notlar: docs/SURUM_x.y.z.md, yoksa docs/SURUM_x.y.0.md.
+          base="${VERSION%%-*}"
+          for f in "docs/SURUM_${VERSION}.md" "docs/SURUM_${base%.*}.0.md"; do
+            if [ -f "$f" ]; then cp "$f" release-notes.md; break; fi
+          done
+          [ -f release-notes.md ] || echo "AxT Capture $VERSION" > release-notes.md
+
+          node --input-type=commonjs -e '
+            const fs = require("fs");
+            const { VERSION, GITHUB_REPOSITORY, GITHUB_REF_NAME } = process.env;
+            const name = `AxT-Capture_${VERSION}_x64-setup.exe`;
+            const manifest = {
+              version: VERSION,
+              notes: fs.readFileSync("release-notes.md", "utf8").trim(),
+              pub_date: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+              platforms: {
+                "windows-x86_64": {
+                  signature: fs.readFileSync(`release/${name}.sig`, "utf8").trim(),
+                  url: `https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${name}`,
+                },
+              },
+            };
+            fs.writeFileSync("release/latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          ls -l release
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$VERSION" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "AxT Capture $VERSION" --notes-file release-notes.md --verify-tag $pre

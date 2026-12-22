@@ -3,9 +3,21 @@ rem AxT Capture: imzasiz paket (kurulum + tasinabilir exe) olusturur ve masaustu
 cd /d "%~dp0.."
 set LOG=%~dp0paketle.log
 echo == paketle %DATE% %TIME% == > "%LOG%"
-call npx tauri build >> "%LOG%" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fetch-ffmpeg.ps1" >> "%LOG%" 2>&1
+if errorlevel 1 (
+  echo FFMPEG_EXIT=%ERRORLEVEL% >> "%LOG%"
+  exit /b 1
+)
+call npx tauri build --config src-tauri\tauri.ffmpeg.json >> "%LOG%" 2>&1
 echo BUILD_EXIT=%ERRORLEVEL% >> "%LOG%"
-set VER=2.7.0
+rem Surum tek kaynaktan: package.json (degistirmek icin: node scripts\set-version.mjs x.y.z)
+set VER=
+for /f "usebackq delims=" %%v in (`node -p "require('./package.json').version"`) do set VER=%%v
+if "%VER%"=="" (
+  echo SURUM_OKUNAMADI >> "%LOG%"
+  exit /b 1
+)
+echo VER=%VER% >> "%LOG%"
 set OUT=%USERPROFILE%\Desktop\AxT Capture %VER%
 if not exist "%OUT%" mkdir "%OUT%"
 copy /y "src-tauri\target\release\bundle\nsis\AxT Capture_%VER%_x64-setup.exe" "%OUT%\" >> "%LOG%" 2>&1

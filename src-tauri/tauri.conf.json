@@ -41,11 +41,9 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$VIDEO/**",
-          "$HOME/**",
           "$APPDATA/**",
-          "$TEMP/**",
-          "**"
+          "$TEMP/axt*",
+          "$TEMP/axt*/**"
         ]
       }
     }

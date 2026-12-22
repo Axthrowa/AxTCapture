@@ -1,5 +1,6 @@
 mod audio_mix;
 mod affinity;
+mod asset_scope;
 mod assets;
 mod autoedit;
 mod auto_events;
@@ -16,6 +17,7 @@ mod editor;
 mod editor_core;
 mod elevate;
 mod engine;
+mod ffmpeg;
 mod games;
 mod hdr;
 mod kick_listener;
@@ -51,13 +53,21 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 
 #[tauri::command]
 fn snapshot(state: State<Engine>) -> AppSnapshot {
-    state.snapshot()
+    let snap = state.snapshot();
+    asset_scope::allow_clips(&snap.clips);
+    snap
 }
 
 /// Durum yoklaması: klip/maç listesi olmadan ayarlar + canlı durum.
 #[tauri::command]
 fn status(state: State<Engine>) -> AppSnapshot {
     state.status()
+}
+
+/// FAZ S1 · Okunamayan kayıt dosyasının üzerine yazılmasına kullanıcı onay verdi.
+#[tauri::command]
+fn storage_allow_overwrite(file: String) -> Result<(), String> {
+    engine::fs_atomic::allow_overwrite(&file)
 }
 
 /// Klasörden silinen dosyaları kütüphaneden düşer (pencere öne gelince arayüz çağırır).
@@ -1418,6 +1428,7 @@ pub fn run() {
         .manage(Engine::new())
         .setup(|app| {
             let _ = HOST.set(app.handle().clone());
+            asset_scope::allow_settings(&app.state::<Engine>().settings());
             apply_ui_scale(app.handle(), app.state::<Engine>().snapshot().settings.ui_scale);
             let handle = app.handle().clone();
             let port = app.state::<Engine>().snapshot().settings.gsi_port;
@@ -1802,6 +1813,7 @@ pub fn run() {
             backup_restore,
             relink_missing,
             status,
+            storage_allow_overwrite,
             sync_library,
             supercut,
             split_session,

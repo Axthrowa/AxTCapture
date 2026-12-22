@@ -21,7 +21,7 @@ const SERVICES = [
 const OPEN_SOURCE = [
   ['Tauri 2', 'MIT / Apache-2.0'], ['React 18', 'MIT'], ['Vite', 'MIT'], ['Tailwind CSS', 'MIT'], ['lucide-react (simgeler)', 'ISC'],
   ['windows-rs', 'MIT / Apache-2.0'], ['serde, serde_json, chrono, sha2, hex', 'MIT / Apache-2.0'],
-  ['FFmpeg (ayrı kurulur, PATH üzerinden çağrılır)', 'LGPL 2.1+ / GPL (derlemeye göre)'],
+  ['FFmpeg 8.1 (LGPL derlemesi, ayrı süreç olarak paketlenir; kaynak: ffmpeg.org, derleme: github.com/FFmpeg-Builds/FFmpeg-Builds)', 'LGPL 2.1+'],
   ['whisper.cpp ve Whisper modelleri (altyazı, sesli komut)', 'MIT'],
 ];
 
@@ -112,7 +112,7 @@ export default function AboutPanel() {
         <div className="min-w-0">
           <div className="text-xl font-extrabold text-white">AxT Capture <span className="font-mono text-base font-semibold text-slate-400">{info?.version || ''}</span></div>
           <div className="mt-0.5 text-sm font-semibold text-emerald-300">Created by AxthrowA</div>
-          <div className="mt-1 text-xs text-slate-400">{info?.ffmpeg ? `FFmpeg: ${info.ffmpeg}` : 'FFmpeg bulunamadı: PATH üzerinde ffmpeg 8+ olmalı.'}</div>
+          <div className="mt-1 text-xs text-slate-400">{info?.ffmpeg ? `FFmpeg: ${info.ffmpeg}${info.ffmpegProbe?.source === 'bundled' ? ' (paketli)' : info.ffmpegProbe?.source === 'custom' ? ' (özel klasör)' : ' (PATH)'}${info.ffmpegProbe && !info.ffmpegProbe.gfxcapture ? ' · gfxcapture yok' : ''}` : 'FFmpeg bulunamadı.'}</div>
         </div>
       </div>
 

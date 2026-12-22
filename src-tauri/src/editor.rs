@@ -70,7 +70,13 @@ fn stamp() -> String {
 
 #[tauri::command]
 pub async fn editor_probe(path: String) -> Result<MediaInfo, String> {
-    blocking(move || core::probe(&path)).await
+    let info = blocking({
+        let path = path.clone();
+        move || core::probe(&path)
+    })
+    .await?;
+    crate::asset_scope::allow_file(&path);
+    Ok(info)
 }
 
 #[tauri::command]
@@ -179,6 +185,7 @@ pub async fn editor_scan_folder(path: String) -> Result<Vec<MediaInfo>, String> 
         if !Path::new(&path).is_dir() {
             return Err(format!("Klasör bulunamadı: {path}"));
         }
+        crate::asset_scope::allow_tree(&path);
         Ok(core::scan_folder(&path))
     })
     .await
@@ -442,7 +449,9 @@ pub async fn editor_project_save(app: AppHandle, id: String, data: String) -> Re
 #[tauri::command]
 pub async fn editor_project_load(app: AppHandle, id: String) -> Result<String, String> {
     let path = projects_dir(&app).join(format!("{}.json", safe_id(&id)?));
-    fs::read_to_string(path).map_err(|_| "Proje açılamadı.".to_string())
+    let text = fs::read_to_string(path).map_err(|_| "Proje açılamadı.".to_string())?;
+    crate::asset_scope::allow_project(&text);
+    Ok(text)
 }
 
 #[tauri::command]
@@ -454,11 +463,14 @@ pub async fn editor_project_delete(app: AppHandle, id: String) -> Result<(), Str
 
 #[tauri::command]
 pub async fn editor_library_get(app: AppHandle) -> Result<String, String> {
-    Ok(fs::read_to_string(root(&app).join("library.json")).unwrap_or_else(|_| "{\"folders\":[]}".into()))
+    let text = fs::read_to_string(root(&app).join("library.json")).unwrap_or_else(|_| "{\"folders\":[]}".into());
+    crate::asset_scope::allow_editor_library(&text);
+    Ok(text)
 }
 
 #[tauri::command]
 pub async fn editor_library_save(app: AppHandle, data: String) -> Result<(), String> {
+    crate::asset_scope::allow_editor_library(&data);
     fs::write(root(&app).join("library.json"), data).map_err(|e| e.to_string())
 }
 

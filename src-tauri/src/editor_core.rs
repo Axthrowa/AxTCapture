@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub fn cmd(program: &str) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::new(crate::ffmpeg::program(program));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -240,16 +240,11 @@ pub fn proxy(cache: &Path, path: &str, start: f64, end: f64, max_w: u32, max_h: 
             "-dn",
             "-vf",
             &format!("scale=w='min({max_w},iw)':h='min({max_h},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-tune",
-            "fastdecode",
+        ])
+        .args(crate::ffmpeg::h264_cpu(14, "ultrafast"))
+        .args([
             "-g",
             "1",
-            "-crf",
-            "14",
             "-movflags",
             "+faststart",
         ])
@@ -293,11 +288,12 @@ fn reverse_args(len: f64, has_audio: bool) -> Vec<String> {
     }
     a.extend(
         [
-            "-map_metadata", "0", "-vf", "reverse,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
-            "-movflags", "+faststart",
+            "-map_metadata", "0", "-vf", "reverse,format=yuv420p",
         ]
         .map(String::from),
     );
+    a.extend(crate::ffmpeg::h264_cpu(16, "veryfast"));
+    a.extend(["-movflags", "+faststart"].map(String::from));
     a
 }
 
@@ -316,11 +312,11 @@ pub fn preview_proxy(cache: &Path, path: &str) -> Result<String, String> {
     c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(path).args([
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", "scale=w='min(960,iw)':h='min(540,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-        "-c:v", enc,
     ]);
-    if enc == "libx264" {
-        c.args(["-preset", "veryfast", "-crf", "30"]);
+    if enc == "libx264" || enc == "h264_mf" {
+        c.args(crate::ffmpeg::cpu_args(enc, 30, "veryfast"));
     } else {
+        c.args(["-c:v", enc]);
         c.args(["-b:v", "3M"]);
     }
     c.args(["-g", "30", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"]).arg(&tmp);
@@ -707,7 +703,7 @@ pub fn mux(video_args: &[String], copy_video: bool, entries: &[AudioEntry], tota
     if copy_video {
         c.args(["-c:v", "copy"]);
     } else {
-        c.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]);
+        c.args(crate::ffmpeg::h264_cpu(18, "veryfast")).args(["-pix_fmt", "yuv420p"]);
     }
     c.args(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", &format!("{total:.4}"), "-movflags", "+faststart"]);
     c.arg(output);
@@ -815,7 +811,7 @@ pub fn mux_tracks(video_args: &[String], copy_video: bool, entries: &[AudioEntry
     if copy_video {
         c.args(["-c:v", "copy"]);
     } else {
-        c.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]);
+        c.args(crate::ffmpeg::h264_cpu(18, "veryfast")).args(["-pix_fmt", "yuv420p"]);
     }
     c.args(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", &format!("{total:.4}")]);
     c.arg(output);
@@ -897,7 +893,7 @@ pub fn mix_to_wav(entries: &[AudioEntry], total: f64, output: &Path) -> Result<(
     run(c, "Ses miksajı")
 }
 
-/// Donanım H.264 kodlayıcısı (ffmpeg) — yoksa libx264.
+/// Donanım H.264 kodlayıcısı (ffmpeg) — yoksa yazılım (libx264 ya da h264_mf).
 pub fn best_h264_encoder() -> &'static str {
     static ENC: OnceLock<&'static str> = OnceLock::new();
     ENC.get_or_init(|| {
@@ -913,7 +909,7 @@ pub fn best_h264_encoder() -> &'static str {
                 return enc;
             }
         }
-        "libx264"
+        crate::ffmpeg::software_h264()
     })
 }
 
@@ -929,8 +925,8 @@ pub fn spawn_jpeg_encoder(fps: u32, quality: &str, output: &Path) -> Result<std:
         _ => "26",
     };
     match enc {
-        "libx264" => {
-            c.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", cq]);
+        "libx264" | "h264_mf" => {
+            c.args(crate::ffmpeg::cpu_args(enc, cq.parse().unwrap_or(23), "veryfast"));
         }
         "h264_nvenc" => {
             c.args(["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", cq, "-b:v", "0"]);
@@ -1239,7 +1235,7 @@ mod live {
         for f in [200, 400, 800, 1600] {
             c.args(["-f", "lavfi", "-i", &format!("sine=f={f}:d=3")]);
         }
-        c.args(["-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]);
+        c.args(["-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-c:a", "aac"]).args(crate::ffmpeg::h264_cpu(20, "ultrafast"));
         for (i, t) in ["Karışık", "Oyun", "Discord", "Mikrofon"].iter().enumerate() {
             c.arg(format!("-metadata:s:a:{i}")).arg(format!("title={t}"));
         }
