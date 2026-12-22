@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -145,6 +145,8 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
 }
 
 fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
+    let token = gsi_token();
+    refresh_cfgs(&gsi_files(port, token).0);
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => listener,
         Err(error) => {
@@ -155,13 +157,18 @@ fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync
     on_event(status(format!("GSI dinleniyor · 127.0.0.1:{port}")));
     let mut cs2 = Cs2Track::default();
     let mut dota = DotaTrack::default();
+    let mut warned = false;
     for stream in listener.incoming().flatten() {
-        let Ok((path, body)) = read_request(stream) else {
-            continue;
+        let (path, payload) = match accept(stream, token) {
+            Ok(request) => request,
+            Err(401) if !warned => {
+                warned = true;
+                on_event(status("GSI isteği reddedildi: belirteç yok. CS2/Dota açıksa yeniden başlat.".into()));
+                continue;
+            }
+            Err(_) => continue,
         };
-        let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
-            continue;
-        };
+        warned = false;
         if path.contains("/gsi/dota") {
             if let Some(event) = dota.push(&payload) {
                 on_event(event);
@@ -172,6 +179,33 @@ fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync
             }
         }
     }
+}
+
+/// GSI cfg'sine yazılan ve her istekte beklenen belirteç: başka bir yerel süreç sahte olay yollayamasın.
+/// Kimlik deposunda kalıcıdır; yazılamazsa bu oturumda geçerlidir (cfg her açılışta yenilenir).
+fn gsi_token() -> &'static str {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| {
+        let saved = crate::cloud::secret_or("gsi-token", "");
+        if !saved.is_empty() {
+            return saved;
+        }
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let _ = crate::cloud::store_secret("gsi-token", &token);
+        token
+    })
+}
+
+/// Bir GSI isteğini okur, belirtecini denetler ve yanıtlar. Hata: istemciye dönen HTTP durum kodu.
+fn accept(mut stream: std::net::TcpStream, token: &str) -> Result<(String, Value), u16> {
+    let result = read_request(&mut stream).and_then(|(path, body)| {
+        let payload: Value = serde_json::from_slice(&body).unwrap_or_default();
+        let sent = payload["auth"]["token"].as_str().unwrap_or("");
+        if !token.is_empty() && sent == token { Ok((path, payload)) } else { Err(401) }
+    });
+    let code = result.as_ref().err().copied().unwrap_or(200);
+    let _ = stream.write_all(format!("HTTP/1.1 {code} GSI\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+    result
 }
 
 fn status(text: String) -> GameEvent {
@@ -193,29 +227,40 @@ fn status(text: String) -> GameEvent {
     }
 }
 
-fn read_request(mut stream: std::net::TcpStream) -> Result<(String, Vec<u8>), ()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+const GSI_MAX_BYTES: usize = 1_000_000;
+
+fn read_request(stream: &mut std::net::TcpStream) -> Result<(String, Vec<u8>), u16> {
+    // Süre isteğin tamamı içindir: damla damla yazan istemci tek iş parçacıklı dinleyiciyi tutamasın.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut read = |tmp: &mut [u8]| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(408);
+        }
+        stream.set_read_timeout(Some(left)).ok();
+        stream.read(tmp).map_err(|_| 408u16)
+    };
     let mut buf = Vec::new();
     let mut tmp = [0u8; 8192];
     let header_end;
     loop {
-        let n = stream.read(&mut tmp).map_err(|_| ())?;
+        let n = read(&mut tmp)?;
         if n == 0 {
-            return Err(());
+            return Err(400);
         }
         buf.extend_from_slice(&tmp[..n]);
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             header_end = pos;
             break;
         }
-        if buf.len() > 1_000_000 {
-            return Err(());
+        if buf.len() > GSI_MAX_BYTES {
+            return Err(413);
         }
     }
     let header = String::from_utf8_lossy(&buf[..header_end]).to_string();
     // Oyunlar Origin göndermez; tarayıcı her siteler arası istekte gönderir. Web sayfaları sahte olay yollayamasın.
     if header.lines().any(|line| line.to_ascii_lowercase().starts_with("origin:")) {
-        return Err(());
+        return Err(403);
     }
     let path = header
         .split_whitespace()
@@ -228,16 +273,18 @@ fn read_request(mut stream: std::net::TcpStream) -> Result<(String, Vec<u8>), ()
         .and_then(|line| line.split(':').nth(1))
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(0);
+    if length > GSI_MAX_BYTES {
+        return Err(413);
+    }
     let mut body = buf[header_end + 4..].to_vec();
     while body.len() < length {
-        let n = stream.read(&mut tmp).map_err(|_| ())?;
+        let n = read(&mut tmp)?;
         if n == 0 {
             break;
         }
         body.extend_from_slice(&tmp[..n]);
     }
     body.truncate(length);
-    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     Ok((path, body))
 }
 
@@ -872,10 +919,12 @@ fn alive(payload: &Value, team: &str, allies: bool) -> Option<u32> {
     Some(count)
 }
 
-pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
+/// Bulunan oyunlar için (cfg yolu, içerik) listesi; ikinci değer CS2 cfg'sinin kendisi (oyun bulunamazsa örnek).
+fn gsi_files(port: u16, token: &str) -> (Vec<(PathBuf, String)>, String) {
     let cs2 = gsi_cfg(
         "AxT Capture CS2",
         &format!("http://127.0.0.1:{port}/gsi/cs2"),
+        token,
         r#""provider" "1"
    "map" "1"
    "round" "1"
@@ -890,25 +939,32 @@ pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
     let dota = gsi_cfg(
         "AxT Capture Dota",
         &format!("http://127.0.0.1:{port}/gsi/dota"),
+        token,
         r#""provider" "1"
    "map" "1"
    "player" "1""#,
     );
-    let mut written = Vec::new();
+    let mut files = Vec::new();
     for library in steam_libraries() {
         let cs2_dir = library.join("steamapps/common/Counter-Strike Global Offensive/game/csgo/cfg");
         if cs2_dir.is_dir() {
-            let path = cs2_dir.join("gamestate_integration_axt.cfg");
-            fs::write(&path, &cs2).map_err(|e| e.to_string())?;
-            written.push(path.to_string_lossy().to_string());
+            files.push((cs2_dir.join("gamestate_integration_axt.cfg"), cs2.clone()));
         }
         let dota_dir = library.join("steamapps/common/dota 2 beta/game/dota/cfg/gamestate_integration");
         if dota_dir.parent().is_some_and(|parent| parent.is_dir()) {
-            fs::create_dir_all(&dota_dir).map_err(|e| e.to_string())?;
-            let path = dota_dir.join("gamestate_integration_axt.cfg");
-            fs::write(&path, &dota).map_err(|e| e.to_string())?;
-            written.push(path.to_string_lossy().to_string());
+            files.push((dota_dir.join("gamestate_integration_axt.cfg"), dota.clone()));
         }
+    }
+    (files, cs2)
+}
+
+pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
+    let (files, cs2) = gsi_files(port, gsi_token());
+    let mut written = Vec::new();
+    for (path, text) in files {
+        fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
+        fs::write(&path, text).map_err(|e| e.to_string())?;
+        written.push(path.to_string_lossy().to_string());
     }
     written.extend(crate::rocket_league::enable_stats_api(&steam_libraries()));
     if written.is_empty() {
@@ -923,9 +979,18 @@ pub fn install_gsi(port: u16) -> Result<Vec<String>, String> {
     Ok(written)
 }
 
-fn gsi_cfg(title: &str, uri: &str, data: &str) -> String {
+/// Daha önce kurduğumuz cfg'leri güncel içeriğe getirir (eski sürümler belirteçsiz yazıyordu); yenisini kurmaz.
+fn refresh_cfgs(files: &[(PathBuf, String)]) {
+    for (path, text) in files {
+        if fs::read_to_string(path).is_ok_and(|old| old != *text) {
+            let _ = fs::write(path, text);
+        }
+    }
+}
+
+fn gsi_cfg(title: &str, uri: &str, token: &str, data: &str) -> String {
     format!(
-        "\"{title}\"\n{{\n \"uri\" \"{uri}\"\n \"timeout\" \"5.0\"\n \"buffer\" \"0.1\"\n \"throttle\" \"0.1\"\n \"heartbeat\" \"30.0\"\n \"data\"\n {{\n   {data}\n }}\n}}\n"
+        "\"{title}\"\n{{\n \"uri\" \"{uri}\"\n \"timeout\" \"5.0\"\n \"buffer\" \"0.1\"\n \"throttle\" \"0.1\"\n \"heartbeat\" \"30.0\"\n \"auth\"\n {{\n   \"token\" \"{token}\"\n }}\n \"data\"\n {{\n   {data}\n }}\n}}\n"
     )
 }
 
@@ -954,19 +1019,87 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// İsteği gerçek soketten yollar: (dinleyicinin sonucu, istemciye giden yanıt).
+    fn gsi_send(head: &str, body: &str) -> (Result<(String, Value), u16>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let request = format!("POST /gsi HTTP/1.1\r\nHost: x\r\n{head}\r\n{body}");
+        let client = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut reply = String::new();
+            let _ = stream.read_to_string(&mut reply);
+            reply
+        });
+        let (stream, _) = listener.accept().unwrap();
+        (accept(stream, "gizli"), client.join().unwrap())
+    }
+
+    fn gsi_post(extra: &str, body: &str) -> (Result<(String, Value), u16>, String) {
+        gsi_send(&format!("{extra}Content-Length: {}\r\n", body.len()), body)
+    }
+
     #[test]
     fn gsi_rejects_browser_requests() {
-        let send = |extra: &str| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let request = format!("POST /gsi HTTP/1.1\r\nHost: x\r\n{extra}Content-Length: 2\r\n\r\n{{}}");
-            let client = std::thread::spawn(move || std::net::TcpStream::connect(addr).unwrap().write_all(request.as_bytes()).unwrap());
-            let (stream, _) = listener.accept().unwrap();
-            client.join().unwrap();
-            read_request(stream)
-        };
-        assert_eq!(send("").unwrap().1, b"{}");
-        assert!(send("Origin: https://kotu.example\r\n").is_err());
+        let body = r#"{"auth":{"token":"gizli"}}"#;
+        assert!(gsi_post("", body).0.is_ok());
+        assert!(gsi_post("Origin: https://kotu.example\r\n", body).0.is_err());
+    }
+
+    #[test]
+    fn gsi_requires_our_token() {
+        let (ok, reply) = gsi_post("", r#"{"auth":{"token":"gizli"},"map":{}}"#);
+        assert_eq!(ok.unwrap().0, "/gsi");
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        for body in [r#"{"map":{}}"#, r#"{"auth":{"token":"baska"}}"#, r#"{"auth":{"token":""}}"#, "bozuk"] {
+            let (result, reply) = gsi_post("", body);
+            assert!(result.is_err(), "{body}");
+            assert!(reply.starts_with("HTTP/1.1 401"), "{body}: {reply}");
+        }
+    }
+
+    #[test]
+    fn gsi_rejects_oversized_body() {
+        let (result, reply) = gsi_send("Content-Length: 2000000\r\n", r#"{"auth":{"token":"gizli"}}"#);
+        assert!(result.is_err());
+        assert!(reply.starts_with("HTTP/1.1 413"), "{reply}");
+    }
+
+    /// Damla damla yazan istemci dinleyiciyi toplam süreden uzun tutamaz.
+    #[test]
+    fn gsi_slow_client_is_cut_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            for _ in 0..50 {
+                if stream.write_all(b"x").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let started = std::time::Instant::now();
+        assert!(accept(stream, "gizli").is_err());
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    }
+
+    /// Kurulu eski cfg (belirteçsiz) yenilenir; kurulmamış oyuna dosya yazılmaz.
+    #[test]
+    fn stale_gsi_cfg_is_refreshed_only_where_installed() {
+        let dir = std::env::temp_dir().join(format!("axt-gsi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (old, absent) = (dir.join("eski.cfg"), dir.join("yok.cfg"));
+        fs::write(&old, "eski").unwrap();
+        let cfg = gsi_cfg("AxT", "http://127.0.0.1:1/gsi", "gizli", "\"map\" \"1\"");
+        assert!(cfg.contains("\"auth\"") && cfg.contains("\"token\" \"gizli\""), "{cfg}");
+        refresh_cfgs(&[(old.clone(), cfg.clone()), (absent.clone(), cfg.clone())]);
+        assert_eq!(fs::read_to_string(&old).unwrap(), cfg);
+        assert!(!absent.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn cs2(player: &str, kills: u32, assists: u32) -> Value {
