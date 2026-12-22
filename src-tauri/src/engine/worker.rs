@@ -185,8 +185,7 @@ pub(super) fn capture_worker(
     let mut auto_session = false;
     let mut scanned: (u32, u32) = (0, 0);
     let detecting = Arc::new(AtomicBool::new(false));
-    let fired: Arc<Mutex<HashMap<String, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
-    let hud = Arc::new(Mutex::new(crate::hud_detect::HudState::default()));
+    let screen_memory = Arc::new(Mutex::new(screen::ScreenMemory::default()));
     let mut segs: Vec<Segment> = Vec::new();
     let mut segs_at: Option<Instant> = None;
     let mut disk_checked: Option<Instant> = None;
@@ -230,9 +229,9 @@ pub(super) fn capture_worker(
                     let result = save_range(&capture::list_segments(&dir), &request, &game, &clips_dir(&user, &root));
                     let _ = request.reply.send(result);
                 }
-                Ok(Cmd::Bookmark { label, kind }) => {
+                Ok(Cmd::Bookmark { label, kind, at }) => {
                     if let Some(state) = session.as_mut() {
-                        let mark = Bookmark { label, seconds: state.started.elapsed().as_secs_f64(), kind };
+                        let mark = Bookmark { label, seconds: state.started.elapsed().saturating_sub(at.elapsed().unwrap_or_default()).as_secs_f64(), kind };
                         with_live(&live, |s| s.bookmarks.push(mark.clone()));
                         state.bookmarks.push(mark);
                         write_session_marker(&dir, state, &game);
@@ -519,95 +518,28 @@ pub(super) fn capture_worker(
             segs.iter().any(|s| s.key() > mark) || current_generation != Some(mark.0)
         };
 
-        // Ekran algılama: bu oyunun şablonları varsa yeni kapanan segmentin anahtar karelerini tara.
+        // Ekran algılama: bu oyunun şablonları varsa kapanan parçaların anahtar karelerini sırayla tara.
         if let Some(generation) = current_generation.filter(|_| fresh) {
-            let closed_latest = segs
+            let triggers: Vec<_> = user
+                .screen_triggers
                 .iter()
-                .filter(|s| s.generation == generation)
-                .rev()
-                .nth(1)
-                .cloned();
-            if let Some(segment) = closed_latest {
-                let triggers: Vec<_> = user
-                    .screen_triggers
-                    .iter()
-                    .filter(|t| t.enabled && t.game.eq_ignore_ascii_case(&game) && !t.template.is_empty())
-                    .cloned()
-                    .collect();
-                let builtin = user.hud_detect && crate::hud_detect::supports(&game);
-                if segment.key() > scanned && (builtin || !triggers.is_empty()) && !detecting.swap(true, Ordering::SeqCst) {
+                .filter(|t| t.enabled && t.game.eq_ignore_ascii_case(&game) && !t.template.is_empty())
+                .cloned()
+                .collect();
+            let builtin = user.hud_detect && crate::hud_detect::supports(&game);
+            if !builtin && triggers.is_empty() {
+                // Algılama sonradan açılırsa geçmiş taranmaz.
+                scanned = screen::last_closed(&segs, generation).map_or(scanned, Segment::key);
+            } else if let Some(segment) = screen::next_to_scan(&segs, generation, scanned).cloned() {
+                if let Some(busy) = screen::Busy::start(&detecting) {
                     scanned = segment.key();
-                    let busy = Arc::clone(&detecting);
-                    let fired = Arc::clone(&fired);
-                    let hud = Arc::clone(&hud);
-                    let game_name = game.clone();
-                    let hud_assists = user.pubg_hud_assist;
+                    let (memory, game, hud_assists) = (Arc::clone(&screen_memory), game.clone(), user.pubg_hud_assist);
                     thread::spawn(move || {
-                        // Segment tek ffmpeg süreciyle bir kez çözülür; tüm bölgeler oradan gelir.
-                        let found = crate::screen_detect::scan(&segment.path, builtin, &triggers).unwrap_or_default();
-                        // Yerleşik HUD algılayıcısı (PUBG öldürme/yere yıkma).
-                        if builtin {
-                            let mut state = hud.lock().unwrap_or_else(|e| e.into_inner());
-                            let events = crate::hud_detect::feed(&found.hud, &game_name, &mut state);
-                            drop(state);
-                            for event in events {
-                                if event.kind == "assist" && !hud_assists {
-                                    continue;
-                                }
-                                crate::telemetry::report(GameEvent {
-                                    subkind: if event.kind == "kill" { String::new() } else { event.kind.to_string() },
-                                    game: game_name.clone(),
-                                    map: String::new(),
-                                    kind: event.kind.into(),
-                                    title: event.title.clone(),
-                                    detail: "ekrandan algılandı".into(),
-                                    seconds: 0,
-                                    kills: 0,
-                                    deaths: 0,
-                                    assists: 0,
-                                    headshots: 0,
-                                    in_match: true,
-                                    source: "ekran".into(),
-                                    hwnd: 0,
-                                    stats: None,
-                                });
-                            }
+                        let _busy = busy;
+                        let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+                        for event in screen::detect(&segment, &game, builtin, hud_assists, &triggers, &mut memory) {
+                            crate::telemetry::report(event);
                         }
-                        for (trigger, score) in triggers.into_iter().zip(found.scores) {
-                            let Some(score) = score else { continue };
-                            if score < trigger.threshold {
-                                continue;
-                            }
-                            let mut last = fired.lock().unwrap_or_else(|e| e.into_inner());
-                            let ready = last.get(&trigger.id).map_or(true, |t| t.elapsed() > Duration::from_secs(trigger.cooldown as u64));
-                            if !ready {
-                                continue;
-                            }
-                            last.insert(trigger.id.clone(), Instant::now());
-                            drop(last);
-                            let title = if trigger.label.is_empty() { "Ekrandan algılandı".to_string() } else { trigger.label.clone() };
-                            // Tetikleyicinin olayı katalog kimliği olabilir (victory_royale, knife_kill…);
-                            // genel türü katalogdan gelir. Düz "kill" çoklu öldürme sayacına bırakılır.
-                            let generic = crate::auto_events::event(&game_name, &trigger.event).map(|e| e.kind.to_string()).unwrap_or_else(|| trigger.event.clone());
-                            crate::telemetry::report(GameEvent {
-                                subkind: if trigger.event == "kill" { String::new() } else { trigger.event.clone() },
-                                game: game_name.clone(),
-                                map: String::new(),
-                                kind: generic,
-                                title,
-                                detail: format!("eşleşme %{:.0}", score * 100.0),
-                                seconds: 0,
-                                kills: 0,
-                                deaths: 0,
-                                assists: 0,
-                                headshots: 0,
-                                in_match: true,
-                                source: "ekran".into(),
-                                hwnd: 0,
-                                stats: None,
-                            });
-                        }
-                        busy.store(false, Ordering::SeqCst);
                     });
                 }
             }
@@ -780,6 +712,37 @@ mod tests {
         assert!(!waits_for_game(&user, &desktop, false));
     }
 
+    /// Olay birkaç saniye sonra fark edilse de klibin başı tamponda bulunmalı.
+    #[test]
+    fn late_event_still_gets_its_lead_in() {
+        let dir = std::env::temp_dir().join(format!("axt-gec-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let end = SystemTime::now();
+        let segs: Vec<Segment> = (1..=20u32)
+            .map(|index| {
+                let path = dir.join(format!("g0001_{index:06}.mkv"));
+                fs::File::create(&path).unwrap().set_modified(end - Duration::from_secs((20 - index) as u64 * 2)).unwrap();
+                Segment { generation: 1, index, path }
+            })
+            .collect();
+        let request = |late: u64| SaveRequest {
+            before: 6,
+            after: 2,
+            title: String::new(),
+            event_type: "kill".into(),
+            detail: String::new(),
+            requested: end - Duration::from_secs(late),
+            reply: mpsc::channel().0,
+        };
+        for late in [2, 8] {
+            let (chosen, from_end) = save_window(&segs, (1, 20), &request(late));
+            assert!((from_end - (6 + late) as f64).abs() < 0.01, "{from_end}");
+            assert!(chosen.len() as f64 * SEGMENT_SECONDS as f64 >= from_end, "{} parça {from_end} saniyeyi kapsamıyor", chosen.len());
+            assert!(chosen.len() < 12, "gereksiz parça okunmaz");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn recording_stops_while_the_session_can_still_be_saved() {
         const GB: u64 = 1024 * 1024 * 1024;
@@ -837,6 +800,26 @@ pub(super) fn save_range(segs: &[Segment], request: &RangeRequest, game: &str, o
     })
 }
 
+/// Klibi kapsayan parçalar ve klip başının son parçanın sonuna uzaklığı (saniye).
+fn save_window(segs: &[Segment], mark: (u32, u32), request: &SaveRequest) -> (Vec<Segment>, f64) {
+    let mut chosen: Vec<Segment> = segs
+        .iter()
+        .filter(|s| s.generation == mark.0 && s.index <= mark.1)
+        .cloned()
+        .collect();
+    let end_time = chosen.last().and_then(Segment::modified).unwrap_or_else(SystemTime::now);
+    let after_press = end_time
+        .duration_since(request.requested)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let from_end = request.before as f64 + after_press;
+    let count = from_end as usize / SEGMENT_SECONDS as usize + 2;
+    if chosen.len() > count {
+        chosen.drain(..chosen.len() - count);
+    }
+    (chosen, from_end)
+}
+
 pub(super) fn save_from_segments(
     segs: &[Segment],
     mark: (u32, u32),
@@ -845,21 +828,7 @@ pub(super) fn save_from_segments(
     out_dir: &Path,
 ) -> Result<Clip, String> {
     let wanted = request.before + request.after;
-    let mut chosen: Vec<Segment> = segs
-        .iter()
-        .filter(|s| s.generation == mark.0 && s.index <= mark.1)
-        .cloned()
-        .collect();
-    let count = (wanted / SEGMENT_SECONDS + 2) as usize;
-    if chosen.len() > count {
-        chosen.drain(..chosen.len() - count);
-    }
-    let end_time = chosen.last().and_then(Segment::modified).unwrap_or_else(SystemTime::now);
-    let after_press = end_time
-        .duration_since(request.requested)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0);
-    let from_end = request.before as f64 + after_press;
+    let (chosen, from_end) = save_window(segs, mark, request);
     let id = new_id();
     let output = out_dir.join(format!("{id}.mp4"));
     let duration = capture::export(&chosen, &output, Some((from_end, wanted as f64)))?;

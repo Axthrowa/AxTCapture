@@ -82,7 +82,7 @@ impl Engine {
             // Zaman çizelgesi: klip ayarından bağımsız, oyunun bildirdiği her olay.
             if event.kind != "heartbeat" && event.kind != "status" && !event.title.is_empty() && record.events.len() < 5000 {
                 let second = chrono::DateTime::parse_from_rfc3339(&record.started_at)
-                    .map(|t| (Local::now() - t.with_timezone(&Local)).num_milliseconds() as f64 / 1000.0)
+                    .map(|t| (chrono::DateTime::<Local>::from(event.when()) - t.with_timezone(&Local)).num_milliseconds() as f64 / 1000.0)
                     .unwrap_or(0.0);
                 record.events.push(crate::models::MatchEvent { second, kind: event.kind.clone(), title: event.title.clone() });
             }

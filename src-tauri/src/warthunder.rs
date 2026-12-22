@@ -79,6 +79,8 @@ fn event(p: Parsed) -> GameEvent {
         source: "warthunder-api".into(),
         hwnd: 0,
         stats: None,
+
+        ..Default::default()
     }
 }
 

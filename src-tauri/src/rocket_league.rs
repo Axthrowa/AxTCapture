@@ -157,6 +157,8 @@ impl Track {
             source: "rl-stats".into(),
             hwnd: 0,
             stats: None,
+
+            ..Default::default()
         }
     }
 

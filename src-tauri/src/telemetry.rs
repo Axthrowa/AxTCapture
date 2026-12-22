@@ -3,13 +3,13 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
 use crate::models::{default_output_dir, MatchStats};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GameEvent {
     pub game: String,
     pub map: String,
@@ -30,6 +30,16 @@ pub struct GameEvent {
     pub hwnd: u64,
     /// Maç ayrıntıları; yalnızca bunu bilen kaynaklar doldurur.
     pub stats: Option<MatchStats>,
+    /// Olayın yaşandığı an; boşsa şimdi. Ekran algılama olayı birkaç saniye sonra fark eder.
+    pub at: Option<SystemTime>,
+    /// Emin olunmayan olay klip üretmez, yalnızca oturuma yer imi bırakır.
+    pub unsure: bool,
+}
+
+impl GameEvent {
+    pub fn when(&self) -> SystemTime {
+        self.at.unwrap_or_else(SystemTime::now)
+    }
 }
 
 static SINK: std::sync::OnceLock<std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>> = std::sync::OnceLock::new();
@@ -44,7 +54,7 @@ fn now_ms() -> u64 {
 
 /// Kaynağın çalıştığını gösteren her veri: olaysız geçen maçta gelen nabız da sayılır.
 fn is_feed(event: &GameEvent) -> bool {
-    event.source != "pencere" && event.kind != "status"
+    event.source != "pencere" && event.kind != "status" && !event.unsure
 }
 
 fn note_feed(event: &GameEvent) {
@@ -126,6 +136,8 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 source: "pencere".into(),
                 hwnd: game.hwnd,
                 stats: None,
+
+                ..Default::default()
             });
         } else if !previous.is_empty() {
             previous.clear();
@@ -144,6 +156,8 @@ fn watch_games(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 source: "pencere".into(),
                 hwnd: 0,
                 stats: None,
+
+                ..Default::default()
             });
         }
     }
@@ -245,6 +259,8 @@ fn status(text: String) -> GameEvent {
         source: "gsi".into(),
         hwnd: 0,
         stats: None,
+
+        ..Default::default()
     }
 }
 
@@ -580,6 +596,8 @@ impl Cs2Track {
             source: "cs2-gsi".into(),
             hwnd: 0,
             stats: self.seen.then(|| self.stats.clone()),
+
+            ..Default::default()
         }
     }
 }
@@ -685,6 +703,8 @@ impl DotaTrack {
             source: "dota-gsi".into(),
             hwnd: 0,
             stats: None,
+
+            ..Default::default()
         }
     }
 }
@@ -881,6 +901,8 @@ fn lol_event(kind: &str, title: &str, seconds: u32, kills: u32, deaths: u32, ass
         source: "lol-live".into(),
         hwnd: 0,
         stats: None,
+
+        ..Default::default()
     }
 }
 

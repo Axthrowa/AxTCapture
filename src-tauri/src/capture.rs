@@ -432,6 +432,8 @@ impl PeakMeter {
                 source: if self.mic { "ses-mikrofon".into() } else { "ses-oyun".into() },
                 hwnd: 0,
                 stats: None,
+
+                ..Default::default()
             });
         } else if fire && !self.mic {
             // Bekleme bitmeden süren yüksek ses tabana yazılır; süre dolunca aynı seviye yeniden tetiklemez.
@@ -1350,6 +1352,13 @@ impl Segment {
 
     pub fn modified(&self) -> Option<SystemTime> {
         fs::metadata(&self.path).and_then(|meta| meta.modified()).ok()
+    }
+
+    /// Kapanmış parçadaki görüntünün başladığı an ve uzunluğu (saniye).
+    pub fn started(&self) -> Option<(SystemTime, f64)> {
+        let (start, end) = video_span(&self.path)?;
+        let length = (end - start).max(0.0);
+        Some((self.modified()? - Duration::from_secs_f64(length), length))
     }
 }
 

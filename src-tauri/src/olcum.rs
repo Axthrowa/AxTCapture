@@ -56,7 +56,7 @@ fn olcum() {
             "ekran algılama, PUBG + {count} şablon: {:.0} ms / segment",
             median(7, || {
                 let found = crate::screen_detect::scan(&paths[3], true, &list).unwrap();
-                crate::hud_detect::feed(&found.hud, game, &mut state);
+                crate::hud_detect::feed(&found.hud, game, &mut state, std::time::SystemTime::now(), Duration::from_secs(1));
             })
         );
     }
