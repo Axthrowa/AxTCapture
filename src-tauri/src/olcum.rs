@@ -107,7 +107,7 @@ fn kodlama() {
         for (encoder, cq) in [("hevc_nvenc", 23), ("hevc_nvenc", 26), ("hevc_nvenc", 28), ("hevc_nvenc", 30), ("av1_nvenc", 26), ("av1_nvenc", 28), ("h264_nvenc", 28)] {
             let mut user = UserSettings::default();
             (user.cq, user.quality_preset) = (cq, "custom".into());
-            let args = crate::capture::encoder_args(encoder, &user, 60);
+            let args = crate::capture::encoder_args(encoder, &user, 60, crate::capture::FULL_HD);
             let at = Instant::now();
             run(&[&["-i", source.as_str()], &args.iter().map(String::as_str).collect::<Vec<_>>()[..], &["cikti.mkv"]].concat());
             let speed = 6.0 / at.elapsed().as_secs_f64();

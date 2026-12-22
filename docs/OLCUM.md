@@ -48,31 +48,31 @@ ffmpeg'den. Kaynaklar ~8-12 Mbps'lik hazır klipler: ham oyun görüntüsünde b
 
 | Sahne | Kodlayıcı | CQ | Mbps | 30 sn klip MB | VMAF | Hız |
 |---|---|---|---|---|---|---|
-| CS2-30fps | hevc_nvenc | 23 | 15.9 | 59.7 | 95.1 | 6.1x |
-| CS2-30fps | hevc_nvenc | 26 | 11.9 | 44.8 | 94.0 | 5.9x |
-| CS2-30fps | hevc_nvenc | 28 | 9.2 | 34.6 | 92.8 | 6.1x |
-| CS2-30fps | hevc_nvenc | 30 | 7.0 | 26.3 | 91.3 | 6.2x |
+| CS2-30fps | hevc_nvenc | 23 | 14.4 | 54.0 | 95.2 | 1.7x |
+| CS2-30fps | hevc_nvenc | 26 | 10.4 | 39.1 | 94.0 | 2.9x |
+| CS2-30fps | hevc_nvenc | 28 | 8.1 | 30.5 | 92.8 | 2.9x |
+| CS2-30fps | hevc_nvenc | 30 | 6.3 | 23.5 | 91.3 | 2.9x |
 | CS2-30fps | av1_nvenc | 26 | 9.5 | 35.6 | 94.5 | 6.0x |
 | CS2-30fps | av1_nvenc | 28 | 7.2 | 27.0 | 93.4 | 6.7x |
 | CS2-30fps | h264_nvenc | 28 | 11.5 | 43.1 | 92.6 | 6.5x |
-| PUBG-60fps | hevc_nvenc | 23 | 17.7 | 66.3 | 97.6 | 5.7x |
-| PUBG-60fps | hevc_nvenc | 26 | 12.7 | 47.7 | 96.5 | 4.6x |
-| PUBG-60fps | hevc_nvenc | 28 | 9.7 | 36.3 | 95.2 | 5.6x |
-| PUBG-60fps | hevc_nvenc | 30 | 7.4 | 27.6 | 93.4 | 5.6x |
+| PUBG-60fps | hevc_nvenc | 23 | 16.6 | 62.1 | 97.6 | 2.8x |
+| PUBG-60fps | hevc_nvenc | 26 | 11.6 | 43.3 | 96.4 | 2.8x |
+| PUBG-60fps | hevc_nvenc | 28 | 8.9 | 33.4 | 95.0 | 2.8x |
+| PUBG-60fps | hevc_nvenc | 30 | 6.7 | 25.2 | 92.9 | 2.7x |
 | PUBG-60fps | av1_nvenc | 26 | 10.8 | 40.7 | 96.5 | 6.0x |
 | PUBG-60fps | av1_nvenc | 28 | 8.2 | 30.8 | 95.0 | 6.4x |
 | PUBG-60fps | h264_nvenc | 28 | 11.4 | 42.7 | 94.5 | 6.0x |
-| PUBG2-60fps | hevc_nvenc | 23 | 15.3 | 57.3 | 95.7 | 5.4x |
-| PUBG2-60fps | hevc_nvenc | 26 | 11.0 | 41.2 | 94.0 | 6.0x |
-| PUBG2-60fps | hevc_nvenc | 28 | 8.4 | 31.5 | 92.2 | 3.9x |
-| PUBG2-60fps | hevc_nvenc | 30 | 6.5 | 24.2 | 90.0 | 5.8x |
+| PUBG2-60fps | hevc_nvenc | 23 | 14.8 | 55.5 | 96.0 | 2.6x |
+| PUBG2-60fps | hevc_nvenc | 26 | 10.3 | 38.7 | 94.2 | 2.9x |
+| PUBG2-60fps | hevc_nvenc | 28 | 7.9 | 29.7 | 92.4 | 2.9x |
+| PUBG2-60fps | hevc_nvenc | 30 | 6.1 | 22.7 | 90.1 | 2.9x |
 | PUBG2-60fps | av1_nvenc | 26 | 9.8 | 36.8 | 94.4 | 6.5x |
 | PUBG2-60fps | av1_nvenc | 28 | 7.4 | 27.7 | 92.7 | 6.7x |
 | PUBG2-60fps | h264_nvenc | 28 | 9.6 | 36.0 | 92.2 | 6.5x |
-| durağan sahne | hevc_nvenc | 23 | 2.0 | 7.6 | 96.0 | 6.3x |
-| durağan sahne | hevc_nvenc | 26 | 1.6 | 5.8 | 95.3 | 6.3x |
-| durağan sahne | hevc_nvenc | 28 | 1.3 | 4.9 | 94.6 | 6.2x |
-| durağan sahne | hevc_nvenc | 30 | 1.1 | 4.1 | 93.9 | 6.3x |
+| durağan sahne | hevc_nvenc | 23 | 2.3 | 8.8 | 96.8 | 2.9x |
+| durağan sahne | hevc_nvenc | 26 | 1.8 | 6.8 | 96.4 | 2.9x |
+| durağan sahne | hevc_nvenc | 28 | 1.5 | 5.7 | 96.0 | 2.9x |
+| durağan sahne | hevc_nvenc | 30 | 1.3 | 4.8 | 95.4 | 2.9x |
 | durağan sahne | av1_nvenc | 26 | 1.8 | 6.6 | 96.1 | 7.3x |
 | durağan sahne | av1_nvenc | 28 | 1.4 | 5.1 | 95.6 | 6.0x |
 | durağan sahne | h264_nvenc | 28 | 1.8 | 6.8 | 95.0 | 6.4x |
@@ -81,14 +81,41 @@ ffmpeg'den. Kaynaklar ~8-12 Mbps'lik hazır klipler: ham oyun görüntüsünde b
 
 | Ayar | 30 sn klip | VMAF |
 |---|---|---|
-| HEVC, CQ 26 ("Yüksek", varsayılan) | 41–48 MB | 94,0–96,5 |
+| HEVC, CQ 26 ("Yüksek", varsayılan) | 39–43 MB | 94,0–96,4 |
 | AV1, CQ 26 ("Yüksek") | 36–41 MB | 94,4–96,5 |
-| HEVC, CQ 28 ("Dengeli") | 32–36 MB | 92,2–95,2 |
+| HEVC, CQ 28 ("Dengeli") | 30–33 MB | 92,4–95,0 |
 | AV1, CQ 28 ("Dengeli") | 27–31 MB | 92,7–95,0 |
-| HEVC, CQ 30 ("Düşük") | 24–28 MB | 90,0–93,4 |
+| HEVC, CQ 30 ("Düşük") | 23–25 MB | 90,1–92,9 |
 
-AV1 aynı ayarda HEVC'den %12–22 küçük, kalite aynı (en çok ±0,6 VMAF). Kalan farkı kapatabilecek işler Q3'te
-(B-kare, ileri bakış, 2 sn'lik anahtar kare). Olmazsa gerçekçi hedef: AV1'de ≤ 32 MB, HEVC'de ≤ 37 MB.
+AV1 aynı ayarda HEVC'den %5–11 küçük, VMAF farkı en çok 0,6. Aynı kalite ayarında daha fazla küçülme
+beklenmiyor; gerçekçi hedef: "Dengeli"de AV1 ≤ 31 MB, HEVC ≤ 34 MB. HEVC satırları Q3 sonrasıdır.
+
+## NVENC ince ayarı (Q3)
+
+Üç hareketli sahne, iki CQ. Aynı ölçüt değerinde dosya boyutundaki ortalama değişim; eksi iyidir.
+
+| HEVC seçeneği | VMAF'a göre | XPSNR'a göre | Karar |
+|---|---|---|---|
+| B-kare yok | +%3,5 | - | Hayır |
+| 3 B-kare + referans | %0 | - | Zaten böyle (ön ayarın varsayılanı) |
+| İleri bakış 20 | -%0,2 | - | Hayır: sahneye göre +%6 ile -%8 |
+| Çeyrek çözünürlüklü iki geçiş | -%0,6 | - | Hayır |
+| p5 | -%0,4 | - | Hayır |
+| p6 | -%4,6 | -%2,7 | Birleşimde |
+| Zamansal AQ | -%2,6 | -%1,3 | Birleşimde |
+| **p6 + zamansal AQ** | **-%6,9** | **-%4,0** | **Evet, 1080p60 ve altında** |
+| Uzamsal AQ kapalı | -%9,4 | +%9,7 | Hayır: ölçütler ters; düz ve karanlık alanlar bozulabilir |
+| 2 sn'de bir anahtar kare | -%6,1 | - | Şimdi değil: ekran algılama saniyede bir anahtar kareye dayanıyor |
+| uhq | -%5,6 | - | Hayır: aynı CQ'da dosya büyüyor, sahneye göre +%1 ile -%13 |
+
+AV1'de hiçbir seçenek iki ölçütte birden %2'den fazla kazandırmadı; ayarı değişmedi.
+
+p6 aynı CQ'da dosyayı küçültmez, kaliteyi artırır. Bu yüzden CQ bir artırıldı: varsayılan ayarda 30 sn klip
+41–48 MB'tan 39–43 MB'a indi (sahneye göre %6–13), VMAF farkı en çok 0,2. Durağan sahnede klip 1 MB büyüdü.
+
+Yük (RTX 5070, 1080p60): kodlayıcı birimi %13'ten %23–32'ye çıktı; oyunun kullandığı 3D birimi ve güç aynı kaldı.
+4K'da p6 yalnızca 53 FPS verdi (p4: 146), bu yüzden 1080p60 üstünde p4 kalır. NVIDIA'nın tablosunda en ağır ön
+ayar bile listelenen en yavaş kuşakta 1080p'de 171 FPS. Kart zamansal AQ'yu desteklemiyorsa eski argümanlar kullanılır.
 
 AMD ve Intel (Q2) **ölçülmedi**: bu makinede o donanım yok. Yalnızca argümanların paketli ffmpeg'de geçerli
 olduğu denetlendi. "NVENC'in en çok %15 üstünde" ölçütü o kartlarda `olcum::kodlama` benzeri bir koşu ister.
