@@ -506,6 +506,9 @@ pub struct ScreenTrigger {
     pub label: String,
     /// Kare içinde kesir olarak bölge: [x, y, genişlik, yükseklik]
     pub region: Vec<f32>,
+    /// Bildirimin aranacağı daha geniş alan; boşsa bölgenin çevresi (yeri değişmeyen bildirim).
+    #[serde(default)]
+    pub search: Vec<f32>,
     /// Şablon PNG yolu
     pub template: String,
     #[serde(default = "trigger_threshold")]

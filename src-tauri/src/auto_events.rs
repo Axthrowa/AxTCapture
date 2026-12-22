@@ -346,6 +346,16 @@ pub fn game(name: &str) -> Option<&'static GameDef> {
         .or_else(|| GAMES.iter().find(|g| n.starts_with(&norm(g.game)) || norm(g.game).starts_with(&n) && n.len() >= 4))
 }
 
+/// Tetikleyicinin genel türü; olayı katalog kimliği olabilir (victory_royale, knife_kill…).
+pub fn kind<'a>(game: &str, id: &'a str) -> &'a str {
+    event(game, id).map_or(id, |e| e.kind)
+}
+
+/// Bekleme süresi dolmadan yeniden çıkan bildirim yeni olay mı? Ölüm ve maç sonu saniyeler içinde tekrarlanamaz.
+pub fn repeats(kind: &str) -> bool {
+    !matches!(kind, "death" | "ace" | "win" | "matchend")
+}
+
 pub fn event(game_name: &str, id: &str) -> Option<&'static EventDef> {
     game(game_name)?.events.iter().find(|e| e.id == id)
 }

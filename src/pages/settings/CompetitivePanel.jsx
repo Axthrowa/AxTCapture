@@ -224,7 +224,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
         {TEACH_PRESETS.map(({ hint, ...preset }) => (
           <Card key={preset.game} title={preset.game} method={taught(preset.game) ? 'Öğretildi' : 'Bir kez öğret'} ok={taught(preset.game)} events="Öldürme (öğrettiğin bildirim)">
             <p className="text-[11px] text-slate-500">
-              Resmi verisi yok. {hint} Bildirim ekrandayken F7 ile ekran görüntüsü al, “Öğret”e bas ve bölgeyi bildirime göre düzelt.
+              Resmi verisi yok. {hint} “Öğret”e bas, bildirimi bu oyundan bir klibinde göster. Klibin yoksa bildirim ekrandayken F7 ile ekran görüntüsü al.
             </p>
             <button onClick={() => onTeach?.(preset)} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">
               <GraduationCap className="w-3.5 h-3.5" /> Öğret
