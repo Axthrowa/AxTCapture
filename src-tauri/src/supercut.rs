@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use crate::capture::hidden;
+use crate::capture::background;
 
 /// Bir kaynak dosyadaki olay anlarından (saniye, tür) kesilecek aralıklar: tür süzülür, öncesi/sonrası
 /// eklenir, dosya sınırına kırpılır, çakışan/yakın (≤1 sn) aralıklar birleştirilir.
@@ -70,7 +70,7 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
     for (i, (src, a, b)) in pieces.iter().enumerate() {
         // Ortak kap: farklı kaynaklardan gelen parçalar da aynı biçimde birleşir.
         let dest = temp.join(format!("p{i:03}.mkv"));
-        let ok = hidden("ffmpeg")
+        let ok = background("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{a:.3}"), "-i"])
             .arg(src)
             .args(piece_args(*a, *b, crate::editor_core::best_h264_encoder()))
@@ -93,7 +93,7 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
         writeln!(file, "file '{}'", p.to_string_lossy().replace('\\', "/").replace('\'', "")).ok();
     }
     drop(file);
-    let ok = hidden("ffmpeg")
+    let ok = background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list)
         .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])

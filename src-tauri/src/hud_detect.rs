@@ -199,40 +199,16 @@ fn step(state: &mut HudState, frame: &[u8], now: Instant) -> Vec<HudEvent> {
     out
 }
 
-fn crop_filter() -> String {
+/// İncelenen bölgenin ffmpeg süzgeci (RGB24) ve boyutu.
+pub fn region() -> (String, usize, usize) {
     let [x, y, w, h] = REGION;
-    format!("crop=w=iw*{w}:h=ih*{h}:x=iw*{x}:y=ih*{y},scale={W}:{H}:flags=area,format=rgb24")
+    (format!("crop=w=iw*{w}:h=ih*{h}:x=iw*{x}:y=ih*{y},scale={W}:{H}:flags=area,format=rgb24"), W, H)
 }
 
-fn decode(input: &Path, keyframes: bool, fps: Option<u32>) -> Result<Vec<u8>, String> {
-    let mut filter = crop_filter();
-    if let Some(fps) = fps {
-        filter = format!("fps={fps},{filter}");
-    }
-    let mut command = crate::capture::background("ffmpeg");
-    command.args(["-hide_banner", "-loglevel", "error"]);
-    if keyframes {
-        command.args(["-skip_frame", "nokey"]);
-    }
-    let out = command
-        .arg("-i")
-        .arg(input)
-        .args(["-map", "0:v:0", "-vf", &filter, "-f", "rawvideo", "-"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .tool_output(LONG)
-        .map_err(|e| e.to_string())?;
-    Ok(out.stdout)
-}
-
-/// Kapanan bir kayıt segmentini (anahtar kareler) tarar.
-pub fn scan_segment(path: &Path, game: &str, state: &mut HudState) -> Result<Vec<HudEvent>, String> {
-    if !supports(game) {
-        return Ok(Vec::new());
-    }
+/// Kapanan bir kayıt segmentinin anahtar karelerini (`screen_detect::scan` çıktısı) işler.
+pub fn feed(frames: &[u8], game: &str, state: &mut HudState) -> Vec<HudEvent> {
     state.reset_for(game);
-    let raw = decode(path, true, None)?;
-    Ok(raw.chunks_exact(W * H * 3).flat_map(|frame| step(state, frame, Instant::now())).collect())
+    frames.chunks_exact(W * H * 3).flat_map(|frame| step(state, frame, Instant::now())).collect()
 }
 
 /// Bir videonun tamamını saniyede bir kare ile tarar (ayarlar ekranındaki "klibimde dene" ve testler).
@@ -241,7 +217,15 @@ pub fn scan_video(path: &Path, game: &str) -> Result<Vec<(u32, HudEvent)>, Strin
     if !supports(game) {
         return Err("Bu oyun için yerleşik algılayıcı yok.".into());
     }
-    let raw = decode(path, false, Some(1))?;
+    let raw = crate::capture::background("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-vf", &format!("fps=1,{}", region().0), "-f", "rawvideo", "-"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .tool_output(LONG)
+        .map_err(|e| e.to_string())?
+        .stdout;
     let mut state = HudState { game: game.to_string(), ..Default::default() };
     let start = Instant::now();
     let mut out = Vec::new();
@@ -424,7 +408,8 @@ mod segments {
         let mut state = HudState::default();
         let mut all = Vec::new();
         for (i, path) in paths.iter().enumerate() {
-            for event in scan_segment(path, "PUBG: BATTLEGROUNDS", &mut state).unwrap() {
+            let frames = crate::screen_detect::scan(path, true, &[]).unwrap().hud;
+            for event in feed(&frames, "PUBG: BATTLEGROUNDS", &mut state) {
                 println!("segment {i}: {} · {}", event.kind, event.title);
                 all.push(event);
             }

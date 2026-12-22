@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { X, Link2, Trash2, Star, Scissors, Check, Film, Gauge, Camera, Bookmark, Disc, Zap, HardDrive, Clock, Gamepad2 } from 'lucide-react';
 import { call, desktop, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+import { pollShown } from '../lib/events';
 
 // FAZ M6 · Oyun içi pano: kayıt durumu, oynama süresi, depolama, kalite ve tıklanabilir kısayol eylemleri.
 function since(iso) {
@@ -23,9 +24,9 @@ function Dashboard({ onStatus, close }) {
   };
   useEffect(() => {
     load();
-    const t = setInterval(() => { load(); tick((n) => n + 1); }, 5000);
+    const stop = pollShown(() => { load(); tick((n) => n + 1); }, 5000);
     const off = listen('state', (e) => setSnap((s) => (s ? { ...s, live: e.payload?.live || s.live } : s)));
-    return () => { clearInterval(t); off.then((f) => f()).catch(() => {}); };
+    return () => { stop(); off.then((f) => f()).catch(() => {}); };
   }, []);
   const live = snap?.live || {};
   const s = snap?.settings || {};

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search, Play, Plug, ScanEye, Radio, FileText, Sparkles, Gamepad2 } from 'lucide-react';
 import { call } from '../../lib/desktop';
+import { pollShown } from '../../lib/events';
 
 const SOURCE_BADGE = {
   api: { label: 'Resmi API', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', icon: Radio },
@@ -56,8 +57,8 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
     let alive = true;
     const tick = () => call('auto_clip_events').then((l) => alive && setLog(Array.isArray(l) ? l : [])).catch(() => {});
     tick();
-    const id = setInterval(tick, 2000);
-    return () => { alive = false; clearInterval(id); };
+    const stop = pollShown(tick, 2000);
+    return () => { alive = false; stop(); };
   }, []);
 
   const master = opt.autoCaptureEvents !== false;

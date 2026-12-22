@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Mic, RefreshCw, X, HardDrive, Sparkles } from 'lucide-react';
 import { desktop, formatBytes } from '../../lib/desktop';
+import { pollShown } from '../../lib/events';
 import { Row, Toggle, Choice, Slider, Button } from './RecorderExtras';
 
 // ---------------------------------------------------------------------------
@@ -59,18 +60,21 @@ export function PerfPanel({ resolution, fps, mbps, encoder }) {
   const [stats, setStats] = useState(null);
   useEffect(() => {
     let alive = true;
-    let timer;
+    let busy = false;
     const tick = async () => {
+      if (busy) return;
+      busy = true;
       try {
         const s = await desktop.perfStats();
         if (alive) setStats(s);
       } catch {}
-      if (alive) timer = setTimeout(tick, 2000);
+      busy = false;
     };
     tick();
+    const stop = pollShown(tick, 2000);
     return () => {
       alive = false;
-      clearTimeout(timer);
+      stop();
     };
   }, []);
   const warnings = qualityWarnings({ resolution, fps, mbps, encoder, stats });

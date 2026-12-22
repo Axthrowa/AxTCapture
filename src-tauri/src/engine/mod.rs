@@ -1447,6 +1447,7 @@ mod live_tests {
         let Ok(dir) = std::env::var("AXT_LIVE_TEST") else { return };
         let mut settings = UserSettings::default();
         settings.output_dir = dir.clone();
+        settings.capture_without_game = true;
         settings.audio_game = true;
         settings.audio_mic = std::env::var("AXT_LIVE_MIC").is_ok();
         settings.allow_sounds = false;
@@ -1500,6 +1501,7 @@ mod live_tests {
 
         let mut settings = UserSettings::default();
         settings.output_dir = root.join("lib").to_string_lossy().to_string();
+        settings.capture_without_game = true;
         settings.allow_sounds = false;
         settings.linked_dirs = vec![root.join("obs").to_string_lossy().to_string()];
         settings.audio_mode = "apps".into();

@@ -100,6 +100,12 @@ pub(super) fn pick_target(user: &UserSettings, preferred: u64) -> WindowInfo {
         .unwrap_or_else(desktop_target)
 }
 
+/// Oyun yokken kayıt kapalıysa ve ortada oyun yoksa beklenir. Kullanıcının elle seçtiği pencere
+/// (`picked`) listede olmasa da oyun sayılır.
+pub(super) fn waits_for_game(user: &UserSettings, target: &WindowInfo, picked: bool) -> bool {
+    !user.capture_without_game && !target.known && !picked
+}
+
 pub(super) fn encoder_label(encoder: &str) -> &'static str {
     match encoder {
         "av1_nvenc" => "NVENC AV1",
@@ -338,7 +344,7 @@ pub(super) fn capture_worker(
             let wanted = *preferred.lock().unwrap_or_else(|e| e.into_inner());
             let next = pick_target(&user, wanted);
             let lost = current != 0 && !capture::window_alive(current);
-            let idle_now = !user.capture_without_game && !next.known;
+            let idle_now = waits_for_game(&user, &next, capture::window_alive(wanted));
             // Kendiliğinden açılan oturum sürerken yalnızca oyun penceresi kapanınca hat taşınır (oturum orada biter).
             let moving = if session.is_some() { lost } else { next.known || lost || idle_now };
             if next.hwnd != current && moving {
@@ -355,7 +361,7 @@ pub(super) fn capture_worker(
                 Some(DISK_FULL.to_string())
             } else if user.capture_off(&target.game) {
                 Some(format!("{} için kayıt kapalı (oyun ayarı).", target.game))
-            } else if !user.capture_without_game && !target.known {
+            } else if waits_for_game(&user, &target, capture::window_alive(wanted)) {
                 Some("Oyun bekleniyor · oyun yokken kayıt kapalı.".to_string())
             } else {
                 None
@@ -522,12 +528,14 @@ pub(super) fn capture_worker(
                     let game_name = game.clone();
                     let hud_assists = user.pubg_hud_assist;
                     thread::spawn(move || {
+                        // Segment tek ffmpeg süreciyle bir kez çözülür; tüm bölgeler oradan gelir.
+                        let found = crate::screen_detect::scan(&segment.path, builtin, &triggers).unwrap_or_default();
                         // Yerleşik HUD algılayıcısı (PUBG öldürme/yere yıkma).
                         if builtin {
                             let mut state = hud.lock().unwrap_or_else(|e| e.into_inner());
-                            let found = crate::hud_detect::scan_segment(&segment.path, &game_name, &mut state).unwrap_or_default();
+                            let events = crate::hud_detect::feed(&found.hud, &game_name, &mut state);
                             drop(state);
-                            for event in found {
+                            for event in events {
                                 if event.kind == "assist" && !hud_assists {
                                     continue;
                                 }
@@ -550,8 +558,8 @@ pub(super) fn capture_worker(
                                 });
                             }
                         }
-                        for trigger in triggers {
-                            let Ok(score) = crate::screen_detect::score(&segment.path, &trigger) else { continue };
+                        for (trigger, score) in triggers.into_iter().zip(found.scores) {
+                            let Some(score) = score else { continue };
                             if score < trigger.threshold {
                                 continue;
                             }
@@ -623,6 +631,9 @@ pub(super) fn capture_worker(
             }
             let result = match item.mark {
                 Some(mark) => save_from_segments(&segs, mark, &item.request, &game, &clips_dir(&user, &root)),
+                None if pipeline.is_none() && !user.capture_without_game => {
+                    Err("Açık oyun yok. Masaüstünü de kaydetmek için Ayarlar → Kayıt ayarları → “Oyun yokken de kaydet”i aç.".into())
+                }
                 None => Err("Tampon henüz boş. Birkaç saniye bekle.".into()),
             };
             let _ = item.request.reply.send(result);
@@ -732,6 +743,19 @@ pub(super) fn disk_low(buffer_free: Option<u64>, clips_free: Option<u64>, sessio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Listede olmayan oyunun penceresini elle seçen kullanıcı kayıtsız kalmamalı.
+    #[test]
+    fn picked_window_records_even_if_the_game_is_unknown() {
+        let mut user = UserSettings::default();
+        user.capture_without_game = false;
+        let desktop = desktop_target();
+        assert!(waits_for_game(&user, &desktop, false));
+        assert!(!waits_for_game(&user, &desktop, true), "elle seçilen pencere");
+        assert!(!waits_for_game(&user, &WindowInfo { known: true, ..desktop.clone() }, false));
+        user.capture_without_game = true;
+        assert!(!waits_for_game(&user, &desktop, false));
+    }
 
     #[test]
     fn recording_stops_while_the_session_can_still_be_saved() {

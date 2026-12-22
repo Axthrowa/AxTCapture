@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod olcum;
 mod audio_mix;
 mod affinity;
 mod asset_scope;
@@ -211,13 +213,17 @@ fn auto_edit(clip: &Clip) {
     if clip.kind != "clip" || clip.markers.is_empty() || matches!(clip.event_type.as_str(), "manual" | "voice" | "replay" | "") {
         return;
     }
-    let id = clip.id.clone();
+    let clip = clip.clone();
     std::thread::spawn(move || {
         affinity::pin_background();
         let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+        if share::games_open() {
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::AutoEdit(clip));
+            return;
+        }
         let Some(host) = HOST.get() else { return };
         let engine = host.state::<Engine>();
-        match engine.auto_edit_clip(&id) {
+        match engine.auto_edit_clip(&clip.id) {
             Ok(Some(edited)) => {
                 finish_clip(&engine, &edited);
                 let _ = host.emit("clip-saved", &edited);
@@ -238,6 +244,11 @@ fn transcode_later(id: String) {
     std::thread::spawn(move || {
         affinity::pin_background();
         let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+        // Sıra beklerken oyun açılmış olabilir.
+        if share::games_open() {
+            DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Av1(id));
+            return;
+        }
         if compress::pick_encoder().0 != "av1" {
             return;
         }
@@ -1321,12 +1332,23 @@ fn command_allowed(window: &str, command: &str) -> bool {
 
 /// Oyun içi kaplama: oyunun üstünde saydam, her zaman üstte, görev çubuğunda görünmeyen pencere.
 /// Kenarlıksız pencere modunda oyunun üstünde görünür; exclusive tam ekranda görünmez.
+/// Pencereyi gösterir ya da gizler ve arayüze bildirir. WebView2, gizlenen ve küçültülen pencerede
+/// `document.hidden` değerini değiştirmez (denendi); arayüz yoklamalarını bu olayla durdurur.
+fn set_shown(window: &tauri::WebviewWindow, shown: bool) {
+    let _ = if shown { window.show() } else { window.hide() };
+    tell_shown(window.app_handle(), window.label(), shown);
+}
+
+fn tell_shown(app: &tauri::AppHandle, label: &str, shown: bool) {
+    let _ = app.emit("window-shown", serde_json::json!({ "label": label, "shown": shown }));
+}
+
 fn toggle_overlay(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("overlay") {
         if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+            set_shown(&window, false);
         } else {
-            let _ = window.show();
+            set_shown(&window, true);
             let _ = window.set_focus();
             let _ = app.emit_to("overlay", "overlay-shown", 0);
         }
@@ -1412,7 +1434,7 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn hide_overlay(app: tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("overlay") {
-        let _ = window.hide();
+        set_shown(&window, false);
     }
 }
 
@@ -1565,7 +1587,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
+                set_shown(&window, true);
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
@@ -1650,12 +1672,12 @@ pub fn run() {
                 let mut shown = (String::new(), 0i64);
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(15));
-                    let snap = presence_app.state::<Engine>().snapshot();
-                    let id = snap.settings.discord_presence_id.trim().to_string();
+                    let id = presence_app.state::<Engine>().settings().discord_presence_id.trim().to_string();
                     if id.is_empty() {
                         presence = None;
                         continue;
                     }
+                    let snap = presence_app.state::<Engine>().snapshot();
                     if presence.as_ref().map_or(true, |(current, _)| *current != id) {
                         presence = discord_rpc::Presence::connect(&id).ok().map(|p| (id.clone(), p));
                         shown = (String::new(), 0);
@@ -1777,7 +1799,7 @@ pub fn run() {
                     if was_open && !open {
                         if settings.focus_on_exit {
                             if let Some(window) = watcher.get_webview_window("main") {
-                                let _ = window.show();
+                                set_shown(&window, true);
                                 let _ = window.set_focus();
                             }
                         }
@@ -1838,11 +1860,11 @@ pub fn run() {
             apply_launch(boot.launch_on_startup);
             if boot.start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
+                    set_shown(&window, false);
                 }
             } else {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
+                    set_shown(&window, true);
                     let _ = window.set_focus();
                 }
             }
@@ -1866,7 +1888,7 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
+                            set_shown(&window, true);
                             let _ = window.set_focus();
                         }
                     }
@@ -1885,7 +1907,7 @@ pub fn run() {
                     {
                         let app = tray.app_handle();
                         if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
+                            set_shown(&window, true);
                             let _ = window.set_focus();
                         }
                     }
@@ -1900,12 +1922,21 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let quit = window.app_handle().state::<Engine>().snapshot().settings.quit_on_close;
+                let quit = window.app_handle().state::<Engine>().settings().quit_on_close;
                 if quit {
                     return;
                 }
                 api.prevent_close();
                 let _ = window.hide();
+                tell_shown(window.app_handle(), window.label(), false);
+            }
+            // Simge durumuna küçültme ve geri açma; aynı durum yinelenince olay yollanmaz.
+            if let tauri::WindowEvent::Resized(_) = event {
+                static SMALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                let small = window.is_minimized().unwrap_or(false);
+                if window.label() == "main" && SMALL.swap(small, std::sync::atomic::Ordering::Relaxed) != small {
+                    tell_shown(window.app_handle(), "main", !small);
+                }
             }
         })
         .invoke_handler(move |invoke| {

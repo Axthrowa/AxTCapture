@@ -17,6 +17,10 @@ pub fn set_custom_dir(dir: &str) {
 
 /// Kurulumda `<kurulum>\ffmpeg\` (Tauri resources). Taşınabilir exe'nin yanına da konabilir.
 fn bundled_dir() -> Option<PathBuf> {
+    // Testler PATH'e bakmasın: ffmpeg bulunamayınca ona dayanan testler sessizce atlanıyordu.
+    #[cfg(test)]
+    return Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries").join("ffmpeg"));
+    #[cfg(not(test))]
     Some(std::env::current_exe().ok()?.parent()?.join("ffmpeg"))
 }
 
@@ -115,6 +119,13 @@ pub fn probe() -> Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Paketli ffmpeg yoksa testlerin yarısı bir şey denetlemez: scripts/fetch-ffmpeg.ps1
+    #[test]
+    fn tests_run_with_the_bundled_ffmpeg() {
+        assert_eq!(probe().source, "bundled");
+        assert!(probe().gfxcapture, "{:?}", probe());
+    }
 
     #[test]
     fn custom_beats_bundled_and_path_is_the_fallback() {

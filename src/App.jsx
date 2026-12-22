@@ -17,6 +17,7 @@ import { HardDrive } from 'lucide-react';
 import { desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
 import { installZoomKeys } from './lib/uiScale';
+import { isShown, onShown, pollShown } from './lib/events';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('library');
@@ -43,22 +44,27 @@ export default function App() {
   useEffect(() => {
     const load = () => desktop.storage().then(setStorage).catch(() => {});
     load();
-    const timer = setInterval(load, 60000);
-    return () => clearInterval(timer);
+    return pollShown(load, 60000);
   }, []);
   const storageWarn = storage && ((storage.limitBytes && storage.bytes / storage.limitBytes > 0.9) || (storage.freeBytes && storage.minFreeBytes && storage.freeBytes < storage.minFreeBytes * 1.5));
+  // Oyun yokken kayıt yeni kurulumda kapalı; açık olan mevcut kullanıcıya bir kez hatırlatılır.
+  const desktopCapture = config?.clipOptions?.captureWithoutGame;
+  useEffect(() => {
+    if (desktopCapture === undefined || localStorage.getItem('axt.desktopCaptureNote')) return;
+    localStorage.setItem('axt.desktopCaptureNote', '1');
+    if (desktopCapture) showNotification('Oyun yokken masaüstü de kaydediliyor. Kapatmak için: Ayarlar → Kayıt ayarları.');
+  }, [desktopCapture]);
   const [editorOpen, setEditorOpen] = useState({ key: 'editor' }); // { clip?, layout?, projectId? }
   const notifyRef = useRef(true);
   notifyRef.current = config?.clipOptions?.notifyClips !== false && !config?.clipOptions?.streamerMode;
 
   const fetchData = async () => {
     try {
-      const [statusRes, clipsRes, shotsRes, matchesRes, sessionRes] = await Promise.all([
+      const [statusRes, clipsRes, shotsRes, matchesRes] = await Promise.all([
         fetch('/api/status').then(r => r.json()),
         fetch('/api/clips').then(r => r.json()),
         fetch('/api/screenshots').then(r => r.json()),
-        fetch('/api/matches').then(r => r.json()),
-        fetch('/api/session/status').then(r => r.json())
+        fetch('/api/matches').then(r => r.json())
       ]);
       setStatus(statusRes.status);
       setGpu(statusRes.gpu);
@@ -66,7 +72,7 @@ export default function App() {
       if (Array.isArray(clipsRes)) setClips(clipsRes);
       if (Array.isArray(shotsRes)) setShots(shotsRes);
       if (Array.isArray(matchesRes)) setMatches(matchesRes);
-      setIsSessionRecording(sessionRes.isRecording || false);
+      setIsSessionRecording(statusRes.status?.mode === 'session');
     } catch (e) {
       console.warn('[App] Fetch data error:', e.message);
     }
@@ -91,15 +97,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    let stale = false;
     fetchData();
-    const poll = setInterval(async () => {
-      // Pencere gizliyken (tepsi / simge durumu) yoklama yapılmaz.
-      if (document.hidden) return;
+    const stopPoll = pollShown(async () => {
       try {
-        const [statusRes, sessionRes] = await Promise.all([
-          fetch('/api/status').then(r => r.json()),
-          fetch('/api/session/status').then(r => r.json())
-        ]);
+        const statusRes = await fetch('/api/status').then(r => r.json());
         if (statusRes.status) setStatus(statusRes.status);
         // FAZ S1 · Bozuk kayıt dosyası: kurtarıldıysa bildir; kurtarılamadıysa üzerine yazmak için onay iste.
         for (const note of statusRes.storage || []) {
@@ -112,7 +114,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
               .catch((err) => showNotification(String(err)));
           }
         }
-        setIsSessionRecording(sessionRes.isRecording || false);
+        setIsSessionRecording(statusRes.status?.mode === 'session');
       } catch (e) {
         // sessiz: bir sonraki turda tekrar dener
       }
@@ -124,7 +126,8 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
       try {
         const data = JSON.parse(event.data);
         if (data.type === 'library:changed') {
-          fetchData();
+          // Gizliyken liste yenilenmez; pencere açılınca bir kez yenilenir.
+          if (isShown()) fetchData(); else stale = true;
         } else if (data.type === 'notice') {
           if (data.message) showNotification(data.message);
         } else if (data.type === 'clip:saved') {
@@ -145,14 +148,17 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
     // yoksa uygulama odaktayken aynı tuş iki kez klip alır.
 
     // Pencere öne gelince klasörden silinen dosyalar hemen kütüphaneden düşsün (değiştiyse liste yenilenir).
-    const syncLibrary = () => { if (!document.hidden) desktop.syncLibrary().catch(() => {}); };
+    const syncLibrary = () => { if (isShown()) desktop.syncLibrary().catch(() => {}); };
     window.addEventListener('focus', syncLibrary);
-    document.addEventListener('visibilitychange', syncLibrary);
+    const stopSync = onShown((now) => {
+      if (now && stale) { stale = false; fetchData(); }
+      syncLibrary();
+    });
 
     return () => {
-      clearInterval(poll);
+      stopPoll();
+      stopSync();
       window.removeEventListener('focus', syncLibrary);
-      document.removeEventListener('visibilitychange', syncLibrary);
       ws.close();
     };
   }, []);

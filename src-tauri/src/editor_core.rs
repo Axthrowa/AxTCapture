@@ -12,14 +12,24 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub fn cmd(program: &str) -> Command {
-    let mut command = Command::new(crate::ffmpeg::program(program));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
+    let mut command = crate::capture::background(program);
     command.stdin(Stdio::null());
     command
+}
+
+#[cfg(test)]
+mod priority_tests {
+    /// Oyun açıkken dışa aktarma ve dönüştürme işlemciyi oyuna bırakır.
+    #[test]
+    fn heavy_work_runs_below_normal_priority() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{Foundation::HANDLE, System::Threading::GetPriorityClass};
+        let mut child = super::cmd("ffmpeg").args(["-v", "quiet", "-re", "-f", "lavfi", "-i", "color=d=20", "-f", "null", "-"]).spawn().unwrap();
+        let class = unsafe { GetPriorityClass(HANDLE(child.as_raw_handle() as _)) };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(class, 0x4000);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -182,8 +182,14 @@ const GAMES = [
   { process: "eldenring.exe", name: "Elden Ring", category: "RPG" },
 ];
 
-async function snap() {
-  return invoke("snapshot");
+// Aynı anda gelen istekler (klipler, görüntüler, maçlar) kütüphaneyi bir kez okur.
+let shared = null;
+function snap() {
+  if (!shared) {
+    shared = invoke("snapshot");
+    queueMicrotask(() => { shared = null; });
+  }
+  return shared;
 }
 
 const RESULTS = { win: "Zafer", loss: "Mağlubiyet", draw: "Berabere" };

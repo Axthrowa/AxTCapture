@@ -152,8 +152,25 @@ pub(super) fn settings_path() -> PathBuf {
     default_output_dir().join("settings.json")
 }
 
+/// Ayar dosyasını okur; yoksa oluşturur. "Oyun yokken kaydet" yeni kurulumda kapalıdır. Uygulamayı
+/// daha önce kullanmış birinin (veri klasörü duruyor) dosyası yoksa ya da okunamadıysa açık kalır.
+fn read_settings(path: &Path) -> UserSettings {
+    let used_before = path.parent().is_some_and(Path::is_dir);
+    let mut settings: UserSettings = fs_atomic::read_json_or_recover(path);
+    if fs_atomic::is_blocked(path) {
+        settings.capture_without_game = true;
+    } else if !path.exists() {
+        settings.capture_without_game = used_before;
+        // Karar şimdi yazılır: bir sonraki açılışta klasör her durumda var olacak.
+        if let Err(error) = fs_atomic::write_json(path, &settings) {
+            eprintln!("[ayarlar] ilk kayıt yazılamadı: {error}");
+        }
+    }
+    settings
+}
+
 pub(crate) fn load_settings() -> UserSettings {
-    let mut settings: UserSettings = fs_atomic::read_json_or_recover(&settings_path());
+    let mut settings = read_settings(&settings_path());
     // FAZ G3 · Eski dosyadaki düz sırlar keyring'e taşınır ve dosyadan silinir.
     if crate::cloud::migrate_secrets(&mut settings, crate::cloud::store_secret) {
         match save_settings_file(&settings) {
@@ -196,6 +213,39 @@ pub(super) fn clear_dir(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Yeni kurulumda oyun yokken kayıt kapalıdır; uygulamayı kullananın ayarı sessizce değişmez.
+    #[test]
+    fn desktop_capture_is_off_only_for_new_installs() {
+        let root = std::env::temp_dir().join(format!("axt-settings-{}", uuid::Uuid::new_v4()));
+        let read = |name: &str| read_settings(&root.join(name).join("settings.json")).capture_without_game;
+        assert!(!read("yeni"), "ilk açılış");
+        assert!(!read("yeni"), "ikinci açılışta klasör artık var, karar değişmemeli");
+
+        // Hiç ayar kaydetmemiş eski kullanıcı: klasörü var, settings.json yok.
+        fs::create_dir_all(root.join("eski").join("clips")).unwrap();
+        assert!(read("eski") && read("eski"));
+
+        let saved = |value: Option<bool>| {
+            let mut all = serde_json::to_value(UserSettings::default()).unwrap();
+            let map = all.as_object_mut().unwrap();
+            map.remove("captureWithoutGame");
+            map.extend(value.map(|v| ("captureWithoutGame".to_string(), v.into())));
+            all.to_string()
+        };
+        for (name, text, expected) in [
+            ("anahtarsiz", saved(None), true),
+            ("kapatmis", saved(Some(false)), false),
+            ("acik", saved(Some(true)), true),
+            ("bozuk", "{bozuk".to_string(), true),
+        ] {
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join("settings.json"), &text).unwrap();
+            assert_eq!(read(name), expected, "{name}");
+            assert_eq!(fs::read_to_string(root.join(name).join("settings.json")).unwrap(), text, "{name}: dosyaya dokunulmaz");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn ids_are_unique_within_the_same_millisecond() {
