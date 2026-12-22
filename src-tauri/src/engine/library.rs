@@ -104,6 +104,13 @@ impl Engine {
         changed || shown_changed
     }
 
+    /// Testler için: sonraki tur klasör zamanına bakmadan tam denetim yapar. Windows dosya zamanı
+    /// ~15 ms adımlarla ilerler; hızlı makinede silme önceki turla aynı adıma düşüp atlanabiliyor.
+    #[cfg(test)]
+    pub(super) fn force_full_sync(&self) {
+        self.library_sync.lock().unwrap_or_else(|e| e.into_inner()).checked = None;
+    }
+
     /// Klibi paylaşım hedefine yükler ve bağlantıyı klibe yazar.
     pub fn share_clip(&self, id: &str, privacy: &str, expiry_days: u32) -> Result<Clip, String> {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -652,7 +659,7 @@ impl Engine {
             if age < 20 {
                 continue;
             }
-            let id = format!("ext{}", new_id_unique());
+            let id = format!("ext{}", new_id());
             let duration = capture::probe_duration(&path).unwrap_or(0.0);
             let thumb = thumbs.join(format!("{id}.jpg"));
             let made = hidden_command("ffmpeg")

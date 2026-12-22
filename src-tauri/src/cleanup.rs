@@ -40,10 +40,14 @@ struct Meta {
     protected: bool,
 }
 
-fn library(root: &Path) -> Vec<(String, Meta)> {
-    let Ok(raw) = fs::read_to_string(root.join("clips.json")) else { return Vec::new() };
-    let Ok(clips) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else { return Vec::new() };
-    clips
+/// Kütüphane okunamıyorsa `None`: hangi klibin korunduğu bilinmeden hiçbir şey silinmez.
+fn library(root: &Path) -> Option<Vec<(String, Meta)>> {
+    let path = root.join("clips.json");
+    let clips: Vec<serde_json::Value> = crate::engine::fs_atomic::read_json_or_recover(&path);
+    if crate::engine::fs_atomic::is_blocked(&path) {
+        return None;
+    }
+    let lib = clips
         .iter()
         .filter_map(|clip| {
             let path = clip.get("path")?.as_str()?.to_string();
@@ -52,14 +56,15 @@ fn library(root: &Path) -> Vec<(String, Meta)> {
             let in_album = clip.get("albums").and_then(|a| a.as_array()).is_some_and(|a| !a.is_empty());
             Some((path, Meta { session, protected: favorite || in_album }))
         })
-        .collect()
+        .collect();
+    Some(lib)
 }
 
 pub fn run(root: &Path, settings: &UserSettings) {
     if !settings.cleanup_enabled {
         return;
     }
-    let lib = library(root);
+    let Some(lib) = library(root) else { return };
     let meta = |path: &Path| {
         let needle = path.to_string_lossy();
         lib.iter().find(|(p, _)| p.eq_ignore_ascii_case(&needle)).map(|(_, m)| m)

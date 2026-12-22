@@ -125,7 +125,8 @@ mod tests {
         let clip = dir.join("klip.mp4");
         let made = hidden("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:d=4", "-f", "lavfi", "-i", "sine=d=4"])
-            .args(["-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .args(crate::ffmpeg::h264_cpu(12, "veryfast"))
+            .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
             .arg(&clip)
             .status();
         if !made.map(|s| s.success()).unwrap_or(false) {

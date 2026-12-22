@@ -29,6 +29,7 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 
 core_affinity = "0.8"
 keyring = "3"
+uuid = { version = "1", features = ["v7"] }
 futures-util = "0.3"
 sha2 = "0.10"
 hmac = "0.12"

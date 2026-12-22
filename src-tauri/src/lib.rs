@@ -17,6 +17,7 @@ mod editor;
 mod editor_core;
 mod elevate;
 mod engine;
+mod ffmpeg;
 mod games;
 mod hdr;
 mod kick_listener;
@@ -61,6 +62,12 @@ fn snapshot(state: State<Engine>) -> AppSnapshot {
 #[tauri::command]
 fn status(state: State<Engine>) -> AppSnapshot {
     state.status()
+}
+
+/// FAZ S1 · Okunamayan kayıt dosyasının üzerine yazılmasına kullanıcı onay verdi.
+#[tauri::command]
+fn storage_allow_overwrite(file: String) -> Result<(), String> {
+    engine::fs_atomic::allow_overwrite(&file)
 }
 
 /// Klasörden silinen dosyaları kütüphaneden düşer (pencere öne gelince arayüz çağırır).
@@ -1806,6 +1813,7 @@ pub fn run() {
             backup_restore,
             relink_missing,
             status,
+            storage_allow_overwrite,
             sync_library,
             supercut,
             split_session,
