@@ -15,11 +15,11 @@ use std::time::{Duration, SystemTime};
 use crate::models::ScreenTrigger;
 
 /// Şablonun karşılaştırma genişliği (piksel).
-const WIDTH: u32 = 96;
+pub(crate) const WIDTH: u32 = 96;
 /// Bölgenin her yanda genişletilme oranı (kaymaya tolerans).
-const MARGIN: f32 = 0.15;
+pub(crate) const MARGIN: f32 = 0.15;
 
-fn region(trigger: &ScreenTrigger) -> [f32; 4] {
+pub(crate) fn region(trigger: &ScreenTrigger) -> [f32; 4] {
     let r = &trigger.region;
     let get = |i: usize, d: f32| r.get(i).copied().unwrap_or(d).clamp(0.0, 1.0);
     let (x, y) = (get(0, 0.0), get(1, 0.0));
@@ -28,7 +28,7 @@ fn region(trigger: &ScreenTrigger) -> [f32; 4] {
     [x, y, w, h]
 }
 
-fn crop_expr([x, y, w, h]: [f32; 4]) -> String {
+pub(crate) fn crop_expr([x, y, w, h]: [f32; 4]) -> String {
     format!("crop=w=iw*{w:.5}:h=ih*{h:.5}:x=iw*{x:.5}:y=ih*{y:.5}")
 }
 
@@ -53,20 +53,34 @@ pub fn make_template(image: &Path, region_frac: [f32; 4], out: &Path) -> Result<
     }
 }
 
-/// Filtre grafiğinin [o] çıkışındaki ham kareler. Videoda yalnızca anahtar kareler çözülür;
-/// `passthrough` olmazsa ffmpeg onları kare hızını doldurmak için çoğaltır (2 yerine 64 kare).
-fn decode(input: &Path, graph: &str) -> Result<Vec<u8>, String> {
+/// Videonun hangi kareleri çözülür.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Frames {
+    /// Yalnız anahtar kareler: kendi kaydımızda saniyede bir tane.
+    Key,
+    All,
+    /// Verilen saniyedeki tek kare.
+    At(f64),
+}
+
+/// Filtre grafiğinin [o] çıkışındaki ham kareler. `passthrough` olmazsa ffmpeg anahtar kareleri
+/// kare hızını doldurmak için çoğaltır (2 yerine 64 kare).
+pub(crate) fn decode(input: &Path, graph: &str, frames: Frames) -> Result<Vec<u8>, String> {
     let mut command = crate::capture::background("ffmpeg");
     // Bölgeler küçük: süzgeç başına iş parçacığı açmak, işin kendisinden pahalı.
     command.args(["-hide_banner", "-loglevel", "error", "-filter_complex_threads", "1"]);
     let video = input.extension().is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "mkv" | "mp4" | "mov" | "webm"));
-    if video {
-        command.args(["-skip_frame", "nokey"]);
+    match frames {
+        Frames::Key if video => drop(command.args(["-skip_frame", "nokey"])),
+        Frames::At(second) => drop(command.args(["-ss", &format!("{:.3}", second.max(0.0))])),
+        _ => {}
+    }
+    command.arg("-i").arg(input).args(["-filter_complex", graph, "-map", "[o]", "-fps_mode", "passthrough"]);
+    if matches!(frames, Frames::At(_)) {
+        command.args(["-frames:v", "1"]);
     }
     let out = command
-        .arg("-i")
-        .arg(input)
-        .args(["-filter_complex", graph, "-map", "[o]", "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+        .args(["-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .tool_output(LONG)
@@ -77,15 +91,23 @@ fn decode(input: &Path, graph: &str) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-struct Template {
-    w: usize,
-    h: usize,
+pub(crate) struct Template {
+    pub w: usize,
+    pub h: usize,
     pixels: Vec<f32>,
     mean: f32,
     norm: f32,
 }
 
-fn load_template(path: &str) -> Result<std::sync::Arc<Template>, String> {
+impl Template {
+    pub fn new(w: usize, h: usize, pixels: Vec<f32>) -> Self {
+        let mean = pixels.iter().sum::<f32>() / pixels.len() as f32;
+        let norm = pixels.iter().map(|p| (p - mean) * (p - mean)).sum::<f32>().sqrt();
+        Template { w, h, pixels, mean, norm }
+    }
+}
+
+pub(crate) fn load_template(path: &str) -> Result<std::sync::Arc<Template>, String> {
     static CACHE: Mutex<Option<HashMap<String, std::sync::Arc<Template>>>> = Mutex::new(None);
     if let Some(hit) = CACHE.lock().ok().and_then(|c| c.as_ref().and_then(|m| m.get(path).cloned())) {
         return Ok(hit);
@@ -94,16 +116,13 @@ fn load_template(path: &str) -> Result<std::sync::Arc<Template>, String> {
     if !Path::new(path).is_file() {
         return Err("Şablon dosyası yok.".into());
     }
-    let raw = decode(Path::new(path), &format!("[0:v:0]scale={WIDTH}:-2,format=gray[o]"))?;
+    let raw = decode(Path::new(path), &format!("[0:v:0]scale={WIDTH}:-2,format=gray[o]"), Frames::Key)?;
     let w = WIDTH as usize;
     let h = raw.len() / w;
     if h < 2 {
         return Err("Şablon çok küçük.".into());
     }
-    let pixels: Vec<f32> = raw[..w * h].iter().map(|&p| p as f32).collect();
-    let mean = pixels.iter().sum::<f32>() / pixels.len() as f32;
-    let norm = pixels.iter().map(|p| (p - mean) * (p - mean)).sum::<f32>().sqrt();
-    let template = std::sync::Arc::new(Template { w, h, pixels, mean, norm });
+    let template = std::sync::Arc::new(Template::new(w, h, raw[..w * h].iter().map(|&p| p as f32).collect()));
     if let Ok(mut cache) = CACHE.lock() {
         cache.get_or_insert_with(HashMap::new).insert(path.to_string(), std::sync::Arc::clone(&template));
     }
@@ -111,12 +130,17 @@ fn load_template(path: &str) -> Result<std::sync::Arc<Template>, String> {
 }
 
 /// Bir görüntüdeki en iyi NCC (−1…1); şablon görüntü içinde kaydırılarak aranır.
-fn best_ncc(image: &[u8], iw: usize, ih: usize, t: &Template) -> f32 {
+pub(crate) fn best_ncc(image: &[u8], iw: usize, ih: usize, t: &Template) -> f32 {
+    best_match(image, iw, ih, t).0
+}
+
+/// En iyi NCC ve bulunduğu yer (x, y).
+pub(crate) fn best_match(image: &[u8], iw: usize, ih: usize, t: &Template) -> (f32, usize, usize) {
     if iw < t.w || ih < t.h || t.norm <= f32::EPSILON {
-        return 0.0;
+        return (0.0, 0, 0);
     }
     let n = (t.w * t.h) as f32;
-    let mut best = -1.0f32;
+    let mut best = (-1.0f32, 0, 0);
     for oy in 0..=(ih - t.h) {
         for ox in 0..=(iw - t.w) {
             let mut sum = 0.0f32;
@@ -137,8 +161,8 @@ fn best_ncc(image: &[u8], iw: usize, ih: usize, t: &Template) -> f32 {
                 continue;
             }
             let score = cross / (var.sqrt() * t.norm);
-            if score > best {
-                best = score;
+            if score > best.0 {
+                best = (score, ox, oy);
             }
         }
     }
@@ -146,13 +170,16 @@ fn best_ncc(image: &[u8], iw: usize, ih: usize, t: &Template) -> f32 {
 }
 
 /// Şablonun aranacağı bölgenin süzgeci (gri) ve boyutu.
-fn search_area(trigger: &ScreenTrigger, template: &Template) -> (String, usize, usize) {
+pub(crate) fn search_area(trigger: &ScreenTrigger, template: &Template) -> (String, usize, usize) {
     let [x, y, w, h] = region(trigger);
-    // Kayma toleransı için genişletilmiş bölge.
-    let bx = (x - w * MARGIN).max(0.0);
-    let by = (y - h * MARGIN).max(0.0);
-    let bw = ((x + w + w * MARGIN).min(1.0) - bx).max(0.001);
-    let bh = ((y + h + h * MARGIN).min(1.0) - by).max(0.001);
+    let [bx, by, bw, bh] = if let [sx, sy, sw, sh] = trigger.search[..] {
+        let (sx, sy) = (sx.clamp(0.0, 1.0 - w), sy.clamp(0.0, 1.0 - h));
+        [sx, sy, sw.clamp(w, 1.0 - sx), sh.clamp(h, 1.0 - sy)]
+    } else {
+        // Kayma toleransı için genişletilmiş bölge.
+        let (bx, by) = ((x - w * MARGIN).max(0.0), (y - h * MARGIN).max(0.0));
+        [bx, by, ((x + w + w * MARGIN).min(1.0) - bx).max(0.001), ((y + h + h * MARGIN).min(1.0) - by).max(0.001)]
+    };
     let big_w = ((template.w as f32 * bw / w).round() as usize).max(template.w);
     let big_h = ((template.h as f32 * bh / h).round() as usize).max(template.h);
     (format!("{},scale={big_w}:{big_h},format=gray", crop_expr([bx, by, bw, bh])), big_w, big_h)
@@ -177,7 +204,7 @@ pub struct Scan {
 }
 
 /// Puan eşiğin bu kadar altına inmeden bildirim ekrandan kalkmış sayılmaz (sıkıştırma ve solma payı).
-const NEAR: f32 = 0.07;
+pub(crate) const NEAR: f32 = 0.07;
 
 /// Bir tetikleyicinin ekrandaki durumu; segmentler arasında korunur.
 #[derive(Default)]
@@ -197,9 +224,9 @@ pub struct Hit {
 }
 
 impl Sighting {
-    /// Bildirim kaybolup yeniden çıkınca bekleme süresi dolmasa da yeni olaydır; `repeats` yanlışsa
-    /// (ölüm, maç sonu) bekleme süresi her zaman uygulanır. Kaybolmadan süren bildirim, bekleme süresi
-    /// dolunca yeniden sayılır.
+    /// Bildirim kaybolup yeniden çıkınca bekleme süresi dolmasa da yeni olaydır; kaybolmadan sürerse
+    /// bekleme süresi dolunca yeniden sayılır. `repeats` yanlışsa (ölüm, maç sonu) ikisi birden gerekir:
+    /// hem kaybolup yeniden çıkmalı hem bekleme süresi dolmalı.
     pub fn push(&mut self, trigger: &ScreenTrigger, repeats: bool, at: SystemTime, score: f32) -> Option<Hit> {
         if score < trigger.threshold - NEAR {
             let gone = std::mem::replace(self, Sighting { fired: self.fired, ..Default::default() });
@@ -212,7 +239,8 @@ impl Sighting {
         }
         let new = !std::mem::replace(&mut self.matched, true);
         let waited = self.fired.map_or(true, |t| at.duration_since(t).unwrap_or_default() > Duration::from_secs(trigger.cooldown as u64));
-        if !waited && !(new && repeats) {
+        let counts = if repeats { waited || new } else { waited && new };
+        if !counts {
             return None;
         }
         self.fired = Some(at);
@@ -236,7 +264,7 @@ pub fn scan(input: &Path, hud: bool, triggers: &[ScreenTrigger]) -> Result<Scan,
         graph.push_str(&format!(";[s{i}]{filter},format=rgb24,pad={width}:{h}:0:0[p{i}]"));
     }
     graph.push_str(&if count > 1 { format!(";{}vstack=inputs={count}[o]", labels("p")) } else { ";[p0]null[o]".into() });
-    let raw = decode(input, &graph)?;
+    let raw = decode(input, &graph, Frames::Key)?;
 
     let row = width * 3;
     let frame = row * areas.iter().map(|(_, _, h)| h).sum::<usize>();
@@ -326,6 +354,8 @@ mod tests {
         assert_eq!(hits(true, &[0.9; 9]), [(0, true), (7, true)]);
         // Ölüm ve maç sonu saniyeler içinde tekrarlanamaz.
         assert_eq!(hits(false, &[0.9, 0.1, 0.9, 0.1, 0.1, 0.1, 0.1, 0.9]), [(0, true), (7, true)]);
+        // Ekranda uzun kalan ölüm ekranı tek ölümdür.
+        assert_eq!(hits(false, &[0.9; 20]), [(0, true)]);
     }
 
     #[test]
@@ -341,9 +371,7 @@ mod tests {
         let t_h = 4;
         let pattern: Vec<u8> = (0..t_w * t_h).map(|i| ((i * 37) % 251) as u8).collect();
         let pixels: Vec<f32> = pattern.iter().map(|&p| p as f32).collect();
-        let mean = pixels.iter().sum::<f32>() / pixels.len() as f32;
-        let norm = pixels.iter().map(|p| (p - mean) * (p - mean)).sum::<f32>().sqrt();
-        let t = Template { w: t_w, h: t_h, pixels, mean, norm };
+        let t = Template::new(t_w, t_h, pixels);
         // 12x6 görüntü, desen (3,1) konumunda
         let (iw, ih) = (12, 6);
         let mut image = vec![10u8; iw * ih];

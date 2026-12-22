@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Trash2, Crosshair, FlaskConical, X } from 'lucide-react';
+import { Plus, Trash2, Crosshair, FlaskConical, GraduationCap, X } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
-import { EVENT_LABELS } from './RecorderExtras';
+import { Button, EVENT_LABELS } from './RecorderExtras';
+import TeachFromClip from './TeachFromClip';
 
 const EVENT_CHOICES = ['kill', 'knock', 'headshot', 'ace', 'clutch', 'death', 'assist', 'goal', 'save', 'demolish'];
 
@@ -15,8 +16,8 @@ export function addTriggers(opt, added) {
   return { screenTriggers: [...(opt.screenTriggers || []), ...added], gameProfiles };
 }
 
-/** Ekran görüntüsü üzerinde sürükleyerek bölge seçimi (kesir olarak [x, y, w, h]). */
-function RegionPicker({ src, region, onChange }) {
+/** Görüntü ya da video üzerinde sürükleyerek bölge seçimi (kesir olarak [x, y, w, h]); onChange yoksa kilitli. */
+export function RegionPicker({ src, region, onChange, children }) {
   const box = useRef(null);
   const start = useRef(null);
   const at = (e) => {
@@ -27,6 +28,7 @@ function RegionPicker({ src, region, onChange }) {
     <div
       ref={box}
       onPointerDown={(e) => {
+        if (!onChange) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         start.current = at(e);
         onChange([...start.current, 0, 0]);
@@ -38,12 +40,12 @@ function RegionPicker({ src, region, onChange }) {
         onChange([Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)]);
       }}
       onPointerUp={() => (start.current = null)}
-      className="relative select-none cursor-crosshair rounded-lg overflow-hidden ring-1 ring-slate-700"
+      className={`relative select-none ${onChange ? 'cursor-crosshair' : ''} rounded-lg overflow-hidden ring-1 ring-slate-700`}
     >
-      <img src={src} alt="" draggable={false} className="block w-full" />
+      {children || <img src={src} alt="" draggable={false} className="block w-full" />}
       {region && region[2] > 0 && (
         <div
-          className="absolute border-2 border-lime-400 bg-lime-400/15"
+          className="pointer-events-none absolute border-2 border-lime-400 bg-lime-400/15"
           style={{ left: `${region[0] * 100}%`, top: `${region[1] * 100}%`, width: `${region[2] * 100}%`, height: `${region[3] * 100}%` }}
         />
       )}
@@ -55,6 +57,8 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   const triggers = Array.isArray(opt.screenTriggers) ? opt.screenTriggers : [];
   const [shots, setShots] = useState([]);
   const [games, setGames] = useState([]);
+  const [clips, setClips] = useState([]);
+  const [lesson, setLesson] = useState(null); // klipten öğretme sihirbazı: { game, region, event, label }
   const [draft, setDraft] = useState(null); // { shot, region, game, event, label, threshold }
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -68,18 +72,26 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   }, []);
   const choicesFor = (game) => {
     const g = catalog.find((x) => x.game.toLowerCase() === String(game || '').toLowerCase());
-    return g ? g.events.map((e) => [e.id, e.label]) : EVENT_CHOICES.map((k) => [k, EVENT_LABELS[k] || k]);
+    return g ? g.events.map((e) => [e.id, e.label, e.kind]) : EVENT_CHOICES.map((k) => [k, EVENT_LABELS[k] || k]);
   };
   const labelFor = (game, id) => choicesFor(game).find(([k]) => k === id)?.[1] || EVENT_LABELS[id] || id;
 
   useEffect(() => {
     fetch('/api/screenshots').then((r) => r.json()).then((list) => setShots(Array.isArray(list) ? list : [])).catch(() => {});
+    fetch('/api/clips').then((r) => r.json()).then((list) => setClips((Array.isArray(list) ? list : []).filter((c) => c.path && c.game && !c.missing && c.kind !== 'screenshot'))).catch(() => {});
     fetch('/api/games/supported').then((r) => r.json()).then((d) => setGames([...new Set((d.games || []).map((g) => g.name))])).catch(() => {});
   }, []);
 
   // "Öğret" düğmesi (Rekabetçi oyunlar): oyun ve önerilen bölgeyle taslak aç.
   useEffect(() => {
     if (!preset) return;
+    if (clips.some((c) => c.game.toLowerCase() === preset.game.toLowerCase())) {
+      setDraft(null);
+      setLesson({ ...preset, event: preset.event || 'kill' });
+      setMessage('');
+      box.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     setDraft({ shot: shots[0] || null, region: preset.region, game: preset.game, event: preset.event || 'kill', label: preset.label || '', threshold: 0.75 });
     setMessage(shots.length ? 'Önerilen bölge işaretlendi; simgeyi tam saracak şekilde sürükleyerek düzelt.' : '');
     box.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -139,20 +151,38 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
         <div>
           <div className="text-sm font-semibold text-white">Ekrandan algılama</div>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
-            Battlefield 6, Fortnite, VALORANT gibi resmi verisi olmayan oyunlarda: bir ekran görüntüsünde öldürme bildiriminin çıktığı bölgeyi seç.
+            Battlefield 6, Fortnite, VALORANT gibi resmi verisi olmayan oyunlarda: olayın bildirimini kendi klibinde ya da bir ekran görüntüsünde göster.
             Kayıt sırasında aynı bölge saniyede bir kontrol edilir; benzerlik eşiği geçince otomatik klip alınır. Oyun belleğine dokunulmaz.
           </p>
         </div>
-        {!draft && (
-          <button
-            onClick={() => setDraft({ shot: shots[0] || null, region: null, game: games[0] || '', event: 'kill', label: '', threshold: 0.75 })}
-            className="shrink-0 flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-          >
-            <Plus className="w-3.5 h-3.5" /> Yeni algılayıcı
-          </button>
+        {!draft && !lesson && (
+          <div className="flex shrink-0 gap-2">
+            {clips.length > 0 && (
+              <Button tone="primary" onClick={() => { setMessage(''); setLesson({ game: clips[0].game }); }}>
+                <GraduationCap className="w-3.5 h-3.5" /> Klipten öğret
+              </Button>
+            )}
+            <Button onClick={() => setDraft({ shot: shots[0] || null, region: null, game: games[0] || '', event: 'kill', label: '', threshold: 0.75 })}>
+              <Plus className="w-3.5 h-3.5" /> Ekran görüntüsünden
+            </Button>
+          </div>
         )}
       </div>
       {message && <p className="text-xs text-amber-300">{message}</p>}
+
+      {lesson && (
+        <TeachFromClip
+          key={`${lesson.game}:${lesson.nonce || ''}`}
+          opt={opt}
+          setOpt={setOpt}
+          preset={lesson}
+          clips={clips}
+          games={[...new Set(clips.map((c) => c.game))]}
+          choicesFor={choicesFor}
+          labelFor={labelFor}
+          onClose={() => setLesson(null)}
+        />
+      )}
 
       {draft && (
         <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 space-y-3">

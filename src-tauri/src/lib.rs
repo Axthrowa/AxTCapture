@@ -37,6 +37,7 @@ mod pubg_replay;
 mod share;
 mod stats;
 mod telemetry;
+mod teach;
 mod tool;
 mod toast;
 mod voice;
@@ -650,6 +651,43 @@ async fn make_screen_template(app: tauri::AppHandle, image: String, region: Vec<
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Deserialize)]
+struct TeachSample {
+    path: String,
+    second: f64,
+}
+
+/// Kliplerde işaretlenen anlardan şablon çıkarır; şablon yolunu, beklenen puanı ve arama alanını döner.
+#[tauri::command]
+async fn teach_screen_trigger(app: tauri::AppHandle, samples: Vec<TeachSample>, region: Vec<f32>) -> Result<(String, teach::Lesson), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let samples = samples.iter().map(|s| Ok((asset_scope::ensure_in_roots(&s.path)?, s.second))).collect::<Result<Vec<_>, String>>()?;
+        let root = std::path::PathBuf::from(app.state::<Engine>().snapshot().settings.output_dir).join("templates");
+        let out = root.join(format!("sablon-{}.png", chrono::Local::now().timestamp_millis()));
+        let lesson = teach::learn(&samples, &region, &out)?;
+        Ok((out.to_string_lossy().to_string(), lesson))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Bir klibin saniye saniye eşleşme puanları.
+#[tauri::command]
+async fn scan_screen_trigger(trigger: models::ScreenTrigger, path: String) -> Result<Vec<f32>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        asset_scope::ensure_in_roots(&trigger.template)?;
+        teach::scores(&asset_scope::ensure_in_roots(&path)?, &trigger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Taranmış kliplerde hangi anların bulunduğu; `expected` verilirse eşik de seçilir.
+#[tauri::command]
+fn screen_trigger_report(trigger: models::ScreenTrigger, clips: Vec<teach::Tried>, expected: Option<f32>) -> teach::Report {
+    teach::report(&trigger, &clips, expected)
 }
 
 /// İçe aktarılan tetikleyici paketindeki şablon görüntüsünü kaydeder.
@@ -1536,6 +1574,9 @@ pub fn run() {
         make_screen_template,
         save_screen_template,
         test_screen_trigger,
+        teach_screen_trigger,
+        scan_screen_trigger,
+        screen_trigger_report,
         share_clip,
         refresh_share_link,
         copy_clip_file,

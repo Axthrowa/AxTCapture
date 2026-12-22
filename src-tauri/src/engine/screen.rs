@@ -69,8 +69,8 @@ pub(super) fn detect(segment: &Segment, game: &str, builtin: bool, hud_assists: 
     }
     for (trigger, scores) in triggers.iter().zip(&found.scores) {
         // Tetikleyicinin olayı katalog kimliği olabilir (victory_royale, knife_kill…); genel türü katalogdan gelir.
-        let kind = crate::auto_events::event(game, &trigger.event).map_or(trigger.event.as_str(), |e| e.kind);
-        let repeats = !matches!(kind, "death" | "ace" | "win" | "matchend");
+        let kind = crate::auto_events::kind(game, &trigger.event);
+        let repeats = crate::auto_events::repeats(kind);
         let title = if trigger.label.is_empty() { "Ekrandan algılandı" } else { &trigger.label };
         let seen = memory.seen.entry(trigger.id.clone()).or_default();
         for (i, score) in scores.iter().flatten().enumerate() {
