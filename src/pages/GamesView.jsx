@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { call } from '../lib/desktop';
+import { useHold } from '../lib/useHold';
 import { 
   Gamepad2, 
   Plus, 
@@ -30,6 +31,7 @@ export default function GamesView({ activeGame, hotkeys }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [newProcess, setNewProcess] = useState('');
   const [newName, setNewName] = useState('');
+  useHold(!!(newProcess || newName));
   const [newCategory, setNewCategory] = useState('Custom');
   const [isAdding, setIsAdding] = useState(false);
   const [message, setMessage] = useState(null);

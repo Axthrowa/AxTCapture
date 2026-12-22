@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { X, Link2, Trash2, Star, Scissors, Check, Film, Gauge, Camera, Bookmark, Disc, Zap, HardDrive, Clock, Gamepad2 } from 'lucide-react';
 import { call, desktop, formatBytes, formatClock, timeAgo } from '../lib/desktop';
-import { pollShown } from '../lib/events';
+import { closeWhenHidden, pollShown } from '../lib/events';
 
 // FAZ M6 · Oyun içi pano: kayıt durumu, oynama süresi, depolama, kalite ve tıklanabilir kısayol eylemleri.
 function since(iso) {
@@ -111,6 +111,8 @@ export default function Overlay() {
     try { return localStorage.getItem('axt.overlay.tab') || 'clips'; } catch { return 'clips'; }
   });
   const [dashOn, setDashOn] = useState(true);
+  // Oyunda sık açılıp kapanır; hemen kapatılırsa her açılış pencereyi yeniden kurar.
+  useEffect(() => closeWhenHidden(300000), []);
   useEffect(() => {
     call('snapshot').then((snap) => {
       const game = snap?.live?.game || '';

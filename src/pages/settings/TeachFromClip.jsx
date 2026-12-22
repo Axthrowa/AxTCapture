@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Eye, GraduationCap, Plus, Trash2, X } from 'lucide-react';
 import { call, formatClock } from '../../lib/desktop';
+import { useHold } from '../../lib/useHold';
 import { releaseVideo } from '../../shell/eventMarkers';
 import { RegionPicker, addTriggers } from './ScreenTriggers';
 import { Button } from '../../components/ui';
@@ -21,6 +22,7 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
   const [event, setEvent] = useState(preset?.event || 'kill');
   const [label, setLabel] = useState(preset?.label || '');
   const [clipId, setClipId] = useState('');
+  useHold();
   const [second, setSecond] = useState(0);
   const [length, setLength] = useState(0);
   const [region, setRegion] = useState(preset?.region || null);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Save, Search, Settings as SettingsIcon } from 'lucide-react';
 import { RowFilter } from '../components/ui';
+import { useHold } from '../lib/useHold';
 import { ADVANCED_SECTIONS, NAV, SECTION_LABEL, hiddenIn, isAdvanced, searchSettings } from '../lib/settingsIndex';
 import BasicPanel from './settings/BasicPanel';
 import HotkeysPanel from './settings/HotkeysPanel';
@@ -171,6 +172,7 @@ export default function SettingsView({ config, onSaveConfig, onFreeUp }) {
 
   // Otomatik kaydetme: değişiklikten 0,7 sn sonra sessizce kaydedilir; sayfadan çıkarken bekleyen değişiklik yazılır.
   const [saveState, setSaveState] = useState('saved'); // saved | dirty | saving
+  useHold(saveState !== 'saved');
   const firstRender = useRef(true);
   const pending = useRef(null);
   const saveNow = async (data, silent = true) => {

@@ -1,5 +1,7 @@
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { releaseWhenIdle } from './idle';
 
 // Dinleyiciyi bırakan işlevi hemen döner. `listen` sonucunu beklemeden bırakılırsa da dinleyici geride kalmaz.
 export function onEvent(name, handler) {
@@ -32,6 +34,20 @@ export function onShown(fn) {
   watchers.add(run);
   document.addEventListener('visibilitychange', run);
   return () => { watchers.delete(run); document.removeEventListener('visibilitychange', run); };
+}
+
+// Pencere `ms` boyunca gizli kalırsa kapatılır; hemen önce `before` çağrılır.
+export function closeWhenHidden(ms, before) {
+  if (!inApp) return () => {};
+  return releaseWhenIdle({
+    ms,
+    isShown,
+    onShown,
+    release: () => {
+      before?.();
+      invoke('release_window').catch(() => {});
+    },
+  });
 }
 
 // Pencere görünürken `ms` aralıkla yoklar; gizliyken durur, yeniden görününce hemen bir kez çalışır.

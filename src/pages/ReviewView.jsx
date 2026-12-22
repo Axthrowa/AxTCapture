@@ -17,6 +17,7 @@ import {
   FileText
 } from 'lucide-react';
 import TelestratorCanvas from '../components/TelestratorCanvas';
+import { useHold } from '../lib/useHold';
 import TimelineScrubber from '../components/TimelineScrubber';
 
 export default function ReviewView({ clip, onBack }) {
@@ -28,6 +29,7 @@ export default function ReviewView({ clip, onBack }) {
   const [isMuted, setIsMuted] = useState(false);
   const [notes, setNotes] = useState(clip?.notes || '');
   const [savedNote, setSavedNote] = useState(false);
+  useHold();
 
   const eventTitle = (type) => {
     if (type === 'death') return 'Ölüm';

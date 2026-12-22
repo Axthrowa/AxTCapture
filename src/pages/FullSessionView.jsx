@@ -21,6 +21,7 @@ import {
   Scissors
 } from 'lucide-react';
 import { desktop } from '../lib/desktop';
+import { useHold } from '../lib/useHold';
 import { MarkerIcon, markerStyle } from '../shell/eventMarkers';
 
 function EventBar({ marks = [], duration = 0 }) {
@@ -53,6 +54,7 @@ export default function FullSessionView({ activeGame }) {
   const [activeMonitor, setActiveMonitor] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [showConfig, setShowConfig] = useState(false);
+  useHold(showConfig);
   // FAZ M2 · Uzun kaydı maçlara böl
   const [splitting, setSplitting] = useState(null);
   const [splitNote, setSplitNote] = useState({});

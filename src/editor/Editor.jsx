@@ -34,6 +34,7 @@ import { TRANSITIONS } from './engine/transitions';
 import { editorApi, onFileDrop, isDesktop, fileUrl } from './api';
 import { IconButton } from './ui';
 import { Toast } from '../components/ui';
+import { useHold } from '../lib/useHold';
 import { textItem as makeText, upgradeProject } from './model';
 import logo from '../assets/logo.png';
 
@@ -86,6 +87,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   const store = useProjectStore(newProject());
   const { project, commit, undo, redo, canUndo, canRedo, reset } = store;
   const [selection, setSelection] = useState({ type: 'none' });
+  useHold();
   const [leftTab, setLeftTab] = useState('library');
   const [rightTab, setRightTab] = useState('project');
   const [time, setTime] = useState(0);

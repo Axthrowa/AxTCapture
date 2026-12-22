@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, FolderOutput, Sparkles, Star, X, Album, Gamepad2, Zap, Users, Bot, User, Check, GripVertical } from 'lucide-react';
 import { desktop, formatClock, eventIcon } from '../lib/desktop';
+import { useHold } from '../lib/useHold';
 import { Dialog } from '../components/ui';
 import { Thumb } from './ClipLibrary';
 
@@ -44,6 +45,7 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
   const [renaming, setRenaming] = useState(null);
   const [picker, setPicker] = useState(false);
   const [picked, setPicked] = useState([]);
+  useHold(!!newName || renaming !== null || picker);
   const [dragId, setDragId] = useState(null);
 
   const byId = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);
