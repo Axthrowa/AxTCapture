@@ -86,6 +86,15 @@ pub fn check_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// İndirilen dosyanın özeti beklenenle aynı değilse dosyayı siler ve hata döner.
+pub(crate) fn verify_sha256(path: &Path, sha: &str, label: &str) -> Result<(), String> {
+    if sha256_file(path)?.eq_ignore_ascii_case(sha) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(path);
+    Err(format!("Doğrulama başarısız (sha256 uyuşmuyor): {label}"))
+}
+
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();
@@ -151,11 +160,7 @@ fn download_to(app: &AppHandle, url: &str, target: &Path, sha: &str, label: &str
     }
     drop(file);
     if !sha.is_empty() {
-        let got_sha = sha256_file(&tmp)?;
-        if !got_sha.eq_ignore_ascii_case(sha) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("Doğrulama başarısız (sha256 uyuşmuyor): {label}"));
-        }
+        verify_sha256(&tmp, sha, label)?;
     }
     fs::rename(&tmp, target).map_err(|e| e.to_string())?;
     Ok(got)
@@ -610,6 +615,17 @@ mod tests {
         assert_eq!(r[0].url, "https://cdn.freesound.org/p/9-hq.mp3");
         assert_eq!(r[0].license, "CC0");
         assert_eq!(r[0].duration, 1.2);
+    }
+
+    #[test]
+    fn wrong_digest_is_rejected_and_removed() {
+        let file = std::env::temp_dir().join(format!("axt-ozet-{}.part", std::process::id()));
+        fs::write(&file, b"abc").unwrap();
+        // "abc" metninin SHA-256 özeti (FIPS 180-2 örneği)
+        verify_sha256(&file, "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", "x").unwrap();
+        assert!(file.exists());
+        assert!(verify_sha256(&file, &"0".repeat(64), "x").is_err());
+        assert!(!file.exists(), "doğrulanmayan dosya diskte kalmamalı");
     }
 
     #[test]

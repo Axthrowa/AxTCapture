@@ -60,15 +60,9 @@ fn restored_settings(next: UserSettings, current: &UserSettings) -> UserSettings
 
 /// Yol, köklerden birinin altında mı? Dosyanın var olması gerekmez; `..` içeren yol kabul edilmez.
 fn inside(path: &str, roots: &[PathBuf]) -> bool {
-    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-    let path = lower(Path::new(path));
-    // Windows parça sonundaki boşluk ve noktaları atar: ".. " da üst klasördür.
-    let climbs = path.components().any(|c| match c {
-        std::path::Component::ParentDir => true,
-        std::path::Component::Normal(name) => name.to_string_lossy().trim_end_matches([' ', '.']).is_empty(),
-        _ => false,
-    });
-    !climbs && roots.iter().any(|root| root.is_absolute() && path.starts_with(lower(root)))
+    use crate::asset_scope::{climbs, lower};
+    let path = Path::new(path);
+    !climbs(path) && roots.iter().any(|root| root.is_absolute() && lower(path).starts_with(lower(root)))
 }
 
 /// Kökler dışını gösteren kayıt korunur ama yolu, hiç oluşturulmayan bir klasöre çevrilir: silme ve

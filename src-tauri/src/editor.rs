@@ -23,6 +23,11 @@ fn cache_dir(app: &AppHandle) -> PathBuf {
     root(app).join("cache")
 }
 
+/// Arayüzden gelen medya yolu ffmpeg'e verilmeden önce denetlenir.
+fn media_file(path: &str) -> Result<(), String> {
+    crate::asset_scope::local_file(path).map(|_| ())
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
@@ -72,7 +77,7 @@ fn stamp() -> String {
 pub async fn editor_probe(path: String) -> Result<MediaInfo, String> {
     let info = blocking({
         let path = path.clone();
-        move || core::probe(&path)
+        move || media_file(&path).and_then(|_| core::probe(&path))
     })
     .await?;
     crate::asset_scope::allow_file(&path);
@@ -109,11 +114,13 @@ pub async fn editor_pick_files(filter: String) -> Result<Vec<String>, String> {
             .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
             .output()
             .map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&out.stdout)
+        let files: Vec<String> = String::from_utf8_lossy(&out.stdout)
             .lines()
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
-            .collect())
+            .collect();
+        files.iter().for_each(|f| crate::asset_scope::allow_file(f));
+        Ok(files)
     })
     .await
 }
@@ -144,45 +151,45 @@ pub async fn editor_import_bytes(app: AppHandle, request: Request<'_>) -> Result
 #[tauri::command]
 pub async fn editor_waveform(app: AppHandle, path: String, stream: Option<usize>) -> Result<Vec<u8>, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::waveform(&cache, &path, stream.unwrap_or(0))).await
+    blocking(move || media_file(&path).and_then(|_| core::waveform(&cache, &path, stream.unwrap_or(0)))).await
 }
 
 /// Bir ses akışını önizleme için ayrı dosyaya çıkarır (oyun / Discord / mikrofon izleri).
 #[tauri::command]
 pub async fn editor_audio_stream(app: AppHandle, path: String, stream: usize) -> Result<String, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::audio_stream_file(&cache, &path, stream)).await
+    blocking(move || media_file(&path).and_then(|_| core::audio_stream_file(&cache, &path, stream))).await
 }
 
 #[tauri::command]
 pub async fn editor_filmstrip(app: AppHandle, path: String) -> Result<String, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::filmstrip(&cache, &path)).await
+    blocking(move || media_file(&path).and_then(|_| core::filmstrip(&cache, &path))).await
 }
 
 #[tauri::command]
 pub async fn editor_proxy(app: AppHandle, path: String, start: f64, end: f64, max_w: u32, max_h: u32) -> Result<Proxy, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::proxy(&cache, &path, start, end, max_w.max(64), max_h.max(64))).await
+    blocking(move || media_file(&path).and_then(|_| core::proxy(&cache, &path, start, end, max_w.max(64), max_h.max(64)))).await
 }
 
 /// Seçili bölümün ters çevrilmiş kopyası (FAZ I1 · Ters oynat).
 #[tauri::command]
 pub async fn editor_reverse(app: AppHandle, path: String, start: f64, end: f64) -> Result<String, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::reverse_segment(&cache, &path, start, end)).await
+    blocking(move || media_file(&path).and_then(|_| core::reverse_segment(&cache, &path, start, end))).await
 }
 
 #[tauri::command]
 pub async fn editor_preview_proxy(app: AppHandle, path: String) -> Result<String, String> {
     let cache = cache_dir(&app);
-    blocking(move || core::preview_proxy(&cache, &path)).await
+    blocking(move || media_file(&path).and_then(|_| core::preview_proxy(&cache, &path))).await
 }
 
 #[tauri::command]
 pub async fn editor_scan_folder(path: String) -> Result<Vec<MediaInfo>, String> {
     blocking(move || {
-        if !Path::new(&path).is_dir() {
+        if !crate::asset_scope::local_file(&path).is_ok_and(|p| p.is_dir()) {
             return Err(format!("Klasör bulunamadı: {path}"));
         }
         crate::asset_scope::allow_tree(&path);
@@ -547,7 +554,24 @@ pub async fn editor_whisper_status(app: AppHandle) -> Result<serde_json::Value, 
     }))
 }
 
-fn download(app: &AppHandle, url: &str, target: &Path, from: f64, to: f64) -> Result<(), String> {
+/// Çalıştırılan program ve model sabit sürümdür: `latest` ya da değişen dosya, indirilen kodu denetimsiz bırakır.
+/// Yükseltirken adresi ve özeti birlikte değiştir (GitHub sürüm sayfası / Hugging Face LFS kaydı).
+const WHISPER_ZIP: (&str, &str) = (
+    "https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip",
+    "0d2eca299c248f965bd0341bcb219db4b433c7f0c0ce2200d4df85765e8156a9",
+);
+const WHISPER_MODELS: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+
+fn whisper_model_sha(model: &str) -> &'static str {
+    match model {
+        "tiny" => "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        "small" => "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        "medium" => "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+        _ => "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    }
+}
+
+fn download(app: &AppHandle, url: &str, sha: &str, target: &Path, from: f64, to: f64) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(None::<std::time::Duration>)
         .user_agent("AxTCapture")
@@ -577,6 +601,7 @@ fn download(app: &AppHandle, url: &str, target: &Path, from: f64, to: f64) -> Re
         }
     }
     drop(file);
+    crate::assets::verify_sha256(&tmp, sha, url)?;
     fs::rename(&tmp, target).map_err(|e| e.to_string())
 }
 
@@ -590,9 +615,7 @@ pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(),
         let (exe, have_model) = whisper_find(&app2);
         if exe.is_none() {
             let zip = dir.join("whisper-bin-x64.zip");
-            // önce en güncel sürüm, olmazsa bilinen sürüm
-            download(&app2, "https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip", &zip, 0.0, 0.15)
-                .or_else(|_| download(&app2, "https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip", &zip, 0.0, 0.15))?;
+            download(&app2, WHISPER_ZIP.0, WHISPER_ZIP.1, &zip, 0.0, 0.15)?;
             let script = format!(
                 "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
                 zip.to_string_lossy().replace('\'', "''"),
@@ -608,7 +631,7 @@ pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(),
         // İstenen model yoksa onu indir (başka bir model kurulu olsa bile)
         let target = dir.join(format!("ggml-{model}.bin"));
         if !target.exists() && whisper_find_model(&app2, &model).1.map(|p| !p.ends_with(format!("ggml-{model}.bin"))).unwrap_or(true) {
-            download(&app2, &format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{model}.bin"), &target, 0.15, 1.0)?;
+            download(&app2, &format!("{WHISPER_MODELS}/ggml-{model}.bin"), whisper_model_sha(&model), &target, 0.15, 1.0)?;
         }
         let (exe, m) = whisper_find_model(&app2, &model);
         if exe.is_none() || m.is_none() {
