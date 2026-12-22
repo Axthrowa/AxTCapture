@@ -150,16 +150,16 @@ export default function GamesView({ activeGame, hotkeys }) {
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-slate-800/80 pb-5">
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-gray-800/80 pb-5">
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
-            <Gamepad2 className="w-6 h-6 text-indigo-400" />
+            <Gamepad2 className="w-6 h-6 text-brand-400" />
             <span>Evrensel Oyun Kütüphanesi</span>
-            <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+            <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-brand-500/20 text-brand-300 border border-brand-500/30">
               {grouped.length} oyun
             </span>
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-gray-400 mt-1">
             Tekrarlayan eski sürümlerden arındırılmış güncel kütüphane; 03.10.2026 ve sonrasında çıkacak tüm Unreal Engine 5, Unity 6 ve DX12 oyunlarını dinamik motor algılama ile anında tanır.
           </p>
         </div>
@@ -176,7 +176,7 @@ export default function GamesView({ activeGame, hotkeys }) {
           </button>
           <button
             onClick={() => setIsAdding(!isAdding)}
-            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
+            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-lg bg-brand-600 px-3.5 text-xs font-semibold text-on-brand transition hover:bg-brand-500"
           >
             <Plus className="h-4 w-4 shrink-0" />
             .exe ile oyun ekle
@@ -185,7 +185,7 @@ export default function GamesView({ activeGame, hotkeys }) {
       </div>
 
       {/* 03.10.2026+ Future-Proof Engine Intelligence Banner */}
-      <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/20 to-slate-900 border border-cyan-500/30 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
+      <div className="p-5 rounded-2xl bg-gradient-to-r from-gray-900 via-cyan-950/20 to-gray-900 border border-cyan-500/30 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
           <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center">
             <Sparkles className="w-5 h-5" />
@@ -197,30 +197,30 @@ export default function GamesView({ activeGame, hotkeys }) {
               </span>
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-gray-400 mt-0.5">
               Tam ekran ya da öndeki oyun penceresi kaydedilir (ör. <code className="text-cyan-300 font-mono text-[11px]">*Win64-Shipping.exe</code>). Algılanmayan bir oyunu aşağıdan .exe adıyla ekleyebilirsin. Otomatik klip yalnızca rozetli oyunlarda çalışır; diğerlerinde kısayol ve öğretilen ekran tetikleyicileri kullanılır.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 text-xs font-mono bg-slate-950/80 px-3.5 py-2 rounded-xl border border-slate-800 whitespace-nowrap">
+        <div className="flex items-center space-x-2 text-xs font-mono bg-gray-950/80 px-3.5 py-2 rounded-xl border border-gray-800 whitespace-nowrap">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span className="text-slate-300">{grouped.length} oyun · {autoCount} oyunda otomatik klip</span>
+          <span className="text-gray-300">{grouped.length} oyun · {autoCount} oyunda otomatik klip</span>
         </div>
       </div>
 
       {/* Active Game Real-Time Status Card */}
-      <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div className="p-5 rounded-2xl bg-gray-900/80 border border-gray-800 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
-          <div className={`w-3.5 h-3.5 rounded-full ${activeGame ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
+          <div className={`w-3.5 h-3.5 rounded-full ${activeGame ? 'bg-emerald-400 animate-ping' : 'bg-gray-600'}`} />
           <div>
             <div className="flex items-center space-x-2">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Algılanan Aktif Oyun:</span>
+              <span className="text-xs font-mono uppercase tracking-wider text-gray-400">Algılanan Aktif Oyun:</span>
               <span className="text-sm font-bold text-white font-mono">
                 {activeGame ? activeGame : 'Oyun Bekleniyor (Oyun Başlatıldığında Anında Algılanır)'}
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-gray-400 mt-0.5">
               Oyundayken <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-lime-300">{hotkeys?.clipHotkey || 'F8'}</kbd> tuşuna basarak son 30 saniyenin anında klibini alabilir, <kbd className="px-1.5 py-0.5 bg-black/40 border border-white/10 rounded font-mono text-[11px] text-lime-300">{hotkeys?.hotkeySession || 'F9'}</kbd> ile tam maçı kaydedebilirsiniz.
             </p>
           </div>
@@ -235,8 +235,8 @@ export default function GamesView({ activeGame, hotkeys }) {
 
       {/* Running Process Scanner Drawer / Modal */}
       {showScanner && (
-        <div className="p-6 rounded-2xl bg-slate-900 border border-cyan-500/40 shadow-2xl space-y-4 animate-in fade-in">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="p-6 rounded-2xl bg-gray-900 border border-cyan-500/40 shadow-2xl space-y-4 animate-in fade-in">
+          <div className="flex items-center justify-between border-b border-gray-800 pb-3">
             <div className="flex items-center space-x-2">
               <RefreshCw className={`w-4 h-4 text-cyan-400 ${scanning ? 'animate-spin' : ''}`} />
               <h3 className="text-sm font-bold text-white">
@@ -247,13 +247,13 @@ export default function GamesView({ activeGame, hotkeys }) {
               <button
                 onClick={scanRunningProcesses}
                 disabled={scanning}
-                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gray-800 px-3 text-xs font-semibold text-gray-200 hover:bg-gray-700 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} /> Yeniden tara
               </button>
               <button
                 onClick={() => setShowScanner(false)}
-                className="inline-flex h-8 items-center whitespace-nowrap rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-300 hover:bg-slate-700 hover:text-white"
+                className="inline-flex h-8 items-center whitespace-nowrap rounded-lg bg-gray-800 px-3 text-xs font-semibold text-gray-300 hover:bg-gray-700 hover:text-white"
               >
                 Kapat
               </button>
@@ -261,12 +261,12 @@ export default function GamesView({ activeGame, hotkeys }) {
           </div>
 
           {scanning ? (
-            <div className="py-8 text-center text-xs text-slate-400 flex items-center justify-center space-x-2">
+            <div className="py-8 text-center text-xs text-gray-400 flex items-center justify-center space-x-2">
               <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
               <span>Açık pencereler ve oyun işlemleri taranıyor...</span>
             </div>
           ) : runningCandidates.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-400">
+            <div className="py-8 text-center text-xs text-gray-400">
               Şu anda çalışan ek bir oyun penceresi bulunamadı. Bir oyun açtığınızda "Çalışan Oyunları Tara" butonuna tıklayarak tek tıkla ekleyebilirsiniz.
             </div>
           ) : (
@@ -274,11 +274,11 @@ export default function GamesView({ activeGame, hotkeys }) {
               {runningCandidates.map((cand, idx) => (
                 <div
                   key={idx}
-                  className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3 hover:border-cyan-500/40 transition"
+                  className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 flex items-center justify-between gap-3 hover:border-cyan-500/40 transition"
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-white truncate">{cand.name}</div>
-                    <code className="text-[11px] text-slate-500 font-mono block truncate mt-0.5">
+                    <code className="text-[11px] text-gray-500 font-mono block truncate mt-0.5">
                       {cand.process}
                     </code>
                     {cand.isEngineRecognized && (
@@ -290,7 +290,7 @@ export default function GamesView({ activeGame, hotkeys }) {
 
                   <div>
                     {cand.isAlreadySupported ? (
-                      <span className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-400">
+                      <span className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-gray-800 px-2.5 text-[11px] font-semibold text-gray-400">
                         <Check className="h-3.5 w-3.5 text-emerald-400" /> Kayıtlı
                       </span>
                     ) : (
@@ -311,43 +311,43 @@ export default function GamesView({ activeGame, hotkeys }) {
 
       {/* Custom Game Add Form */}
       {isAdding && (
-        <form onSubmit={handleAddGame} className="p-6 rounded-2xl bg-slate-900/90 border border-indigo-500/50 shadow-2xl space-y-4 animate-in fade-in">
+        <form onSubmit={handleAddGame} className="p-6 rounded-2xl bg-gray-900/90 border border-brand-500/50 shadow-2xl space-y-4 animate-in fade-in">
           <h2 className="text-base font-bold text-white flex items-center space-x-2">
-            <Plus className="w-4 h-4 text-indigo-400" />
+            <Plus className="w-4 h-4 text-brand-400" />
             <span>Yeni Oyun veya Süreç (.exe) Ekle</span>
           </h2>
-          <p className="text-xs text-slate-400">
-            Eklemek istediğiniz oyunun Windows Görev Yöneticisi'ndeki işlem adını girin (Örn: <code className="text-indigo-300 font-mono">palworld.exe</code> veya <code className="text-indigo-300 font-mono">mygame.exe</code>).
+          <p className="text-xs text-gray-400">
+            Eklemek istediğiniz oyunun Windows Görev Yöneticisi'ndeki işlem adını girin (Örn: <code className="text-brand-300 font-mono">palworld.exe</code> veya <code className="text-brand-300 font-mono">mygame.exe</code>).
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1">İşlem Adı (.exe)</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1">İşlem Adı (.exe)</label>
               <input
                 type="text"
                 placeholder="ornek_oyun.exe"
                 value={newProcess}
                 onChange={(e) => setNewProcess(e.target.value)}
                 required
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-500 font-mono"
               />
             </div>
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1">Oyun Başlığı</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1">Oyun Başlığı</label>
               <input
                 type="text"
                 placeholder="Örn: GTA 6"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-500"
               />
             </div>
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1">Kategori</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1">Kategori</label>
               <select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-brand-500"
               >
                 {categories.filter(c => c !== 'all').map(c => (
                   <option key={c} value={c}>{c}</option>
@@ -360,13 +360,13 @@ export default function GamesView({ activeGame, hotkeys }) {
             <button
               type="button"
               onClick={() => setIsAdding(false)}
-              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-slate-800 px-4 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-gray-800 px-4 text-xs font-semibold text-gray-300 hover:bg-gray-700"
             >
               Vazgeç
             </button>
             <button
               type="submit"
-              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-500"
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-brand-600 px-4 text-xs font-semibold text-on-brand hover:bg-brand-500"
             >
               Oyunu ekle
             </button>
@@ -385,13 +385,13 @@ export default function GamesView({ activeGame, hotkeys }) {
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           {/* Search Box */}
           <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Oyun adı veya .exe ara (Örn: CS2, Valorant, GTA, Delta Force)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-medium"
+              className="w-full bg-gray-900 border border-gray-800 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-500 font-medium"
             />
           </div>
 
@@ -403,8 +403,8 @@ export default function GamesView({ activeGame, hotkeys }) {
                 onClick={() => setSelectedCategory(c)}
                 className={`px-3 py-1.5 rounded-xl font-medium transition ${
                   selectedCategory === c
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                    ? 'bg-brand-600 text-on-brand shadow-sm'
+                    : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-800'
                 }`}
               >
                 {c === 'all' ? 'Tümü' : c}
@@ -418,30 +418,30 @@ export default function GamesView({ activeGame, hotkeys }) {
           {filteredGames.map((game, idx) => (
             <div
               key={idx}
-              className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800/80 hover:border-indigo-500/40 transition-all flex flex-col justify-between space-y-2 group"
+              className="p-3.5 rounded-xl bg-gray-900/70 border border-gray-800/80 hover:border-brand-500/40 transition-all flex flex-col justify-between space-y-2 group"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="text-xs font-bold text-white group-hover:text-indigo-400 transition-colors line-clamp-1">
+                  <h3 className="text-xs font-bold text-white group-hover:text-brand-400 transition-colors line-clamp-1">
                     {game.name}
                   </h3>
-                  <code className="text-[11px] text-slate-500 font-mono block mt-0.5 line-clamp-1" title={game.processes.join(', ')}>
+                  <code className="text-[11px] text-gray-500 font-mono block mt-0.5 line-clamp-1" title={game.processes.join(', ')}>
                     {game.processes[0]}{game.processes.length > 1 ? ` +${game.processes.length - 1}` : ''}
                   </code>
                 </div>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60 uppercase whitespace-nowrap shrink-0">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-gray-800 text-gray-400 border border-gray-700/60 uppercase whitespace-nowrap shrink-0">
                   {game.category}
                 </span>
               </div>
 
-              <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-[10px] text-slate-500">
+              <div className="pt-2 border-t border-gray-800/60 flex items-center justify-between text-[10px] text-gray-500">
                 {isAuto(game.name) ? (
                   <span className="flex items-center space-x-1 text-lime-300 font-medium">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Otomatik klip · {SOURCE_LABEL[autoInfo(game.name).source] || 'destekleniyor'}</span>
                   </span>
                 ) : (
-                  <span className="text-slate-500">Klip kısayolu · öğretince otomatik klip</span>
+                  <span className="text-gray-500">Klip kısayolu · öğretince otomatik klip</span>
                 )}
               </div>
             </div>

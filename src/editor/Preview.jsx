@@ -246,7 +246,7 @@ export default function Preview({ project, onPlayer, selection, setSelection, co
           <div
             onPointerDown={(e) => beginDrag(e, 'rotate')}
             title="Döndür (Shift: 15°)"
-            className="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full bg-[#c6f432] border border-black/40 cursor-grab"
+            className="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full bg-brand-400 border border-black/40 cursor-grab"
             style={{ left: rotHandle.p[0], top: rotHandle.p[1] }}
           />
         )}

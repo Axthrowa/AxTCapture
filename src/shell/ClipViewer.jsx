@@ -326,7 +326,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
           <ChevronRight className="w-7 h-7" />
         </button>
 
-        <div className="w-full max-w-[1280px] rounded-2xl overflow-hidden bg-[#111113] ring-1 ring-white/10">
+        <div className="w-full max-w-[1280px] rounded-2xl overflow-hidden bg-gray-950 ring-1 ring-white/10">
           <div className="relative bg-black aspect-video group">
             {clip.missing ? (
               <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center px-8">
@@ -468,7 +468,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
       </div>
 
       {/* Sağ: ayrıntılar */}
-      <aside className="w-[380px] shrink-0 bg-[#111113] border-l border-white/10 flex flex-col">
+      <aside className="w-[380px] shrink-0 bg-gray-950 border-l border-white/10 flex flex-col">
         <div className="flex items-center justify-between px-5 pt-4">
           <div className="flex gap-5 text-[13px] font-semibold">
             {[['details', 'Ayrıntılar'], ['notes', 'Notlar']].map(([id, label]) => (

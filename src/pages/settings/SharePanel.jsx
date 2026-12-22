@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Check } from 'lucide-react';
 import { call } from '../../lib/desktop';
-import { Row } from './RecorderExtras';
+import { Row, Choice } from '../../components/ui';
 
 export const PRIVACY = [['public', 'Herkese açık'], ['unlisted', 'Liste dışı (bağlantıyı bilen)'], ['private', 'Özel (süreli imzalı bağlantı)']];
 export const EXPIRY = [[14, '14 gün'], [7, '7 gün'], [30, '30 gün'], [0, 'Kalıcı']];
@@ -13,16 +13,8 @@ function Input({ value, onChange, placeholder, width = 'w-72', type = 'text' }) 
       value={value || ''}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className={`${width} rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white`}
+      className={`${width} rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white`}
     />
-  );
-}
-
-function Choice({ value, onChange, options }) {
-  return (
-    <select value={String(value)} onChange={(e) => onChange(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
-      {options.map(([v, label]) => <option key={String(v)} value={String(v)}>{label}</option>)}
-    </select>
   );
 }
 
@@ -44,11 +36,11 @@ function SecretField({ name, saved, onSaved, placeholder }) {
             setState(String(e));
           }
         }}
-        className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+        className="flex items-center gap-1.5 rounded-lg bg-gray-800 px-3 py-2 text-xs font-semibold text-white hover:bg-gray-700"
       >
         <KeyRound className="w-3.5 h-3.5" /> {value ? 'Kaydet' : saved ? 'Sil' : 'Kaydet'}
       </button>
-      {state && <span className="text-[11px] text-slate-400 flex items-center gap-1"><Check className="w-3 h-3" />{state}</span>}
+      {state && <span className="text-[11px] text-gray-400 flex items-center gap-1"><Check className="w-3 h-3" />{state}</span>}
     </div>
   );
 }

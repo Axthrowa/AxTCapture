@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, FolderOutput, Sparkles, Star, X, Album, Gamepad2, Zap, Users, Bot, User, Check, GripVertical } from 'lucide-react';
 import { desktop, formatClock, eventIcon } from '../lib/desktop';
+import { Dialog } from '../components/ui';
 import { Thumb } from './ClipLibrary';
 
 const EVENT_NAMES = { ace: "Ace'ler", clutch: "Clutch'lar", kill: 'Kill', headshot: 'Headshot', '2k': '2K', '3k': '3K', '4k': '4K', assist: 'Asist', death: 'Ölüm', win: 'Galibiyet', goal: 'Gol', highlight: 'Olası anlar' };
@@ -16,7 +17,7 @@ function SideItem({ active, icon: Icon, cover, label, count, onClick, onDrop }) 
       onDragOver={onDrop ? (e) => { if (e.dataTransfer.types.includes('application/x-axt-clips')) { e.preventDefault(); setOver(true); } } : undefined}
       onDragLeave={() => setOver(false)}
       onDrop={onDrop ? (e) => { e.preventDefault(); setOver(false); onDrop(JSON.parse(e.dataTransfer.getData('application/x-axt-clips') || '[]')); } : undefined}
-      className={`w-full flex items-center gap-2.5 px-2 h-11 rounded-lg text-left transition ${active ? 'bg-white/10' : 'hover:bg-white/[0.05]'} ${over ? 'ring-2 ring-[#c6f432]' : ''}`}
+      className={`w-full flex items-center gap-2.5 px-2 h-11 rounded-lg text-left transition ${active ? 'bg-white/10' : 'hover:bg-white/[0.05]'} ${over ? 'ring-2 ring-brand-400' : ''}`}
     >
       <div className="relative w-12 h-7 rounded overflow-hidden bg-white/5 shrink-0 flex items-center justify-center">
         {cover ? <Thumb clip={cover} small /> : <Icon className="w-3.5 h-3.5 text-white/40" />}
@@ -128,10 +129,10 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
   return (
     <div className="flex-1 min-h-0 flex">
       <aside className="w-64 shrink-0 border-r border-white/5 overflow-y-auto p-2">
-        <div className="px-2 pt-2 pb-2 text-[15px] font-bold flex items-center gap-2"><Album className="w-4 h-4 text-[#c6f432]" /> Albümler</div>
+        <div className="px-2 pt-2 pb-2 text-[15px] font-bold flex items-center gap-2"><Album className="w-4 h-4 text-brand-400" /> Albümler</div>
         <form onSubmit={(e) => { e.preventDefault(); create(); }} className="flex gap-1 px-1 pb-1">
           <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Yeni albüm adı" className="flex-1 min-w-0 h-8 rounded-md bg-white/[0.05] border border-white/10 px-2 text-[12px] outline-none focus:border-white/30" />
-          <button disabled={!newName.trim()} className="w-8 h-8 rounded-md bg-[#c6f432] text-black flex items-center justify-center disabled:opacity-40"><Plus className="w-4 h-4" /></button>
+          <button disabled={!newName.trim()} className="w-8 h-8 rounded-md bg-brand-400 text-black flex items-center justify-center disabled:opacity-40"><Plus className="w-4 h-4" /></button>
         </form>
         <Group title="Albümlerim">
           {albums.length === 0 && <div className="px-2 py-2 text-[11px] text-white/35">Henüz albüm yok. Bir ad yazıp + ile oluştur; klipleri buraya sürükleyebilirsin.</div>}
@@ -189,7 +190,7 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
                 </>
               )}
               {!isAlbum && list.length > 0 && <button onClick={saveAuto} className="h-8 px-3 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold flex items-center gap-1.5"><Album className="w-3.5 h-3.5" /> Albüm olarak kaydet</button>}
-              <button disabled={!list.length} onClick={() => onMontage?.(list.map((c) => c.id))} className="h-8 px-3 rounded-md bg-[#c6f432] text-black text-[12px] font-bold flex items-center gap-1.5 disabled:opacity-40"><Sparkles className="w-3.5 h-3.5" /> Montaj yap</button>
+              <button disabled={!list.length} onClick={() => onMontage?.(list.map((c) => c.id))} className="h-8 px-3 rounded-md bg-brand-400 text-black text-[12px] font-bold flex items-center gap-1.5 disabled:opacity-40"><Sparkles className="w-3.5 h-3.5" /> Montaj yap</button>
               {isAlbum && <button disabled={!list.length} title="Klasöre aktar" onClick={exportAlbum} className="w-8 h-8 rounded-md bg-white/10 hover:bg-white/15 flex items-center justify-center disabled:opacity-40"><FolderOutput className="w-3.5 h-3.5" /></button>}
               {isAlbum && (
                 <button title="Albümü sil (klipler silinmez)" onClick={() => { if (window.confirm(`“${current.title}” albümü silinsin mi? Klipler silinmez.`)) apply(desktop.albumDelete(current.title), 'Albüm silindi').then(() => setSel(null)); }}
@@ -212,7 +213,7 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
                     <div className="relative aspect-video rounded-lg overflow-hidden bg-white/5 ring-1 ring-white/5 group-hover:ring-white/30">
                       <Thumb clip={c} />
                       <span className="absolute bottom-1.5 right-1.5 px-1.5 rounded bg-black/70 text-[11px] font-mono">{formatClock(c.durationSecs || c.duration)}</span>
-                      {isAlbum && current.album.coverClipId === c.id && <span className="absolute top-1.5 left-1.5 px-1.5 h-5 rounded bg-[#c6f432] text-black text-[10px] font-bold flex items-center">KAPAK</span>}
+                      {isAlbum && current.album.coverClipId === c.id && <span className="absolute top-1.5 left-1.5 px-1.5 h-5 rounded bg-brand-400 text-black text-[10px] font-bold flex items-center">KAPAK</span>}
                     </div>
                     <div className="mt-1.5 text-[13px] font-semibold truncate">{eventIcon(c)} {c.title}</div>
                     <div className="text-[11px] text-white/40 truncate">{c.game}</div>
@@ -220,7 +221,7 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
                   {isAlbum && (
                     <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover:opacity-100">
                       <span title="Sürükleyerek sırala" className="w-6 h-6 rounded bg-black/70 flex items-center justify-center cursor-grab"><GripVertical className="w-3.5 h-3.5" /></span>
-                      <button title="Kapak yap" onClick={() => apply(desktop.albumSet(current.album.name, { cover: c.id }))} className="w-6 h-6 rounded bg-black/70 hover:bg-[#c6f432] hover:text-black flex items-center justify-center"><Star className="w-3.5 h-3.5" /></button>
+                      <button title="Kapak yap" onClick={() => apply(desktop.albumSet(current.album.name, { cover: c.id }))} className="w-6 h-6 rounded bg-black/70 hover:bg-brand-400 hover:text-black flex items-center justify-center"><Star className="w-3.5 h-3.5" /></button>
                       <button title="Albümden çıkar" onClick={() => apply(desktop.albumRemove(current.album.name, [c.id]))} className="w-6 h-6 rounded bg-black/70 hover:bg-red-500 flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>
                     </div>
                   )}
@@ -232,20 +233,15 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
       </section>
 
       {picker && isAlbum && (
-        <div className="fixed inset-0 z-[150] bg-black/70 flex items-center justify-center" onClick={() => setPicker(false)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-[860px] max-h-[80vh] rounded-2xl bg-[#18181b] ring-1 ring-white/10 p-5 flex flex-col">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-[15px] font-bold">“{current.title}” albümüne klip ekle</div>
-              <button onClick={() => setPicker(false)} className="text-white/50 hover:text-white"><X className="w-4 h-4" /></button>
-            </div>
+        <Dialog title={`“${current.title}” albümüne klip ekle`} onClose={() => setPicker(false)} className="w-[860px] flex flex-col gap-3">
             <div className="flex-1 min-h-0 overflow-y-auto grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
               {clips.filter((c) => !current.ids.includes(c.id)).map((c) => {
                 const on = picked.includes(c.id);
                 return (
                   <button key={c.id} onClick={() => setPicked((p) => (on ? p.filter((x) => x !== c.id) : [...p, c.id]))} className="text-left">
-                    <div className={`relative aspect-video rounded-md overflow-hidden ring-2 ${on ? 'ring-[#c6f432]' : 'ring-transparent hover:ring-white/30'}`}>
+                    <div className={`relative aspect-video rounded-md overflow-hidden ring-2 ${on ? 'ring-brand-400' : 'ring-transparent hover:ring-white/30'}`}>
                       <Thumb clip={c} small />
-                      {on && <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#c6f432] text-black flex items-center justify-center"><Check className="w-3 h-3" /></span>}
+                      {on && <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-brand-400 text-black flex items-center justify-center"><Check className="w-3 h-3" /></span>}
                     </div>
                     <div className="mt-1 text-[11px] truncate">{c.title}</div>
                   </button>
@@ -255,10 +251,9 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
             <div className="flex justify-end gap-2 pt-3">
               <button onClick={() => setPicker(false)} className="h-9 px-4 rounded-md bg-white/10 text-[12px] font-semibold">Vazgeç</button>
               <button disabled={!picked.length} onClick={() => { setPicker(false); apply(desktop.albumAdd(current.album.name, picked), `${picked.length} klip eklendi`); }}
-                className="h-9 px-4 rounded-md bg-[#c6f432] text-black text-[12px] font-bold disabled:opacity-40">{picked.length ? `${picked.length} klip ekle` : 'Klip seç'}</button>
+                className="h-9 px-4 rounded-md bg-brand-400 text-black text-[12px] font-bold disabled:opacity-40">{picked.length ? `${picked.length} klip ekle` : 'Klip seç'}</button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

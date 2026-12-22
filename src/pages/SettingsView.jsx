@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Save, Settings as SettingsIcon, Plus, X } from 'lucide-react';
 import { call } from '../lib/desktop';
+import { Row, Toggle, Choice } from '../components/ui';
 import { GameProfilesPanel, AudioMixPanel, WebcamPanel, StoragePanel } from './settings/RecorderExtras';
 import AutoClipPanel from './settings/AutoClipPanel';
 import ScreenTriggersPanel from './settings/ScreenTriggers';
@@ -61,49 +62,6 @@ const HOTKEYS = [
   'Alt+C', 'Alt+X', 'Alt+Z', 'Alt+S', 'Alt+B',
 ];
 
-function Row({ title, text, children }) {
-  return (
-    <div className="flex items-start justify-between gap-6 border-b border-slate-800 py-4">
-      <div className="min-w-0">
-        <div className="text-sm font-semibold text-white">{title}</div>
-        {text && <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">{text}</p>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-// Medal düzeni: tüm aç/kapa ayarları anahtar (switch) görünümünde
-function Check({ checked, onChange, disabled }) {
-  const on = !!checked;
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      disabled={disabled}
-      onClick={() => onChange(!on)}
-      className={`relative inline-block h-5 w-9 shrink-0 rounded-full align-middle transition disabled:opacity-40 ${on ? 'bg-[#c6f432]' : 'bg-white/15 hover:bg-white/20'}`}
-    >
-      <span className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${on ? 'left-[18px] bg-[#0b0b0d]' : 'left-0.5 bg-white/75'}`} />
-    </button>
-  );
-}
-
-function Select({ value, onChange, options }) {
-  return (
-    <select
-      value={String(value)}
-      onChange={(e) => onChange(e.target.value)}
-      className="max-w-[320px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white outline-none focus:border-[#c6f432]/60"
-    >
-      {options.map((option) => (
-        <option key={option.value} value={String(option.value)}>{option.label}</option>
-      ))}
-    </select>
-  );
-}
-
 // Sesli komut: yerel whisper kurulu değilse buradan kurulur (editörün altyazısıyla aynı kurulum).
 function VoiceCommandRow({ opt, setOpt }) {
   const [whisper, setWhisper] = useState(null);
@@ -130,17 +88,17 @@ function VoiceCommandRow({ opt, setOpt }) {
           <input
             value={opt.voicePhrase ?? 'klip al'}
             onChange={(e) => setOpt({ voicePhrase: e.target.value })}
-            className="w-32 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+            className="w-32 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white"
             title="Komut"
           />
-          <Check checked={!!opt.voiceCommand} disabled={whisper && !whisper.available} onChange={(voiceCommand) => setOpt({ voiceCommand })} />
+          <Toggle checked={!!opt.voiceCommand} disabled={whisper && !whisper.available} onChange={(voiceCommand) => setOpt({ voiceCommand })} />
         </div>
         {whisper && !whisper.available && (
-          <button onClick={install} disabled={!!busy} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+          <button onClick={install} disabled={!!busy} className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-on-brand disabled:opacity-50">
             Whisper'ı kur
           </button>
         )}
-        {busy && <p className="max-w-[240px] text-right text-[11px] text-slate-400">{busy}</p>}
+        {busy && <p className="max-w-[240px] text-right text-[11px] text-gray-400">{busy}</p>}
       </div>
     </Row>
   );
@@ -176,15 +134,15 @@ function UpdateRow({ url, onUrl }) {
           value={url || ''}
           onChange={(e) => onUrl(e.target.value.trim())}
           placeholder="https://…/latest.json"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
         />
         <div className="flex gap-2">
-          <button disabled={state.busy} onClick={check} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Denetle</button>
+          <button disabled={state.busy} onClick={check} className="rounded-lg bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Denetle</button>
           {state.version && (
             <button disabled={state.busy} onClick={install} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">Kur ve yeniden başlat</button>
           )}
         </div>
-        {state.text && <p className="max-w-xs text-right text-[11px] text-slate-400">{state.text}</p>}
+        {state.text && <p className="max-w-xs text-right text-[11px] text-gray-400">{state.text}</p>}
       </div>
     </Row>
   );
@@ -403,98 +361,98 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
     <div className="mx-auto flex max-w-7xl gap-6 p-8">
       <aside className="w-60 shrink-0">
         <div className="mb-4 flex items-center gap-2 text-white">
-          <SettingsIcon className="h-5 w-5 text-indigo-400" />
+          <SettingsIcon className="h-5 w-5 text-brand-400" />
           <span className="text-lg font-bold">Ayarlar</span>
         </div>
         {NAV.map(([group, items]) => (
           <div key={group} className="mb-4">
-            <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">{group}</div>
+            <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">{group}</div>
             {items.map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setSection(id)}
-                className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-xs font-semibold ${section === id ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+                className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-xs font-semibold ${section === id ? 'bg-brand-600 text-on-brand' : 'text-gray-300 hover:bg-gray-800'}`}
               >
                 {label}
               </button>
             ))}
           </div>
         ))}
-        <button onClick={save} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white">
+        <button onClick={save} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-3 py-2 text-xs font-bold text-on-brand">
           <Save className="h-4 w-4" />
           {saveState === 'saving' ? 'Kaydediliyor…' : saveState === 'dirty' ? 'Kaydet' : 'Kaydedildi ✓'}
         </button>
       </aside>
 
-      <section className="min-w-0 flex-1 rounded-2xl border border-slate-800 bg-slate-900/70 px-6">
+      <section className="min-w-0 flex-1 rounded-2xl border border-gray-800 bg-gray-900/70 px-6">
         {section === 'hotkeys' && (
           <>
             <PageTitle title="Kısayollar" text="Klip, kayıt, ekran görüntüsü, yer imi ve sesli klip kısayollarını ayarla." />
             <Row title="Klip kısayolu" text="Son anı kaydeder.">
-              <Select value={opt.clipHotkey} onChange={(clipHotkey) => setOpt({ clipHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
+              <Choice value={opt.clipHotkey} onChange={(clipHotkey) => setOpt({ clipHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
             <Row title="Ekran görüntüsü kısayolu">
-              <Select value={opt.shotHotkey} onChange={(shotHotkey) => setOpt({ shotHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
+              <Choice value={opt.shotHotkey} onChange={(shotHotkey) => setOpt({ shotHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
             <Row title="Uzun kayıt kısayolu" text="Uzun kaydı başlatır ya da durdurur.">
-              <Select value={opt.sessionHotkey} onChange={(sessionHotkey) => setOpt({ sessionHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
+              <Choice value={opt.sessionHotkey} onChange={(sessionHotkey) => setOpt({ sessionHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
             <Row title="Yer imi kısayolu">
-              <Select value={opt.markHotkey} onChange={(markHotkey) => setOpt({ markHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
+              <Choice value={opt.markHotkey} onChange={(markHotkey) => setOpt({ markHotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
             </Row>
             <Row title="Klip süresi kısayolları" text="Her kısayol farklı uzunlukta klip kaydeder (ör. Alt+F8 → 2 dk). Süre tampondan uzunsa tampon süresi kadar kaydedilir.">
               <div className="flex flex-col items-end gap-2">
                 {clipHotkeys.map((entry, index) => (
                   <div key={index} className="flex items-center gap-2">
-                    <Select value={entry.hotkey} onChange={(hotkey) => setClipHotkey(index, { hotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
-                    <Select
+                    <Choice value={entry.hotkey} onChange={(hotkey) => setClipHotkey(index, { hotkey })} options={HOTKEYS.map((key) => ({ value: key, label: key }))} />
+                    <Choice
                       value={CLIP_LENGTHS.includes(Number(entry.seconds)) ? String(entry.seconds) : 'custom'}
                       onChange={(value) => setClipHotkey(index, { seconds: value === 'custom' ? Number(entry.seconds) || 45 : Number(value) })}
                       options={[...CLIP_LENGTHS.map((v) => ({ value: v, label: v < 60 ? `${v} sn` : `${v / 60} dk` })), { value: 'custom', label: 'Özel' }]}
                     />
                     {!CLIP_LENGTHS.includes(Number(entry.seconds)) && (
-                      <input type="number" min="5" max="1200" value={entry.seconds} onChange={(e) => setClipHotkey(index, { seconds: Number(e.target.value) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+                      <input type="number" min="5" max="1200" value={entry.seconds} onChange={(e) => setClipHotkey(index, { seconds: Number(e.target.value) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
                     )}
                     {Number(entry.seconds) > bufferSeconds && <span className="text-[10px] text-amber-400">tampon {bufferSeconds} sn</span>}
-                    <button onClick={() => setOpt({ clipHotkeys: clipHotkeys.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-slate-800"><X className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => setOpt({ clipHotkeys: clipHotkeys.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800"><X className="w-3.5 h-3.5" /></button>
                   </div>
                 ))}
                 <button
                   onClick={() => setOpt({ clipHotkeys: [...clipHotkeys, { hotkey: HOTKEYS.find((k) => ![opt.clipHotkey, opt.shotHotkey, opt.sessionHotkey, opt.markHotkey, ...clipHotkeys.map((h) => h.hotkey)].includes(k)) || 'Alt+F8', seconds: 60 }] })}
-                  className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+                  className="flex items-center gap-1.5 rounded-lg bg-gray-800 px-3 py-2 text-xs font-semibold text-white hover:bg-gray-700"
                 >
                   <Plus className="w-3.5 h-3.5" /> Kısayol ekle
                 </button>
               </div>
             </Row>
             <Row title="Oyun değiştirme kısayolu" text="Birden fazla oyun açıkken kaydedilen oyunu sıradakine geçirir. Elle seçilen oyun, penceresi kapanana kadar otomatik değişmez.">
-              <Select value={opt.gameSwitchHotkey || ''} onChange={(gameSwitchHotkey) => setOpt({ gameSwitchHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
+              <Choice value={opt.gameSwitchHotkey || ''} onChange={(gameSwitchHotkey) => setOpt({ gameSwitchHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>
             <Row title="Oyun içi kaplama" text="Oyundan çıkmadan son kliplerini gör, oynat, sil ve linkini kopyala. Kenarlıksız pencere modunda çalışır; tam ekran (exclusive) modda görünmez.">
-              <Select value={opt.overlayHotkey ?? 'Alt+X'} onChange={(overlayHotkey) => setOpt({ overlayHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
+              <Choice value={opt.overlayHotkey ?? 'Alt+X'} onChange={(overlayHotkey) => setOpt({ overlayHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>
             <Row title="Oyun içi pano" text="Kaplamadaki Pano sekmesi: kayıt, süre, depolama ve kısayollar. Oyun ayarından tek tek kapatılabilir.">
-              <Check checked={opt.showDashboard !== false} onChange={(showDashboard) => setOpt({ showDashboard })} />
+              <Toggle checked={opt.showDashboard !== false} onChange={(showDashboard) => setOpt({ showDashboard })} />
             </Row>
             <Row title="Tek tuşla link" text="Klip alır, buluta yükler ve linki panoya kopyalar. Paylaşım ayarlarında bir yükleme hedefi seçili olmalı.">
-              <Select value={opt.linkHotkey ?? 'Ctrl+F8'} onChange={(linkHotkey) => setOpt({ linkHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
+              <Choice value={opt.linkHotkey ?? 'Ctrl+F8'} onChange={(linkHotkey) => setOpt({ linkHotkey })} options={[{ value: '', label: 'Kapalı' }, ...HOTKEYS.map((key) => ({ value: key, label: key }))]} />
             </Row>
             <VoiceCommandRow opt={opt} setOpt={setOpt} />
             <Row title="Voice Clipping (Sesle Tetiklenen Klip)" text="Mikrofondaki ani yüksek ses ve çığlık anlarında (hype/reaksiyon) otomatik klip kaydeder.">
               <div className="flex items-center gap-3">
-                <Check checked={!!opt.voiceClipping} onChange={(voiceClipping) => setOpt({ voiceClipping })} />
+                <Toggle checked={!!opt.voiceClipping} onChange={(voiceClipping) => setOpt({ voiceClipping })} />
                 {opt.voiceClipping && (
-                  <div className="flex items-center gap-2 text-xs text-slate-300">
-                    <span className="text-[11px] text-slate-400">Eşik:</span>
+                  <div className="flex items-center gap-2 text-xs text-gray-300">
+                    <span className="text-[11px] text-gray-400">Eşik:</span>
                     <input
                       type="range"
                       min="50"
                       max="95"
                       value={opt.voiceThreshold || 80}
                       onChange={(e) => setOpt({ voiceThreshold: Number(e.target.value) })}
-                      className="w-20 accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                      className="w-20 accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
                     />
-                    <span className="font-mono text-[11px] text-indigo-400">%{opt.voiceThreshold || 80}</span>
+                    <span className="font-mono text-[11px] text-brand-400">%{opt.voiceThreshold || 80}</span>
                   </div>
                 )}
               </div>
@@ -506,40 +464,40 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
           <>
             <PageTitle title="Kayıt ayarları" text="Oyununun nasıl kaydedileceğini belirle." />
             <Row title="Klip almayı aç (Capture Clips)" text="Kapalıyken anlık tekrar tamponu tutulmaz, kısayollar ve otomatik klipler çalışmaz. Uzun kayıt ve ekran görüntüsü yine kullanılabilir.">
-              <Check checked={opt.autoBuffer !== false} onChange={(autoBuffer) => setOpt({ autoBuffer })} />
+              <Toggle checked={opt.autoBuffer !== false} onChange={(autoBuffer) => setOpt({ autoBuffer })} />
             </Row>
             <Row title="Oyun oturumunun tamamını kaydet" text="Oyun açılınca uzun kayıt kendiliğinden başlar, oyun kapanınca biter ve kütüphaneye eklenir. Anlık tekrar ve klipler bu sırada da çalışır. Oyun ayarında “Klipler” seçili oyunlarda devreye girmez.">
-              <Check checked={!!opt.autoSession} onChange={(autoSession) => setOpt({ autoSession })} />
+              <Toggle checked={!!opt.autoSession} onChange={(autoSession) => setOpt({ autoSession })} />
             </Row>
             <Row title="Kayıt modu" text="Klipler: anlık tekrar tamponu tutulur. Uzun kayıt: sen durdurana kadar kaydeder.">
-              <Select value={opt.recordingMode} onChange={(recordingMode) => setOpt({ recordingMode })} options={[{ value: 'clips', label: 'Klipler (anlık tekrar)' }, { value: 'session', label: 'Uzun kayıt' }]} />
+              <Choice value={opt.recordingMode} onChange={(recordingMode) => setOpt({ recordingMode })} options={[{ value: 'clips', label: 'Klipler (anlık tekrar)' }, { value: 'session', label: 'Uzun kayıt' }]} />
             </Row>
             <Row title="Oyun yokken de kaydet" text="Açıksa uygulama açılınca masaüstü kaydedilir ve oyun açılınca oyuna geçilir. Kapalıysa anlık tekrar yalnızca bir oyun açıkken çalışır.">
-              <Check checked={opt.captureWithoutGame !== false} onChange={(captureWithoutGame) => setOpt({ captureWithoutGame })} />
+              <Toggle checked={opt.captureWithoutGame !== false} onChange={(captureWithoutGame) => setOpt({ captureWithoutGame })} />
             </Row>
             <Row title="Otomatik oyun değiştirme" text="Öne gelen oyun penceresine kendiliğinden geçer.">
-              <Check checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
+              <Toggle checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
             </Row>
             <Row title="Ekran görüntüleri" text="Ayarlı kısayolla ekran görüntüsü almayı açar.">
-              <Check checked={opt.screenshotsEnabled} onChange={(screenshotsEnabled) => setOpt({ screenshotsEnabled })} />
+              <Toggle checked={opt.screenshotsEnabled} onChange={(screenshotsEnabled) => setOpt({ screenshotsEnabled })} />
             </Row>
             <Row title="Anlık tekrar tamponu" text="Klip alınmadan önce geriye dönük saklanan süre. 5–20 dk uzun tekrar; diskte daha çok yer tutar. Kayıt açıkken süre değişince tampon yeni uzunlukla yeniden kurulur.">
-              <Select value={String(formData.buffer.durationSeconds)} onChange={(value) => setFormData({ ...formData, buffer: { ...formData.buffer, durationSeconds: Number(value) } })} options={BUFFER_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
+              <Choice value={String(formData.buffer.durationSeconds)} onChange={(value) => setFormData({ ...formData, buffer: { ...formData.buffer, durationSeconds: Number(value) } })} options={BUFFER_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
             </Row>
             <Row title="Klip süresi" text={Number(opt.clipSeconds) > bufferSeconds ? `Bu süre tampondan uzun. Tampon şu an ${spanLabel(bufferSeconds)}; klip en fazla o kadar olur.` : 'Kısayolla alınan klibin uzunluğu. Tampondan uzun olamaz.'}>
-              <Select value={String(opt.clipSeconds)} onChange={(value) => setOpt({ clipSeconds: Number(value) })} options={CLIP_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
+              <Choice value={String(opt.clipSeconds)} onChange={(value) => setOpt({ clipSeconds: Number(value) })} options={CLIP_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
             </Row>
             <Row title="Olay öncesi / sonrası" text="Otomatik olaydan önce ve sonra kaç saniye alınsın.">
               <div className="flex gap-2">
-                <input type="number" value={formData.buffer.preRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, preRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-                <input type="number" value={formData.buffer.postRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, postRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+                <input type="number" value={formData.buffer.preRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, preRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+                <input type="number" value={formData.buffer.postRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, postRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               </div>
             </Row>
             <Row title="Yeni oyun ekle" text="Algılanmayan bir oyun mu oynuyorsun? .exe adını ekle.">
               <div className="flex gap-2">
-                <input value={gameProcess} onChange={(e) => setGameProcess(e.target.value)} placeholder="game.exe" className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-                <input value={gameName} onChange={(e) => setGameName(e.target.value)} placeholder="Ad" className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-                <button onClick={addGame} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Ekle</button>
+                <input value={gameProcess} onChange={(e) => setGameProcess(e.target.value)} placeholder="game.exe" className="w-28 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+                <input value={gameName} onChange={(e) => setGameName(e.target.value)} placeholder="Ad" className="w-28 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+                <button onClick={addGame} className="rounded-lg bg-gray-800 px-3 py-2 text-xs text-white">Ekle</button>
               </div>
             </Row>
             <CustomGamesRows opt={opt} setOpt={setOpt} />
@@ -549,17 +507,17 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
         {section === 'quality' && (
           <>
             <PageTitle title="Kalite" text="Kayıt çözünürlüğü, kare hızı, bit hızı ve kodlayıcı. Değişiklik kaydedilince anlık tekrar yeni ayarla yeniden başlar." />
-            <div className="grid grid-cols-3 gap-3 py-4 border-b border-slate-800">
+            <div className="grid grid-cols-3 gap-3 py-4 border-b border-gray-800">
               {QUALITY_PRESETS.map((preset) => {
                 const active = (opt.qualityPreset || 'custom') === preset.id;
                 return (
                   <button
                     key={preset.id}
                     onClick={() => applyPreset(preset)}
-                    className={`rounded-xl border px-3 py-3 text-left transition ${active ? 'border-indigo-500 bg-indigo-500/10' : 'border-slate-700 bg-slate-950 hover:border-slate-500'}`}
+                    className={`rounded-xl border px-3 py-3 text-left transition ${active ? 'border-brand-500 bg-brand-500/10' : 'border-gray-700 bg-gray-950 hover:border-gray-500'}`}
                   >
                     <div className="text-sm font-bold text-white">{preset.label}</div>
-                    <div className="mt-1 text-[11px] text-slate-400">{preset.hint}</div>
+                    <div className="mt-1 text-[11px] text-gray-400">{preset.hint}</div>
                   </button>
                 );
               })}
@@ -567,24 +525,24 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             {(opt.qualityPreset || 'custom') === 'custom' && (
               <>
                 <Row title="Çözünürlük" text="Kaynaktan küçükse GPU'da ölçeklenir.">
-                  <Select value={formData.video.resolution} onChange={(resolution) => setVideo({ resolution })} options={RESOLUTIONS.map(([value, label]) => ({ value, label }))} />
+                  <Choice value={formData.video.resolution} onChange={(resolution) => setVideo({ resolution })} options={RESOLUTIONS.map(([value, label]) => ({ value, label }))} />
                 </Row>
                 <Row title="Kare hızı">
-                  <Select value={String(formData.video.fps)} onChange={(value) => setVideo({ fps: Number(value) })} options={[24, 30, 60, 120, 144].map((value) => ({ value, label: `${value} FPS` }))} />
+                  <Choice value={String(formData.video.fps)} onChange={(value) => setVideo({ fps: Number(value) })} options={[24, 30, 60, 120, 144].map((value) => ({ value, label: `${value} FPS` }))} />
                 </Row>
                 <Row title="En yüksek bit hızı" text="NVIDIA kodlayıcıda kayıt sabit kalitede yapılır; bu değer yalnızca üst sınırdır. Sakin sahneler çok daha az yer kaplar, hızlı sahnelerde bu sınıra kadar çıkar.">
                   <div className="flex items-center gap-3">
-                    <input type="range" min="3" max="100" value={mbps} onChange={(e) => setVideo({ bitrate: `${e.target.value}M` })} className="w-48 accent-indigo-500" />
-                    <span className="w-16 text-right font-mono text-xs text-indigo-300">{mbps} Mbps</span>
+                    <input type="range" min="3" max="100" value={mbps} onChange={(e) => setVideo({ bitrate: `${e.target.value}M` })} className="w-48 accent-brand-500" />
+                    <span className="w-16 text-right font-mono text-xs text-brand-300">{mbps} Mbps</span>
                   </div>
                 </Row>
                 <Row title="Kayıt kalitesi (CQ)" text="Dosya boyutunu asıl bu belirler. Düşük değer daha keskin ama daha büyük dosya, yüksek değer daha küçük dosya. Hareketli oyunlarda 23 ve altı çoğu zaman bit hızı sınırına dayanır; o zaman kaliteyi sınır belirler.">
-                  <Select value={String(formData.session.cq || 23)} onChange={(value) => setVideo({ cq: Number(value) })} options={[[18, 'en net, çok büyük'], [20, 'çok yüksek'], [23, 'yüksek, büyük'], [26, 'yüksek'], [28, 'dengeli'], [30, 'küçük dosya'], [33, 'çok küçük'], [36, 'en küçük']].map(([value, note]) => ({ value, label: `CQ ${value} · ${note}` }))} />
+                  <Choice value={String(formData.session.cq || 23)} onChange={(value) => setVideo({ cq: Number(value) })} options={[[18, 'en net, çok büyük'], [20, 'çok yüksek'], [23, 'yüksek, büyük'], [26, 'yüksek'], [28, 'dengeli'], [30, 'küçük dosya'], [33, 'çok küçük'], [36, 'en küçük']].map(([value, note]) => ({ value, label: `CQ ${value} · ${note}` }))} />
                 </Row>
               </>
             )}
             <Row title="Kodlayıcı" text="GPU kodlayıcılar oyunu yavaşlatmaz; yazılım (CPU) kodlayıcı yalnızca GPU yoksa önerilir.">
-              <Select value={formData.video.encoder} onChange={(encoder) => setVideo({ encoder })} options={[
+              <Choice value={formData.video.encoder} onChange={(encoder) => setVideo({ encoder })} options={[
                 { value: '', label: 'Otomatik (önerilen)' },
                 { value: 'hevc_nvenc', label: 'GPU · NVIDIA HEVC (NVENC)' },
                 { value: 'h264_nvenc', label: 'GPU · NVIDIA H.264 (NVENC)' },
@@ -599,7 +557,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
               ]} />
             </Row>
             <Row title="GPU" text={gpus.length > 1 ? 'Birden fazla ekran kartı var; NVENC hangisinde çalışsın.' : 'Tek ekran kartı bulundu.'}>
-              <Select
+              <Choice
                 value={String(opt.gpuIndex ?? -1)}
                 onChange={(value) => setOpt({ gpuIndex: Number(value) })}
                 options={[{ value: -1, label: 'Otomatik' }, ...gpus.map((name, index) => ({ value: index, label: `${index + 1}. ${name}` }))]}
@@ -612,21 +570,21 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
         {section === 'audio' && (
           <>
             <PageTitle title="Ses" text="Seçilen kaynaklar ayrı ses izi olarak kayda yazılır. Oyun ve Discord kendi işlemlerinin sesidir. Masaüstü, hoparlördeki diğer sestir." />
-            <Row title="Oyun sesi" text="Yalnızca açık olan oyunun sesi."><Check checked={opt.audioGame !== false} onChange={(audioGame) => setOpt({ audioGame })} /></Row>
-            <Row title="Masaüstü sesi" text="Oyun işlemi dışında hoparlörden gelen masaüstü sesi."><Check checked={opt.audioDesktop} onChange={(audioDesktop) => setOpt({ audioDesktop })} /></Row>
-            <Row title="Discord" text="Discord.exe sesi ayrı iz olarak."><Check checked={opt.audioDiscord} onChange={(audioDiscord) => setOpt({ audioDiscord })} /></Row>
-            <Row title="Mikrofon" text="Açılınca cihaz seçimi ve giriş seviyesi aşağıda görünür."><Check checked={opt.audioMic} onChange={(audioMic) => setOpt({ audioMic })} /></Row>
-            <Row title="Ayrı ses izleri" text="Her kaynak videoda ayrı ses izi olur. Kapalıysa seçilenler tek izde karışır."><Check checked={opt.audioSeparate !== false} onChange={(audioSeparate) => setOpt({ audioSeparate })} /></Row>
+            <Row title="Oyun sesi" text="Yalnızca açık olan oyunun sesi."><Toggle checked={opt.audioGame !== false} onChange={(audioGame) => setOpt({ audioGame })} /></Row>
+            <Row title="Masaüstü sesi" text="Oyun işlemi dışında hoparlörden gelen masaüstü sesi."><Toggle checked={opt.audioDesktop} onChange={(audioDesktop) => setOpt({ audioDesktop })} /></Row>
+            <Row title="Discord" text="Discord.exe sesi ayrı iz olarak."><Toggle checked={opt.audioDiscord} onChange={(audioDiscord) => setOpt({ audioDiscord })} /></Row>
+            <Row title="Mikrofon" text="Açılınca cihaz seçimi ve giriş seviyesi aşağıda görünür."><Toggle checked={opt.audioMic} onChange={(audioMic) => setOpt({ audioMic })} /></Row>
+            <Row title="Ayrı ses izleri" text="Her kaynak videoda ayrı ses izi olur. Kapalıysa seçilenler tek izde karışır."><Toggle checked={opt.audioSeparate !== false} onChange={(audioSeparate) => setOpt({ audioSeparate })} /></Row>
             {opt.audioMic && <MicPanel opt={opt} setOpt={setOpt} />}
-            <Row title="Mikrofon testi" text="İki saniye kaydeder ve geri çalar."><button onClick={() => fetch('/api/mic-test', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Testi başlat</button></Row>
-            <Row title="Gürültü bastırma" text="Mikrofon izindeki hışırtıyı ve konuşma aralarındaki oda gürültüsünü bastırır."><Check checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
+            <Row title="Mikrofon testi" text="İki saniye kaydeder ve geri çalar."><button onClick={() => fetch('/api/mic-test', { method: 'POST' })} className="rounded-lg bg-gray-800 px-3 py-2 text-xs text-white">Testi başlat</button></Row>
+            <Row title="Gürültü bastırma" text="Mikrofon izindeki hışırtıyı ve konuşma aralarındaki oda gürültüsünü bastırır."><Toggle checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
             <Row title="Bas-konuş" text="Mikrofon yalnızca bu tuş basılıyken kayda girer.">
               <div className="flex items-center gap-2">
-                <Check checked={opt.pushToTalk} onChange={(pushToTalk) => setOpt({ pushToTalk })} />
-                <input value={opt.pttHotkey || 'V'} onChange={(e) => setOpt({ pttHotkey: e.target.value.toUpperCase().slice(0, 6) })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+                <Toggle checked={opt.pushToTalk} onChange={(pushToTalk) => setOpt({ pushToTalk })} />
+                <input value={opt.pttHotkey || 'V'} onChange={(e) => setOpt({ pttHotkey: e.target.value.toUpperCase().slice(0, 6) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               </div>
             </Row>
-            <Row title="Tek kanal (mono) mikrofon" text="Mikrofon sesi tek kulaktan geliyorsa (XLR / ses kartı tek kanal) iki kulağa da verir."><Check checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
+            <Row title="Tek kanal (mono) mikrofon" text="Mikrofon sesi tek kulaktan geliyorsa (XLR / ses kartı tek kanal) iki kulağa da verir."><Toggle checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>
             <AudioMixPanel opt={opt} setOpt={setOpt} />
           </>
         )}
@@ -660,7 +618,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             />
             <OverlayPreview opt={opt} setOpt={setOpt} />
             <Row title="Video katmanları" text="Klavye, fare ve kontrolcü katmanını video kaydına ekler.">
-              <Check checked={opt.overlayInputs} onChange={(overlayInputs) => setOpt({ overlayInputs })} />
+              <Toggle checked={opt.overlayInputs} onChange={(overlayInputs) => setOpt({ overlayInputs })} />
             </Row>
             <Row title="Masaüstü Canlı Overlay" text="Oyun oynarken veya masaüstündeyken klavye ve fareyi ekranda şeffaf katmanda canlı gösterir.">
               <button
@@ -669,7 +627,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
                 className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition shadow-lg ${
                   liveOverlayActive
                     ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-900/30'
-                    : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-900/30'
+                    : 'bg-brand-600 hover:bg-brand-500 text-on-brand shadow-brand-900/30'
                 }`}
               >
                 <span className={`h-2 w-2 rounded-full ${liveOverlayActive ? 'bg-white animate-pulse' : 'bg-emerald-400'}`} />
@@ -677,7 +635,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
               </button>
             </Row>
             <Row title="Fare Tasarımı" text="Espor odaklı farenin katman stili.">
-              <Select
+              <Choice
                 value={opt.mouseOverlayModel || 'x2_superstrike'}
                 onChange={(mouseOverlayModel) => setOpt({ mouseOverlayModel })}
                 options={[
@@ -688,36 +646,36 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             </Row>
             <Row title="Klavye" text="NohBoard stili klavye tuşları (1-5, Tab-R, Caps-F, Shift, Ctrl, Space).">
               <div className="flex flex-col gap-2 items-end">
-                <Check checked={opt.overlayKeyboard !== false} onChange={(overlayKeyboard) => setOpt({ overlayKeyboard })} />
-                <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                  X: <input type="range" min="0" max="100" value={opt.overlayKeyX ?? 4} onChange={(e) => setOpt({ overlayKeyX: Number(e.target.value) })} className="w-16 accent-indigo-500 h-1 bg-slate-800" />
-                  Y: <input type="range" min="0" max="100" value={opt.overlayKeyY ?? 70} onChange={(e) => setOpt({ overlayKeyY: Number(e.target.value) })} className="w-16 accent-indigo-500 h-1 bg-slate-800" />
+                <Toggle checked={opt.overlayKeyboard !== false} onChange={(overlayKeyboard) => setOpt({ overlayKeyboard })} />
+                <div className="flex items-center gap-2 text-[10px] text-gray-400">
+                  X: <input type="range" min="0" max="100" value={opt.overlayKeyX ?? 4} onChange={(e) => setOpt({ overlayKeyX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+                  Y: <input type="range" min="0" max="100" value={opt.overlayKeyY ?? 70} onChange={(e) => setOpt({ overlayKeyY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
                 </div>
               </div>
             </Row>
             <Row title="Fare" text="Logitech PRO X2 Superstrike: Sol, sağ, tekerlek ve yan tuşlar.">
               <div className="flex flex-col gap-2 items-end">
-                <Check checked={opt.overlayMouse !== false} onChange={(overlayMouse) => setOpt({ overlayMouse })} />
-                <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                  X: <input type="range" min="0" max="100" value={opt.overlayMouseX ?? 26} onChange={(e) => setOpt({ overlayMouseX: Number(e.target.value) })} className="w-16 accent-indigo-500 h-1 bg-slate-800" />
-                  Y: <input type="range" min="0" max="100" value={opt.overlayMouseY ?? 66} onChange={(e) => setOpt({ overlayMouseY: Number(e.target.value) })} className="w-16 accent-indigo-500 h-1 bg-slate-800" />
+                <Toggle checked={opt.overlayMouse !== false} onChange={(overlayMouse) => setOpt({ overlayMouse })} />
+                <div className="flex items-center gap-2 text-[10px] text-gray-400">
+                  X: <input type="range" min="0" max="100" value={opt.overlayMouseX ?? 26} onChange={(e) => setOpt({ overlayMouseX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+                  Y: <input type="range" min="0" max="100" value={opt.overlayMouseY ?? 66} onChange={(e) => setOpt({ overlayMouseY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
                 </div>
               </div>
             </Row>
             <Row title="Kontrolcü" text="İlk kontrolcünün tuşları ve sol çubuğu.">
               <div className="flex flex-col gap-2 items-end">
-                <Check checked={opt.overlayPad !== false} onChange={(overlayPad) => setOpt({ overlayPad })} />
-                <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                  X: <input type="range" min="0" max="100" value={opt.overlayPadX ?? 74} onChange={(e) => setOpt({ overlayPadX: Number(e.target.value) })} className="w-16 accent-indigo-500 h-1 bg-slate-800" />
-                  Y: <input type="range" min="0" max="100" value={opt.overlayPadY ?? 64} onChange={(e) => setOpt({ overlayPadY: Number(e.target.value) })} className="w-16 accent-indigo-500 h-1 bg-slate-800" />
+                <Toggle checked={opt.overlayPad !== false} onChange={(overlayPad) => setOpt({ overlayPad })} />
+                <div className="flex items-center gap-2 text-[10px] text-gray-400">
+                  X: <input type="range" min="0" max="100" value={opt.overlayPadX ?? 74} onChange={(e) => setOpt({ overlayPadX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+                  Y: <input type="range" min="0" max="100" value={opt.overlayPadY ?? 64} onChange={(e) => setOpt({ overlayPadY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
                 </div>
               </div>
             </Row>
             <Row title="İmza filigranı" text="Kaydedilen videonun bir köşesine AxT yazar.">
-              <Check checked={opt.watermark} onChange={(watermark) => setOpt({ watermark })} />
+              <Toggle checked={opt.watermark} onChange={(watermark) => setOpt({ watermark })} />
             </Row>
             <Row title="Filigran konumu">
-              <Select value={opt.watermarkPosition} onChange={(watermarkPosition) => setOpt({ watermarkPosition })} options={[{ value: 'top-left', label: 'Sol üst' }, { value: 'top-right', label: 'Sağ üst' }, { value: 'bottom-left', label: 'Sol alt' }, { value: 'bottom-right', label: 'Sağ alt' }]} />
+              <Choice value={opt.watermarkPosition} onChange={(watermarkPosition) => setOpt({ watermarkPosition })} options={[{ value: 'top-left', label: 'Sol üst' }, { value: 'top-right', label: 'Sağ üst' }, { value: 'bottom-left', label: 'Sol alt' }, { value: 'bottom-right', label: 'Sağ alt' }]} />
             </Row>
           </>
         )}
@@ -726,7 +684,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
           <>
             <PageTitle title="Ekran kaydı" text="Açılışta masaüstü kaydı ve oyun açılınca oyun kaydına geçiş." />
             <Row title="Monitör seçimi">
-              <Select
+              <Choice
                 value={formData.capture.monitorId || monitors.find((item) => item.isPrimary)?.id || monitors[0]?.id || ''}
                 onChange={(monitorId) => {
                   setFormData({ ...formData, capture: { monitorId } });
@@ -736,10 +694,10 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
               />
             </Row>
             <Row title="Uygulama açılınca ekran kaydı">
-              <Check checked={opt.recordOnStart} onChange={(recordOnStart) => setOpt({ recordOnStart })} />
+              <Toggle checked={opt.recordOnStart} onChange={(recordOnStart) => setOpt({ recordOnStart })} />
             </Row>
             <Row title="Oyun açılınca oyun kaydına geç" text="Oyun algılanınca seçili kayıt modunu başlatır.">
-              <Check checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
+              <Toggle checked={opt.autoGameSwitch} onChange={(autoGameSwitch) => setOpt({ autoGameSwitch })} />
             </Row>
           </>
         )}
@@ -766,21 +724,21 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
               }}
               onTeach={(preset) => setTeach({ ...preset, nonce: Date.now() })}
             />
-            {pluginResult && <p className="text-right text-[11px] text-slate-400">{pluginResult}</p>}
+            {pluginResult && <p className="text-right text-[11px] text-gray-400">{pluginResult}</p>}
             <Row title="Tüm oyunlarda olay türleri" text="Genel anahtarlar: kapatılan tür hiçbir oyunda otomatik klip üretmez (oyun listesindeki seçimlerden önce gelir).">
-              <div className="flex flex-wrap justify-end gap-3 text-xs text-slate-300">
-                <label className="flex items-center gap-1.5"><Check checked={formData.autoCapture?.lol?.kill !== false} onChange={(kill) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, kill }, cs2: { ...formData.autoCapture.cs2, kill } } })} />Öldürme</label>
-                <label className="flex items-center gap-1.5"><Check checked={formData.autoCapture?.lol?.death !== false} onChange={(death) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, death }, cs2: { ...formData.autoCapture.cs2, death } } })} />Ölüm</label>
-                <label className="flex items-center gap-1.5"><Check checked={opt.autoAssist !== false} onChange={(autoAssist) => setOpt({ autoAssist })} />Asist</label>
-                <label className="flex items-center gap-1.5"><Check checked={opt.autoAce !== false} onChange={(autoAce) => setOpt({ autoAce })} />Ace</label>
-                <label className="flex items-center gap-1.5"><Check checked={opt.autoClutch !== false} onChange={(autoClutch) => setOpt({ autoClutch })} />Clutch</label>
+              <div className="flex flex-wrap justify-end gap-3 text-xs text-gray-300">
+                <label className="flex items-center gap-1.5"><Toggle checked={formData.autoCapture?.lol?.kill !== false} onChange={(kill) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, kill }, cs2: { ...formData.autoCapture.cs2, kill } } })} />Öldürme</label>
+                <label className="flex items-center gap-1.5"><Toggle checked={formData.autoCapture?.lol?.death !== false} onChange={(death) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, death }, cs2: { ...formData.autoCapture.cs2, death } } })} />Ölüm</label>
+                <label className="flex items-center gap-1.5"><Toggle checked={opt.autoAssist !== false} onChange={(autoAssist) => setOpt({ autoAssist })} />Asist</label>
+                <label className="flex items-center gap-1.5"><Toggle checked={opt.autoAce !== false} onChange={(autoAce) => setOpt({ autoAce })} />Ace</label>
+                <label className="flex items-center gap-1.5"><Toggle checked={opt.autoClutch !== false} onChange={(autoClutch) => setOpt({ autoClutch })} />Clutch</label>
               </div>
             </Row>
             <Row title="Otomatik klip sesi" text="Otomatik klip kaydedilince kısa bildirim sesi çalsın mı? Tüm sesler: Uygulama → Bildirim sesleri.">
-              <Check checked={opt.allowSounds !== false && opt.soundAutoclip !== false} onChange={(on) => setOpt(on ? { soundAutoclip: true, allowSounds: true } : { soundAutoclip: false })} />
+              <Toggle checked={opt.allowSounds !== false && opt.soundAutoclip !== false} onChange={(on) => setOpt(on ? { soundAutoclip: true, allowSounds: true } : { soundAutoclip: false })} />
             </Row>
             <Row title="Ses vurguları" text="Oyun sesindeki ani yükselmeler ve mikrofonda bağırma, kliplerin zaman çizgisine “olası an” olarak işaretlenir. Mikrofonla otomatik klip için Kısayollar → Voice Clipping'i aç.">
-              <Check checked={opt.autoHighlight !== false} onChange={(autoHighlight) => setOpt({ autoHighlight })} />
+              <Toggle checked={opt.autoHighlight !== false} onChange={(autoHighlight) => setOpt({ autoHighlight })} />
             </Row>
             <CompetitivePanel opt={opt} setOpt={setOpt} onTeach={(preset) => setTeach({ ...preset, nonce: Date.now() })} />
             <ScreenTriggersPanel opt={opt} setOpt={setOpt} preset={teach} />
@@ -791,7 +749,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
           <>
             <PageTitle title="Kişiler & Etiketleme" text="Maçtaki oyuncular kliplerde kişi önerisi olarak görünür; Steam arkadaşların otomatik etiketlenebilir." />
             <Row title="Arkadaşları otomatik etiketle" text="Maçta bulunan Steam arkadaşları klibe kendiliğinden eklenir. Elle düzenlediğin kliplere dokunulmaz.">
-              <Check checked={opt.autoTagFriends !== false} onChange={(autoTagFriends) => setOpt({ autoTagFriends })} />
+              <Toggle checked={opt.autoTagFriends !== false} onChange={(autoTagFriends) => setOpt({ autoTagFriends })} />
             </Row>
             <Row title="Steam Web API anahtarı (isteğe bağlı)" text="Lobi/parti üyelerini ve arkadaşın olmayan oyuncuların adlarını bulmak için. steamcommunity.com/dev/apikey adresinden ücretsiz alınır; yalnızca bu bilgisayarda saklanır.">
               <StoredSecret name="steam-api-key" statusKey="steam" placeholder="32 haneli anahtar" />
@@ -806,12 +764,12 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             {opt.notifyClips === false && (
               <p className="my-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Masaüstü bildirimleri kapalı olduğu için bildirim sesleri de çalmaz (Bildirimler sayfası).</p>
             )}
-            <Row title="Tüm bildirim sesleri" text="Kapatırsan uygulama hiçbir durumda ses çalmaz."><Check checked={opt.allowSounds !== false} onChange={(allowSounds) => setOpt({ allowSounds })} /></Row>
-            <Row title="Otomatik klip kaydedilince" text="Öldürme, ölüm, asist gibi anlarda alınan otomatik kliplerde."><Check checked={opt.soundAutoclip !== false} onChange={(soundAutoclip) => setOpt({ soundAutoclip })} /></Row>
-            <Row title="Kısayolla klip alınca"><Check checked={opt.clipSound !== false} onChange={(clipSound) => setOpt({ clipSound })} /></Row>
-            <Row title="İşaret (bookmark) eklenince"><Check checked={opt.soundBookmark !== false} onChange={(soundBookmark) => setOpt({ soundBookmark })} /></Row>
-            <Row title="Ekran görüntüsü alınınca"><Check checked={opt.soundShot !== false} onChange={(soundShot) => setOpt({ soundShot })} /></Row>
-            <Row title="Uzun kayıt başlayıp bitince"><Check checked={opt.soundSession !== false} onChange={(soundSession) => setOpt({ soundSession })} /></Row>
+            <Row title="Tüm bildirim sesleri" text="Kapatırsan uygulama hiçbir durumda ses çalmaz."><Toggle checked={opt.allowSounds !== false} onChange={(allowSounds) => setOpt({ allowSounds })} /></Row>
+            <Row title="Otomatik klip kaydedilince" text="Öldürme, ölüm, asist gibi anlarda alınan otomatik kliplerde."><Toggle checked={opt.soundAutoclip !== false} onChange={(soundAutoclip) => setOpt({ soundAutoclip })} /></Row>
+            <Row title="Kısayolla klip alınca"><Toggle checked={opt.clipSound !== false} onChange={(clipSound) => setOpt({ clipSound })} /></Row>
+            <Row title="İşaret (bookmark) eklenince"><Toggle checked={opt.soundBookmark !== false} onChange={(soundBookmark) => setOpt({ soundBookmark })} /></Row>
+            <Row title="Ekran görüntüsü alınınca"><Toggle checked={opt.soundShot !== false} onChange={(soundShot) => setOpt({ soundShot })} /></Row>
+            <Row title="Uzun kayıt başlayıp bitince"><Toggle checked={opt.soundSession !== false} onChange={(soundSession) => setOpt({ soundSession })} /></Row>
           </>
         )}
 
@@ -819,10 +777,10 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
           <>
             <PageTitle title="Oyun İçi ve Video Katmanları (HUD)" text="Oyun penceresi ve video üzerinde canlı NohBoard tuş takımı katmanları ve anlık bildirim bannerları." />
             <Row title="Katmanları Etkinleştir (Enable Overlay)" text="Klavye, fare ve gamepad katmanlarını video kaydına ve canlı ekrana dahil eder.">
-              <Check checked={!!opt.overlayInputs} onChange={(overlayInputs) => setOpt({ overlayInputs })} />
+              <Toggle checked={!!opt.overlayInputs} onChange={(overlayInputs) => setOpt({ overlayInputs })} />
             </Row>
             <Row title="Katman Bildirimleri & HUD Uyarıları" text="Bir klip alındığında veya an kaydedildiğinde ekranda bildirim uyarısı gösterir.">
-              <Check checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} />
+              <Toggle checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} />
             </Row>
             <Row title="Masaüstü Canlı Şeffaf Katman" text="Oyun oynarken veya masaüstündeyken tuş ve fare hareketlerini şeffaf katmanda canlı izleyin.">
               <button
@@ -831,7 +789,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
                 className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition shadow-lg ${
                   liveOverlayActive
                     ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-900/30'
-                    : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-900/30'
+                    : 'bg-brand-600 hover:bg-brand-500 text-on-brand shadow-brand-900/30'
                 }`}
               >
                 <span className={`h-2 w-2 rounded-full ${liveOverlayActive ? 'bg-white animate-pulse' : 'bg-emerald-400'}`} />
@@ -844,30 +802,30 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
         {section === 'notify' && (
           <>
             <PageTitle title="Bildirimler" text="Klipler ve oyun başlangıcı için masaüstü bildirimleri." />
-            <Row title="Masaüstü bildirimleri" text="Klip kaydedilince oyunun üstünde kısa bildirim ve bildirim sesi. Kapatırsan ikisi de olmaz (hata bildirimleri yine görünür)."><Check checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} /></Row>
-            <Row title="Klip hatırlatıcısı" text="Oyun açıldığında klip almayı hatırlatır."><Check checked={opt.remindClip} onChange={(remindClip) => setOpt({ remindClip })} /></Row>
-            <Row title="Yakalanan olaylar" text="Kill, headshot, ölüm gibi otomatik klip alınan anlarda oyunun üstünde kısa bildirim. Bildirimler hiçbir zaman kayda girmez."><Check checked={opt.notifyEvents !== false} onChange={(notifyEvents) => setOpt({ notifyEvents })} /></Row>
+            <Row title="Masaüstü bildirimleri" text="Klip kaydedilince oyunun üstünde kısa bildirim ve bildirim sesi. Kapatırsan ikisi de olmaz (hata bildirimleri yine görünür)."><Toggle checked={opt.notifyClips !== false} onChange={(notifyClips) => setOpt({ notifyClips })} /></Row>
+            <Row title="Klip hatırlatıcısı" text="Oyun açıldığında klip almayı hatırlatır."><Toggle checked={opt.remindClip} onChange={(remindClip) => setOpt({ remindClip })} /></Row>
+            <Row title="Yakalanan olaylar" text="Kill, headshot, ölüm gibi otomatik klip alınan anlarda oyunun üstünde kısa bildirim. Bildirimler hiçbir zaman kayda girmez."><Toggle checked={opt.notifyEvents !== false} onChange={(notifyEvents) => setOpt({ notifyEvents })} /></Row>
           </>
         )}
 
         {section === 'windows' && (
           <>
             <PageTitle title="Windows ayarları" text="Uygulamanın Windows ile nasıl çalışacağı." />
-            <Row title="Otomatik başlatma" text="Bilgisayar açılınca başlar."><Check checked={opt.launchOnStartup} onChange={(launchOnStartup) => setOpt({ launchOnStartup })} /></Row>
-            <Row title="Küçültülmüş başlat" text="Ana pencereyi açmadan arka planda başlar."><Check checked={opt.startMinimized} onChange={(startMinimized) => setOpt({ startMinimized })} /></Row>
-            <Row title="Otomatik odaklan" text="Oyundan çıkınca uygulamayı öne getirir."><Check checked={opt.focusOnExit} onChange={(focusOnExit) => setOpt({ focusOnExit })} /></Row>
-            <Row title="Kapatınca çık" text="Ana pencere kapanınca tepside kalmak yerine uygulamadan çık."><Check checked={opt.quitOnClose} onChange={(quitOnClose) => setOpt({ quitOnClose })} /></Row>
+            <Row title="Otomatik başlatma" text="Bilgisayar açılınca başlar."><Toggle checked={opt.launchOnStartup} onChange={(launchOnStartup) => setOpt({ launchOnStartup })} /></Row>
+            <Row title="Küçültülmüş başlat" text="Ana pencereyi açmadan arka planda başlar."><Toggle checked={opt.startMinimized} onChange={(startMinimized) => setOpt({ startMinimized })} /></Row>
+            <Row title="Otomatik odaklan" text="Oyundan çıkınca uygulamayı öne getirir."><Toggle checked={opt.focusOnExit} onChange={(focusOnExit) => setOpt({ focusOnExit })} /></Row>
+            <Row title="Kapatınca çık" text="Ana pencere kapanınca tepside kalmak yerine uygulamadan çık."><Toggle checked={opt.quitOnClose} onChange={(quitOnClose) => setOpt({ quitOnClose })} /></Row>
             <UpdateRow url={opt.updateUrl} onUrl={(updateUrl) => setOpt({ updateUrl })} />
             <Row title="Windows Oyun Modu'nu kapat" text="Windows Oyun Modu bazı sistemlerde kayıtta takılmaya yol açar. Kaydedince Windows ayarı değişir; kapatınca geri açılır.">
-              <Check checked={opt.disableGameMode} onChange={(disableGameMode) => setOpt({ disableGameMode })} />
+              <Toggle checked={opt.disableGameMode} onChange={(disableGameMode) => setOpt({ disableGameMode })} />
             </Row>
             <Row title="Donanım hızlandırmalı GPU zamanlaması (HAGS)" text="Windows grafik ayarları sayfasını açar.">
-              <button onClick={() => fetch('/api/open-gpu-settings', { method: 'POST' })} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Manage GPU Settings</button>
+              <button onClick={() => fetch('/api/open-gpu-settings', { method: 'POST' })} className="rounded-lg bg-gray-800 px-3 py-2 text-xs text-white">Manage GPU Settings</button>
             </Row>
             <Row title="Her zaman yönetici olarak çalıştır" text="Yönetici olarak açılan oyunlarda kısayollar ve pencere yakalama ancak yönetici yetkisiyle çalışır. Açılışta Windows onay ister (UAC); bir sonraki açılışta geçerli olur.">
               <div className="flex items-center gap-3">
                 <AdminBadge />
-                <Check checked={!!opt.runAsAdmin} onChange={(runAsAdmin) => setOpt({ runAsAdmin })} />
+                <Toggle checked={!!opt.runAsAdmin} onChange={(runAsAdmin) => setOpt({ runAsAdmin })} />
               </div>
             </Row>
           </>
@@ -885,7 +843,7 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             <PageTitle title="Gelişmiş" text="Kayıt tamponu, imleç, pencere yakalama ve depolama." />
             <StoragePanel opt={opt} setOpt={setOpt} />
             <Row title="Kayıt tamponu depolama türü" text="Tampon kaydın disk önbelleğinde mi (NVMe/SSD) yoksa RAM belleğinde mi tutulacağını belirler.">
-              <Select
+              <Choice
                 value={opt.bufferStorageMode || 'disk'}
                 onChange={(bufferStorageMode) => setOpt({ bufferStorageMode })}
                 options={[
@@ -895,22 +853,22 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
               />
             </Row>
             <Row title="Gelişmiş pencere yakalama" text="Tüm monitör yerine oyun penceresinin alanını kaydeder.">
-              <Check checked={opt.advancedWindow} onChange={(advancedWindow) => setOpt({ advancedWindow })} />
+              <Toggle checked={opt.advancedWindow} onChange={(advancedWindow) => setOpt({ advancedWindow })} />
             </Row>
             <Row title="Yalnızca oyun penceresini kaydet" text="Yalnızca seçili oyun penceresi kaydedilir.">
-              <Check checked={opt.forceWindow} onChange={(forceWindow) => setOpt({ forceWindow })} />
+              <Toggle checked={opt.forceWindow} onChange={(forceWindow) => setOpt({ forceWindow })} />
             </Row>
             <Row title="HDR Uyumluluğu (HDR to SDR Tone Mapping)" text="Windows'ta HDR açıkken kayıtların soluk ya da patlamış görünmesini önler. Yalnızca HDR açık monitörde devreye girer; ton eşleme işlemcide yapıldığı için biraz CPU kullanır.">
-              <Check checked={!!opt.hdrTonemap} onChange={(hdrTonemap) => setOpt({ hdrTonemap })} />
+              <Toggle checked={!!opt.hdrTonemap} onChange={(hdrTonemap) => setOpt({ hdrTonemap })} />
             </Row>
             <Row title="Fare imlecini göster" text="Videolarda fare imleci görünsün.">
-              <Check checked={opt.showCursor} onChange={(showCursor) => setOpt({ showCursor })} />
+              <Toggle checked={opt.showCursor} onChange={(showCursor) => setOpt({ showCursor })} />
             </Row>
             <Row title="Video en-boy oranı">
-              <Select value={opt.aspectMode || 'fit'} onChange={(aspectMode) => setOpt({ aspectMode })} options={[{ value: 'fit', label: 'Sığdır' }, { value: 'stretch', label: 'Uzat' }, { value: 'crop', label: 'Kırp' }]} />
+              <Choice value={opt.aspectMode || 'fit'} onChange={(aspectMode) => setOpt({ aspectMode })} options={[{ value: 'fit', label: 'Sığdır' }, { value: 'stretch', label: 'Uzat' }, { value: 'crop', label: 'Kırp' }]} />
             </Row>
             <Row title="Yolu otomatik kopyala" text="Klip kaydedilince dosya yolunu panoya kopyalar.">
-              <Check checked={opt.copyOnSave} onChange={(copyOnSave) => setOpt({ copyOnSave })} />
+              <Toggle checked={opt.copyOnSave} onChange={(copyOnSave) => setOpt({ copyOnSave })} />
             </Row>
             <Row title="Kayıt Klasörü (Capture Folder)" text="Kliplerin, oturumların ve ekran görüntülerinin saklanacağı ana dizin.">
               <div className="flex flex-wrap items-center gap-2">
@@ -918,19 +876,19 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
                   value={opt.outputDir || ''}
                   onChange={(e) => setOpt({ outputDir: e.target.value })}
                   placeholder="Varsayılan klasör (Videolar/AxTCapture)"
-                  className="w-72 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white font-mono"
+                  className="w-72 rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white font-mono"
                 />
                 <button
                   type="button"
                   onClick={handlePickFolder}
-                  className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-semibold text-white transition shadow-sm"
+                  className="rounded-lg bg-brand-600 hover:bg-brand-500 px-3 py-2 text-xs font-semibold text-on-brand transition shadow-sm"
                 >
                   Gözat...
                 </button>
                 <button
                   type="button"
                   onClick={handleOpenFolder}
-                  className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 transition shadow-sm"
+                  className="rounded-lg bg-gray-800 hover:bg-gray-700 px-3 py-2 text-xs font-semibold text-gray-200 transition shadow-sm"
                 >
                   Klasörü Aç
                 </button>
@@ -938,20 +896,20 @@ export default function SettingsView({ config, gpu, onSaveConfig, onFreeUp }) {
             </Row>
             <StorageLimitRow opt={opt} setOpt={setOpt} onFreeUp={onFreeUp} />
             <Row title="Şu kadar gün sonra sil">
-              <input type="number" min="1" value={opt.storageDays} onChange={(e) => setOpt({ storageDays: Number(e.target.value) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+              <input type="number" min="1" value={opt.storageDays} onChange={(e) => setOpt({ storageDays: Number(e.target.value) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
             </Row>
             <Row title="Yalnızca uzun kayıtları sil">
-              <Check checked={opt.onlySessions} onChange={(onlySessions) => setOpt({ onlySessions })} />
+              <Toggle checked={opt.onlySessions} onChange={(onlySessions) => setOpt({ onlySessions })} />
             </Row>
             <Row title="Son Silinenler" text="Elle sildiğin klipler bu kadar gün Kütüphane → Son Silinenler'de bekler; geri yüklenebilir. Depolama sınırına sayılmaz. Süresi dolunca kalıcı silinir (aşağıdaki ayar açıksa Geri Dönüşüm Kutusu'na gider).">
-              <Select value={String(opt.trashDays ?? 3)} onChange={(v) => setOpt({ trashDays: Number(v) })} options={[0, 1, 3, 7, 14, 30].map((v) => ({ value: v, label: v ? `${v} gün` : 'Kapalı (hemen sil)' }))} />
+              <Choice value={String(opt.trashDays ?? 3)} onChange={(v) => setOpt({ trashDays: Number(v) })} options={[0, 1, 3, 7, 14, 30].map((v) => ({ value: v, label: v ? `${v} gün` : 'Kapalı (hemen sil)' }))} />
             </Row>
             <Row title="Geri Dönüşüm Kutusu'nu kullan" text="Kalıcı silinen klipler Windows Geri Dönüşüm Kutusu'na gider.">
-              <Check checked={!!opt.useRecycleBin} onChange={(useRecycleBin) => setOpt({ useRecycleBin })} />
+              <Toggle checked={!!opt.useRecycleBin} onChange={(useRecycleBin) => setOpt({ useRecycleBin })} />
             </Row>
             <BackupRows />
             <Row title="Yayıncı modu" text="Klip seslerini ve masaüstü klip bildirimlerini kapatır.">
-              <Check checked={opt.streamerMode} onChange={(streamerMode) => setOpt({ streamerMode })} />
+              <Toggle checked={opt.streamerMode} onChange={(streamerMode) => setOpt({ streamerMode })} />
             </Row>
           </>
         )}
@@ -1006,7 +964,7 @@ function OverlayPreview({ opt, setOpt }) {
     <div className="py-4">
       {/* Hızlı Konum Şablonları */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <span className="text-xs font-semibold text-slate-400">Hızlı Konum Şablonları:</span>
+        <span className="text-xs font-semibold text-gray-400">Hızlı Konum Şablonları:</span>
         {PRESETS.map((p) => (
           <button
             key={p.name}
@@ -1016,7 +974,7 @@ function OverlayPreview({ opt, setOpt }) {
               overlayMouseX: p.mouse[0], overlayMouseY: p.mouse[1],
               overlayPadX: p.pad[0], overlayPadY: p.pad[1]
             })}
-            className="rounded-lg border border-slate-700 bg-slate-850 hover:bg-indigo-600 hover:border-indigo-500 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition"
+            className="rounded-lg border border-gray-700 bg-gray-850 hover:bg-brand-600 hover:border-brand-500 px-2.5 py-1 text-[11px] font-medium text-gray-200 transition"
           >
             {p.name}
           </button>
@@ -1024,8 +982,8 @@ function OverlayPreview({ opt, setOpt }) {
       </div>
 
       {/* Ekran Görünümü ve Sürükle-Bırak */}
-      <div ref={frame} className="relative aspect-video overflow-hidden rounded-xl border border-slate-700 bg-[radial-gradient(circle_at_30%_20%,#26262b,#0b0b0d_70%)] shadow-inner">
-        <div className="pointer-events-none absolute left-4 top-4 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Oyun / Video Ekranı</div>
+      <div ref={frame} className="relative aspect-video overflow-hidden rounded-xl border border-gray-700 bg-[radial-gradient(circle_at_30%_20%,#26262b,#0b0b0d_70%)] shadow-inner">
+        <div className="pointer-events-none absolute left-4 top-4 text-[11px] font-semibold uppercase tracking-wider text-gray-500">Oyun / Video Ekranı</div>
         {pieces.map((piece) => (
           <div
             key={piece.id}
@@ -1035,7 +993,7 @@ function OverlayPreview({ opt, setOpt }) {
             aria-label={`${piece.label} katmanı`}
             className="absolute cursor-grab touch-none active:cursor-grabbing group"
           >
-            <div className="absolute -top-5 left-0 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-indigo-300 pointer-events-none whitespace-nowrap border border-indigo-500/30 shadow">
+            <div className="absolute -top-5 left-0 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-mono text-brand-300 pointer-events-none whitespace-nowrap border border-brand-500/30 shadow">
               {piece.label}: %{piece.x}, %{piece.y}
             </div>
             {piece.node}
@@ -1043,21 +1001,21 @@ function OverlayPreview({ opt, setOpt }) {
         ))}
       </div>
 
-      <p className="mt-2 text-[11px] text-slate-400">
+      <p className="mt-2 text-[11px] text-gray-400">
         Kutuları ekranda doğrudan sürükleyebilir veya aşağıdaki hassas koordinat kaydırıcılarını kullanabilirsiniz. Basılı tuşlar yüksek kontrastlı beyaz renkte yanar.
       </p>
 
       {/* Hassas Konum Ayarları (Klavye, Fare, Gamepad) */}
       <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* Klavye Konumu */}
-        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 shadow">
+        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3 shadow">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-white flex items-center gap-1.5">⌨️ Klavye Konumu</span>
-            <span className="text-[11px] font-mono text-indigo-400">%{opt.overlayKeyX ?? 4}, %{opt.overlayKeyY ?? 70}</span>
+            <span className="text-[11px] font-mono text-brand-400">%{opt.overlayKeyX ?? 4}, %{opt.overlayKeyY ?? 70}</span>
           </div>
           <div className="space-y-2 text-xs">
             <div>
-              <div className="flex justify-between text-slate-400 text-[10px] mb-1">
+              <div className="flex justify-between text-gray-400 text-[10px] mb-1">
                 <span>Yatay (X)</span>
                 <span>%{opt.overlayKeyX ?? 4}</span>
               </div>
@@ -1067,11 +1025,11 @@ function OverlayPreview({ opt, setOpt }) {
                 max="95"
                 value={opt.overlayKeyX ?? 4}
                 onChange={(e) => setOpt({ overlayKeyX: Number(e.target.value) })}
-                className="w-full accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
               />
             </div>
             <div>
-              <div className="flex justify-between text-slate-400 text-[10px] mb-1">
+              <div className="flex justify-between text-gray-400 text-[10px] mb-1">
                 <span>Dikey (Y)</span>
                 <span>%{opt.overlayKeyY ?? 70}</span>
               </div>
@@ -1081,26 +1039,26 @@ function OverlayPreview({ opt, setOpt }) {
                 max="95"
                 value={opt.overlayKeyY ?? 70}
                 onChange={(e) => setOpt({ overlayKeyY: Number(e.target.value) })}
-                className="w-full accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
               />
             </div>
             <div className="flex gap-1 pt-1">
-              <button type="button" onClick={() => setOpt({ overlayKeyX: 4, overlayKeyY: 70 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sol Alt</button>
-              <button type="button" onClick={() => setOpt({ overlayKeyX: 52, overlayKeyY: 70 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sağ Alt</button>
-              <button type="button" onClick={() => setOpt({ overlayKeyX: 4, overlayKeyY: 6 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sol Üst</button>
+              <button type="button" onClick={() => setOpt({ overlayKeyX: 4, overlayKeyY: 70 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sol Alt</button>
+              <button type="button" onClick={() => setOpt({ overlayKeyX: 52, overlayKeyY: 70 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sağ Alt</button>
+              <button type="button" onClick={() => setOpt({ overlayKeyX: 4, overlayKeyY: 6 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sol Üst</button>
             </div>
           </div>
         </div>
 
         {/* Fare Konumu */}
-        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 shadow">
+        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3 shadow">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-white flex items-center gap-1.5">🖱️ Fare Konumu</span>
-            <span className="text-[11px] font-mono text-indigo-400">%{opt.overlayMouseX ?? 26}, %{opt.overlayMouseY ?? 66}</span>
+            <span className="text-[11px] font-mono text-brand-400">%{opt.overlayMouseX ?? 26}, %{opt.overlayMouseY ?? 66}</span>
           </div>
           <div className="space-y-2 text-xs">
             <div>
-              <div className="flex justify-between text-slate-400 text-[10px] mb-1">
+              <div className="flex justify-between text-gray-400 text-[10px] mb-1">
                 <span>Yatay (X)</span>
                 <span>%{opt.overlayMouseX ?? 26}</span>
               </div>
@@ -1110,11 +1068,11 @@ function OverlayPreview({ opt, setOpt }) {
                 max="95"
                 value={opt.overlayMouseX ?? 26}
                 onChange={(e) => setOpt({ overlayMouseX: Number(e.target.value) })}
-                className="w-full accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
               />
             </div>
             <div>
-              <div className="flex justify-between text-slate-400 text-[10px] mb-1">
+              <div className="flex justify-between text-gray-400 text-[10px] mb-1">
                 <span>Dikey (Y)</span>
                 <span>%{opt.overlayMouseY ?? 66}</span>
               </div>
@@ -1124,26 +1082,26 @@ function OverlayPreview({ opt, setOpt }) {
                 max="95"
                 value={opt.overlayMouseY ?? 66}
                 onChange={(e) => setOpt({ overlayMouseY: Number(e.target.value) })}
-                className="w-full accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
               />
             </div>
             <div className="flex gap-1 pt-1">
-              <button type="button" onClick={() => setOpt({ overlayMouseX: 26, overlayMouseY: 66 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sol Alt</button>
-              <button type="button" onClick={() => setOpt({ overlayMouseX: 74, overlayMouseY: 66 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sağ Alt</button>
-              <button type="button" onClick={() => setOpt({ overlayMouseX: 26, overlayMouseY: 6 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sol Üst</button>
+              <button type="button" onClick={() => setOpt({ overlayMouseX: 26, overlayMouseY: 66 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sol Alt</button>
+              <button type="button" onClick={() => setOpt({ overlayMouseX: 74, overlayMouseY: 66 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sağ Alt</button>
+              <button type="button" onClick={() => setOpt({ overlayMouseX: 26, overlayMouseY: 6 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sol Üst</button>
             </div>
           </div>
         </div>
 
         {/* Gamepad Konumu */}
-        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 shadow">
+        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3 shadow">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-white flex items-center gap-1.5">🎮 Gamepad Konumu</span>
-            <span className="text-[11px] font-mono text-indigo-400">%{opt.overlayPadX ?? 74}, %{opt.overlayPadY ?? 64}</span>
+            <span className="text-[11px] font-mono text-brand-400">%{opt.overlayPadX ?? 74}, %{opt.overlayPadY ?? 64}</span>
           </div>
           <div className="space-y-2 text-xs">
             <div>
-              <div className="flex justify-between text-slate-400 text-[10px] mb-1">
+              <div className="flex justify-between text-gray-400 text-[10px] mb-1">
                 <span>Yatay (X)</span>
                 <span>%{opt.overlayPadX ?? 74}</span>
               </div>
@@ -1153,11 +1111,11 @@ function OverlayPreview({ opt, setOpt }) {
                 max="95"
                 value={opt.overlayPadX ?? 74}
                 onChange={(e) => setOpt({ overlayPadX: Number(e.target.value) })}
-                className="w-full accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
               />
             </div>
             <div>
-              <div className="flex justify-between text-slate-400 text-[10px] mb-1">
+              <div className="flex justify-between text-gray-400 text-[10px] mb-1">
                 <span>Dikey (Y)</span>
                 <span>%{opt.overlayPadY ?? 64}</span>
               </div>
@@ -1167,13 +1125,13 @@ function OverlayPreview({ opt, setOpt }) {
                 max="95"
                 value={opt.overlayPadY ?? 64}
                 onChange={(e) => setOpt({ overlayPadY: Number(e.target.value) })}
-                className="w-full accent-indigo-500 h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-brand-500 h-1.5 bg-gray-800 rounded-lg"
               />
             </div>
             <div className="flex gap-1 pt-1">
-              <button type="button" onClick={() => setOpt({ overlayPadX: 74, overlayPadY: 64 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sağ Alt</button>
-              <button type="button" onClick={() => setOpt({ overlayPadX: 20, overlayPadY: 70 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sol Alt</button>
-              <button type="button" onClick={() => setOpt({ overlayPadX: 74, overlayPadY: 6 })} className="flex-1 rounded bg-slate-800 py-1 text-[10px] text-slate-300 hover:bg-slate-700">Sağ Üst</button>
+              <button type="button" onClick={() => setOpt({ overlayPadX: 74, overlayPadY: 64 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sağ Alt</button>
+              <button type="button" onClick={() => setOpt({ overlayPadX: 20, overlayPadY: 70 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sol Alt</button>
+              <button type="button" onClick={() => setOpt({ overlayPadX: 74, overlayPadY: 6 })} className="flex-1 rounded bg-gray-800 py-1 text-[10px] text-gray-300 hover:bg-gray-700">Sağ Üst</button>
             </div>
           </div>
         </div>
@@ -1189,7 +1147,7 @@ function KeyCap({ children, hot, width }) {
       className={`flex items-center justify-center text-[9px] font-bold select-none transition-all shadow-sm ${
         hot
           ? 'border border-white bg-white text-zinc-950 font-black shadow-white/40 scale-95'
-          : 'border border-zinc-700/80 bg-[#18181b] text-zinc-200'
+          : 'border border-zinc-700/80 bg-gray-900 text-zinc-200'
       }`}
       style={{ width: styleWidth, height: 20, borderRadius: 3 }}
     >
@@ -1712,10 +1670,10 @@ function AdminBadge() {
   if (elevated === null) return null;
   const tone = elevated
     ? 'bg-emerald-950/80 border-emerald-500/30 text-emerald-400'
-    : 'bg-slate-800/80 border-slate-600/40 text-slate-300';
+    : 'bg-gray-800/80 border-gray-600/40 text-gray-300';
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${tone}`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${elevated ? 'bg-emerald-400' : 'bg-slate-400'}`} />
+      <span className={`h-1.5 w-1.5 rounded-full ${elevated ? 'bg-emerald-400' : 'bg-gray-400'}`} />
       {elevated ? 'Yönetici olarak çalışıyor' : 'Normal yetkiyle çalışıyor'}
     </span>
   );
@@ -1723,9 +1681,9 @@ function AdminBadge() {
 
 function PageTitle({ title, text }) {
   return (
-    <div className="border-b border-slate-800 py-5">
+    <div className="border-b border-gray-800 py-5">
       <h1 className="text-xl font-bold text-white">{title}</h1>
-      <p className="mt-1 text-sm text-slate-400">{text}</p>
+      <p className="mt-1 text-sm text-gray-400">{text}</p>
     </div>
   );
 }

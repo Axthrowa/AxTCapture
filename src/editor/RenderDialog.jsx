@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { X, Check, FolderOpen, Film, Loader2 } from 'lucide-react';
+import { Check, FolderOpen, Film, Loader2 } from 'lucide-react';
 import { Segmented } from './ui';
+import { Dialog } from '../components/ui';
 import { RESOLUTIONS, frameSize, projectDuration, fmtTime } from './model';
 import { toSrt } from './srt';
 import { exportProject } from './engine/exporter';
@@ -90,13 +91,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
   const pct = state.stage === 'render' ? state.value : state.stage === 'mux' ? 1 : state.value || 0;
 
   return (
-    <div className="fixed inset-0 z-[200] bg-black/70 flex items-center justify-center">
-      <div className="w-[440px] rounded-2xl bg-[#18181b] ring-1 ring-white/10 shadow-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="text-[15px] font-bold flex items-center gap-2"><Film className="w-4 h-4" /> Videoyu dışa aktar</div>
-          {state.phase !== 'running' && <button onClick={onClose} className="text-white/50 hover:text-white"><X className="w-4 h-4" /></button>}
-        </div>
-
+    <Dialog title="Videoyu dışa aktar" icon={Film} onClose={state.phase === 'running' ? undefined : onClose} backdropClose={false} className="w-[440px] space-y-4">
         {state.phase === 'setup' && (
           <>
             <div className="space-y-1">
@@ -187,7 +182,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               {size.w}×{size.h} · {fmtTime(dur)} · {format === 'mp4' && separateTracks && targetMb === 0 && audioTrackCount > 0 ? 'H.264 + çok izli AAC (MKV)' : format === 'mp4' ? 'H.264 + AAC (MP4)' : format === 'webm' ? 'VP9 + Opus (WebM)' : format === 'gif' ? `GIF ${gifWidth}px · 15 FPS` : format.toUpperCase()}
               {targetMb > 0 && (format === 'mp4' || format === 'webm') ? ` · en fazla ${targetMb} MB` : ''}
             </div>
-            <button disabled={dur <= 0} onClick={start} className="w-full h-10 rounded-lg bg-[#c6f432] hover:bg-[#d4ff4a] text-black font-bold text-[13px] disabled:opacity-40">Dışa aktar</button>
+            <button disabled={dur <= 0} onClick={start} className="w-full h-10 rounded-lg bg-brand-400 hover:bg-[#d4ff4a] text-black font-bold text-[13px] disabled:opacity-40">Dışa aktar</button>
           </>
         )}
 
@@ -195,7 +190,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
           <>
             <div className="text-[12px] text-white/70 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> {stageLabel}</div>
             <div className="h-2 rounded-full bg-white/10 overflow-hidden">
-              <div className="h-full bg-[#c6f432] transition-[width]" style={{ width: `${Math.round(pct * 100)}%` }} />
+              <div className="h-full bg-brand-400 transition-[width]" style={{ width: `${Math.round(pct * 100)}%` }} />
             </div>
             <div className="flex justify-between text-[11px] text-white/45 font-mono">
               <span>{state.frame != null ? `${state.frame} / ${state.frames} kare` : ''}</span>
@@ -213,7 +208,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button onClick={() => editorApi.reveal(state.clip.path)} className="h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold flex items-center justify-center gap-1.5"><FolderOpen className="w-3.5 h-3.5" /> Klasörde göster</button>
-              <button onClick={onClose} className="h-9 rounded-lg bg-[#c6f432] text-black text-[12px] font-bold">Tamam</button>
+              <button onClick={onClose} className="h-9 rounded-lg bg-brand-400 text-black text-[12px] font-bold">Tamam</button>
             </div>
           </>
         )}
@@ -224,7 +219,6 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
             <button onClick={() => setState({ phase: 'setup' })} className="w-full h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold">Geri dön</button>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

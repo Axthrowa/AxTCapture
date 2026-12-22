@@ -69,7 +69,7 @@ function CurveEditor({ curves, channel, onChange }) {
           onPointerDown={drag(i)}
           onDoubleClick={() => { const next = [...pts]; next[i] = IDENTITY_CURVE[i]; onChange(next, true); }}
           title="Sürükle; çift tıklama: sıfırla"
-          className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-[#18181b] cursor-ns-resize"
+          className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-gray-900 cursor-ns-resize"
           style={{ left: `${i * 25}%`, top: `${(1 - v) * 100}%`, boxShadow: `0 0 0 2px ${color}` }}
         />
       ))}

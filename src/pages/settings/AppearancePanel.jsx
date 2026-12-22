@@ -20,13 +20,13 @@ export default function AppearancePanel() {
   };
 
   return (
-    <div className="border-b border-slate-800 py-4 space-y-4">
+    <div className="border-b border-gray-800 py-4 space-y-4">
       <div className="flex items-center justify-between gap-6">
         <div>
           <div className="text-sm font-semibold text-white">Arayüz boyutu</div>
-          <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">Yazılar, düğmeler, klip kartları ve düzenleyici birlikte büyür.</p>
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-gray-400">Yazılar, düğmeler, klip kartları ve düzenleyici birlikte büyür.</p>
         </div>
-        <span className="font-mono text-lg font-bold text-indigo-300">%{Math.round(scale * 100)}</span>
+        <span className="font-mono text-lg font-bold text-brand-300">%{Math.round(scale * 100)}</span>
       </div>
       <input
         type="range"
@@ -35,14 +35,14 @@ export default function AppearancePanel() {
         step="5"
         value={Math.round(scale * 100)}
         onChange={(e) => apply(Number(e.target.value) / 100, 350)}
-        className="w-full accent-indigo-500"
+        className="w-full accent-brand-500"
       />
       <div className="flex flex-wrap gap-2">
         {PRESETS.map(([value, label]) => (
           <button
             key={value}
             onClick={() => apply(value)}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold ${Math.abs(scale - value) < 0.01 ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'}`}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold ${Math.abs(scale - value) < 0.01 ? 'bg-brand-600 text-on-brand' : 'bg-gray-800 text-gray-200 hover:bg-gray-700'}`}
           >
             {label} · %{Math.round(value * 100)}
           </button>

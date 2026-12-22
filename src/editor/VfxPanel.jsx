@@ -64,7 +64,7 @@ export default function VfxPanel({ ctx, AnimTile }) {
       <button
         title={favs.includes(e.id) ? 'Favorilerden çıkar' : 'Favorilere ekle'}
         onClick={() => toggleFav(e.id)}
-        className={`absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 flex items-center justify-center ${favs.includes(e.id) ? 'text-[#c6f432]' : 'text-white/70 opacity-0 group-hover/vfx:opacity-100'}`}
+        className={`absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 flex items-center justify-center ${favs.includes(e.id) ? 'text-brand-400' : 'text-white/70 opacity-0 group-hover/vfx:opacity-100'}`}
       ><Star className="w-3 h-3" fill={favs.includes(e.id) ? 'currentColor' : 'none'} /></button>
     </Hover>
   );

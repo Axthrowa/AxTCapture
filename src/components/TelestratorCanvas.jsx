@@ -213,79 +213,79 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
       />
 
       {/* Floating Tactical Drawing Toolbar */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 pointer-events-auto flex items-center space-x-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 px-3.5 py-2 rounded-2xl shadow-2xl z-30">
+      <div className="absolute top-4 left-1/2 -translate-x-1/2 pointer-events-auto flex items-center space-x-2 bg-gray-900/90 backdrop-blur-md border border-gray-700/80 px-3.5 py-2 rounded-2xl shadow-2xl z-30">
         {/* Tool Buttons */}
-        <div className="flex items-center space-x-1 border-r border-slate-700/80 pr-2.5">
+        <div className="flex items-center space-x-1 border-r border-gray-700/80 pr-2.5">
           <button
             onClick={() => setTool('arrow')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'arrow' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'arrow' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Taktik Ok (Rotasyon & Açı)"
           >
             <ArrowUpRight className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('circle')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'circle' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'circle' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Hedef Daire (Crosshair / Pozisyon)"
           >
             <Circle className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('pen')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'pen' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'pen' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Serbest Kalem"
           >
             <PenTool className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('line')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'line' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'line' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Görüş hattı"
           >
             <Minus className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('dashed')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'dashed' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'dashed' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Kesik görüş hattı"
           >
             <Minus className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('rect')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'rect' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'rect' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Alan"
           >
             <Square className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('spotlight')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'spotlight' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'spotlight' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Vurgu"
           >
             <SunMedium className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('text')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'text' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'text' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Yazı"
           >
             <Type className="w-4 h-4" />
           </button>
           <button
             onClick={() => setTool('number')}
-            className={`p-1.5 rounded-lg transition-colors ${tool === 'number' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+            className={`p-1.5 rounded-lg transition-colors ${tool === 'number' ? 'bg-brand-600 text-on-brand' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
             title="Numara"
           >
             <Hash className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex items-center space-x-1.5 border-r border-slate-700/80 pr-2.5">
+        <div className="flex items-center space-x-1.5 border-r border-gray-700/80 pr-2.5">
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+            className="w-24 bg-gray-950 border border-gray-700 rounded-lg px-2 py-1 text-[11px] text-white"
             placeholder="Yazı"
           />
           <input
@@ -299,7 +299,7 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
         </div>
 
         {/* Color Palette */}
-        <div className="flex items-center space-x-1.5 border-r border-slate-700/80 pr-2.5">
+        <div className="flex items-center space-x-1.5 border-r border-gray-700/80 pr-2.5">
           {[
             { hex: '#facc15', label: 'Neon Sarı' },
             { hex: '#ef4444', label: 'Tehlike Kırmızı' },
@@ -310,7 +310,7 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
             <button
               key={c.hex}
               onClick={() => setColor(c.hex)}
-              className={`w-4 h-4 rounded-full transition-transform ${color === c.hex ? 'scale-125 ring-2 ring-white ring-offset-1 ring-offset-slate-900' : 'hover:scale-110'}`}
+              className={`w-4 h-4 rounded-full transition-transform ${color === c.hex ? 'scale-125 ring-2 ring-white ring-offset-1 ring-offset-gray-900' : 'hover:scale-110'}`}
               style={{ backgroundColor: c.hex }}
               title={c.label}
             />
@@ -322,7 +322,7 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
           <button
             onClick={handleUndo}
             disabled={elements.length === 0}
-            className="p-1.5 text-slate-400 hover:text-white disabled:opacity-30 rounded-lg hover:bg-slate-800"
+            className="p-1.5 text-gray-400 hover:text-white disabled:opacity-30 rounded-lg hover:bg-gray-800"
             title="Geri Al"
           >
             <RotateCcw className="w-4 h-4" />
@@ -330,14 +330,14 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
           <button
             onClick={handleClear}
             disabled={elements.length === 0}
-            className="p-1.5 text-slate-400 hover:text-red-400 disabled:opacity-30 rounded-lg hover:bg-slate-800"
+            className="p-1.5 text-gray-400 hover:text-red-400 disabled:opacity-30 rounded-lg hover:bg-gray-800"
             title="Tümünü Temizle"
           >
             <Trash2 className="w-4 h-4" />
           </button>
           <button
             onClick={() => setVisible(!visible)}
-            className={`p-1.5 rounded-lg transition-colors ${visible ? 'text-indigo-400' : 'text-slate-500'}`}
+            className={`p-1.5 rounded-lg transition-colors ${visible ? 'text-brand-400' : 'text-gray-500'}`}
             title={visible ? 'Çizimleri Gizle' : 'Çizimleri Göster'}
           >
             {visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}

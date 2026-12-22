@@ -18,6 +18,7 @@ import { desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
 import { installZoomKeys } from './lib/uiScale';
 import { isShown, onShown, pollShown } from './lib/events';
+import { Toast } from './components/ui';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('library');
@@ -334,7 +335,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
   });
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0c0c0d] text-slate-100">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0c0c0d] text-gray-100">
       <TopBar
         status={status}
         hotkeys={config?.clipOptions}
@@ -356,7 +357,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
       <div className="flex-1 flex overflow-hidden">
         <Rail activeTab={activeTab} onSelectTab={goTab} onStorage={() => setFreeUp(true)} />
 
-        <main className="flex-1 overflow-y-auto bg-[#111113] relative pb-8 rounded-tl-xl">
+        <main className="flex-1 overflow-y-auto bg-gray-950 relative pb-8 rounded-tl-xl">
           {status?.ffmpeg && (!status.ffmpeg.version || !status.ffmpeg.gfxcapture) && (
             <div className="sticky top-0 z-50 m-4 flex items-start gap-3 rounded-xl border border-red-500/40 bg-red-950/80 p-4 text-sm text-red-100 shadow-2xl">
               <div className="min-w-0 flex-1">
@@ -376,12 +377,8 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
               <span className="truncate">{status.message}</span>
             </div>
           )}
-          {notification && (
-            <div className="fixed bottom-10 right-6 z-[70] flex items-center space-x-2 px-4 py-3 rounded-xl bg-[#1c1c1f] text-white shadow-2xl ring-1 ring-white/10 text-xs font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-lime-400" />
-              <span>{notification}</span>
-            </div>
-          )}
+          {/* Düzenleyicinin kendi bildirimi var; ikisi üst üste binmesin */}
+          {activeTab !== 'editor' && <Toast>{notification}</Toast>}
 
           {activeTab === 'library' && (
             <ClipLibrary
@@ -423,7 +420,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
                         showNotification(String(e));
                       }
                     }}
-                    className="shrink-0 h-7 px-3 rounded-lg bg-[#c6f432] text-black font-bold"
+                    className="shrink-0 h-7 px-3 rounded-lg bg-brand-400 text-black font-bold"
                     title="Taşıdığın klasörü seç; dosyalar parmak izi ve adla eşleştirilir"
                   >
                     Yeniden bul…

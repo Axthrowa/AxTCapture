@@ -58,7 +58,7 @@ export default function TrashGrid({ days = 3, notify, onChanged, onCount }) {
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-white/[0.03] px-4 py-2.5 text-[12px] text-white/60">
         <span className="flex-1">Silinen klipler {days} gün sonra kalıcı silinir. Burada bekleyenler depolama sınırına sayılmaz. Geri yüklenen klip favorilere eklenir.</span>
-        <button onClick={restore} className="flex h-8 items-center gap-1.5 rounded-lg bg-[#c6f432] px-3 font-bold text-black">
+        <button onClick={restore} className="flex h-8 items-center gap-1.5 rounded-lg bg-brand-400 px-3 font-bold text-black">
           <RotateCcw className="h-3.5 w-3.5" /> {picked.length ? `${picked.length} klibi geri yükle` : 'Tümünü geri yükle'}
         </button>
         {!confirm ? (
@@ -81,13 +81,13 @@ export default function TrashGrid({ days = 3, notify, onChanged, onCount }) {
           const img = shot ? fileUrl(e.file) : e.thumb ? fileUrl(e.thumb) : '';
           return (
             <button key={c.id} onClick={() => setPicked((p) => (on ? p.filter((x) => x !== c.id) : [...p, c.id]))} className="group text-left">
-              <div className={`relative aspect-video overflow-hidden rounded-xl bg-white/5 ring-2 ${on ? 'ring-[#c6f432]' : 'ring-transparent group-hover:ring-white/20'}`}>
+              <div className={`relative aspect-video overflow-hidden rounded-xl bg-white/5 ring-2 ${on ? 'ring-brand-400' : 'ring-transparent group-hover:ring-white/20'}`}>
                 {img ? <img src={img} alt="" className="absolute inset-0 h-full w-full object-cover opacity-60 grayscale-[40%]" loading="lazy" /> : (
                   <div className="absolute inset-0 flex items-center justify-center text-white/25">{shot ? <ImageIcon className="h-8 w-8" /> : <Film className="h-8 w-8" />}</div>
                 )}
                 <span className="absolute left-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white/80">{left(e.deletedAt, days)}</span>
                 {c.durationSecs > 0 && <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-semibold text-white">{formatClock(c.durationSecs)}</span>}
-                {on && <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#c6f432] text-black"><Check className="h-3 w-3" /></span>}
+                {on && <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-brand-400 text-black"><Check className="h-3 w-3" /></span>}
               </div>
               <div className="px-0.5 pt-2">
                 <p className="truncate text-[13px] font-semibold text-white/80">{c.title}</p>

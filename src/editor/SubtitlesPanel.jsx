@@ -181,7 +181,7 @@ export default function SubtitlesPanel({ ctx }) {
           const active = ctx.time >= s.start && ctx.time < s.start + s.duration;
           const hit = find && s.text.content.toLocaleLowerCase('tr').includes(find.toLocaleLowerCase('tr'));
           return (
-            <div key={s.id} className={`group rounded-md p-2 ${active ? 'bg-white/10' : 'bg-white/[0.03]'} ${hit ? 'ring-1 ring-[#c6f432]/60' : ''}`}>
+            <div key={s.id} className={`group rounded-md p-2 ${active ? 'bg-white/10' : 'bg-white/[0.03]'} ${hit ? 'ring-1 ring-brand-400/60' : ''}`}>
               <div className="flex items-center gap-1">
                 <button onClick={() => { ctx.seek(s.start); ctx.select(s.id); }} title="Oynatma kafasını buraya taşı" className="text-[10px] font-mono text-white/45 hover:text-white w-10 text-left">{fmtTime(s.start).slice(0, 5)}</button>
                 <TimeBox value={s.start} onChange={(v) => ctx.timeSubtitle(s.id, v, s.start + s.duration)} />

@@ -212,7 +212,7 @@ export default function Overlay() {
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-10 select-none" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="w-full max-w-6xl h-full max-h-[720px] flex rounded-2xl overflow-hidden bg-[#111113]/95 ring-1 ring-white/10 shadow-2xl">
+      <div className="w-full max-w-6xl h-full max-h-[720px] flex rounded-2xl overflow-hidden bg-gray-950/95 ring-1 ring-white/10 shadow-2xl">
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="flex items-center justify-between px-5 py-3 border-b border-white/10">
             <div className="flex items-center gap-2 text-white font-bold text-sm">

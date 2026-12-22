@@ -57,7 +57,7 @@ async function importPack(file) {
 
 function Card({ title, method, ok, events, children }) {
   return (
-    <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 space-y-2">
+    <div className="rounded-xl border border-gray-700 bg-gray-950/60 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="text-sm font-bold text-white">{title}</div>
         <span className={`flex items-center gap-1 text-[11px] font-semibold ${ok ? 'text-lime-400' : 'text-amber-300'}`}>
@@ -65,7 +65,7 @@ function Card({ title, method, ok, events, children }) {
           {method}
         </span>
       </div>
-      <p className="text-[11px] text-slate-400">{events}</p>
+      <p className="text-[11px] text-gray-400">{events}</p>
       {children}
     </div>
   );
@@ -102,15 +102,15 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
   };
 
   return (
-    <div className="border-b border-slate-800 py-4 space-y-3">
+    <div className="border-b border-gray-800 py-4 space-y-3">
       <div>
         <div className="text-sm font-semibold text-white">Rekabetçi oyunlar</div>
-        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-400">
+        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-gray-400">
           Medal gibi: oyunda bir şey olunca klip kendiliğinden kaydedilir, art arda gelen öldürmeler tek klipte birleşir.
           Yalnızca oyunların resmi verisi ve kendi ekran kaydın kullanılır; oyun belleğine dokunulmaz (hile korumasıyla sorun çıkmaz).
         </p>
       </div>
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2">
+      <div className="rounded-xl border border-gray-800 bg-gray-900/60 p-3 space-y-2">
         <div className="text-xs font-bold text-white">Maç modu</div>
         <div className="grid gap-1.5">
           {[
@@ -120,40 +120,40 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           ].map(([id, label, text]) => {
             const current = opt.matchFull ? 'full' : opt.matchHighlights ? 'events' : 'normal';
             return (
-              <label key={id} className={`flex items-start gap-2 rounded-lg p-2 text-xs cursor-pointer ${current === id ? 'bg-indigo-500/10 ring-1 ring-indigo-500/40 text-white' : 'text-slate-300 hover:bg-slate-800/60'}`}>
+              <label key={id} className={`flex items-start gap-2 rounded-lg p-2 text-xs cursor-pointer ${current === id ? 'bg-brand-500/10 ring-1 ring-brand-500/40 text-white' : 'text-gray-300 hover:bg-gray-800/60'}`}>
                 <input type="radio" name="matchCapture" className="mt-0.5" checked={current === id} onChange={() => setOpt({ matchFull: id === 'full', matchHighlights: id === 'events' })} />
                 <span><b>{label}</b> · {text}</span>
               </label>
             );
           })}
-          <p className="text-[11px] text-slate-500">CS2, Dota 2, LoL ve Rocket League gibi resmi maç verisi olan oyunlarda geçerli; diskte 12 GB'tan fazla boş yer gerekir. Oyun başına değiştirmek için: Oyun Ayarları → Maç yakalama.</p>
-          <label className="flex items-start gap-2 text-xs text-slate-300">
+          <p className="text-[11px] text-gray-500">CS2, Dota 2, LoL ve Rocket League gibi resmi maç verisi olan oyunlarda geçerli; diskte 12 GB'tan fazla boş yer gerekir. Oyun başına değiştirmek için: Oyun Ayarları → Maç yakalama.</p>
+          <label className="flex items-start gap-2 text-xs text-gray-300">
             <input type="checkbox" className="mt-0.5" checked={opt.eventFallbackSession !== false} onChange={(e) => setOpt({ eventFallbackSession: e.target.checked })} />
             <span>Olay kaynağı 3 dakika susarsa (maç vurgusu veya tüm maç) uzun kayda geç ve haber ver. Pencere algısı kaynak sayılmaz.</span>
           </label>
         </div>
-        <label className="flex items-start gap-2 text-xs text-slate-300">
+        <label className="flex items-start gap-2 text-xs text-gray-300">
           <input type="checkbox" className="mt-0.5" checked={opt.matchSummary !== false} onChange={(e) => setOpt({ matchSummary: e.target.checked })} />
           <span>Maç sonu özet videosu: maçın kliplerini tek videoda birleştir ve “Maç özetin hazır” bildirimi göster.</span>
         </label>
-        <label className="flex items-center gap-2 text-xs text-slate-300">
+        <label className="flex items-center gap-2 text-xs text-gray-300">
           <span>Otomatik düzenleme:</span>
           <select
             value={opt.autoEdit || ''}
             onChange={(e) => setOpt({ autoEdit: e.target.value })}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+            className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white"
           >
             <option value="">Kapalı</option>
             <option value="slowmo">Kill anında ağır çekim</option>
             <option value="zoom">Kill anında yakınlaştırma</option>
             <option value="slowmo_zoom">Ağır çekim + yakınlaştırma</option>
           </select>
-          <span className="text-slate-500">Otomatik kliplerin düzenlenmiş kopyası ayrıca kaydedilir; asıl klip olduğu gibi kalır.</span>
+          <span className="text-gray-500">Otomatik kliplerin düzenlenmiş kopyası ayrıca kaydedilir; asıl klip olduğu gibi kalır.</span>
         </label>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <Card title="Counter-Strike 2" method="Resmi GSI" ok={/dinleniyor|cs2/i.test(gsi)} events="Öldürme, kafadan vuruş, 2K/3K/4K, ace, asist, ölüm">
-          <p className="text-[11px] text-slate-500">{gsi || 'Durum bilinmiyor'}</p>
+          <p className="text-[11px] text-gray-500">{gsi || 'Durum bilinmiyor'}</p>
           <button
             onClick={async () => {
               try {
@@ -167,11 +167,11 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           >
             <Wrench className="w-3.5 h-3.5" /> GSI dosyasını kur
           </button>
-          {hooks && <p className="text-[11px] text-slate-400">{hooks}</p>}
+          {hooks && <p className="text-[11px] text-gray-400">{hooks}</p>}
         </Card>
 
         <Card title="League of Legends" method="Resmi Live Client API" ok events="Öldürme, double/triple/quadra/penta, ace, ejder/baron/Herald/Voidgrub (çalma dahil), kule/inhibitör, asist, ölüm">
-          <p className="text-[11px] text-slate-500">Kurulum gerekmez; maç başlayınca 127.0.0.1:2999 adresinden okunur.</p>
+          <p className="text-[11px] text-gray-500">Kurulum gerekmez; maç başlayınca 127.0.0.1:2999 adresinden okunur.</p>
         </Card>
 
         <Card
@@ -180,15 +180,15 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
           ok={opt.pubgReplay !== false || opt.hudDetect !== false}
           events="Öldürme, yere yıkma, asist (replay), yere düştün, ölüm, Chicken Dinner"
         >
-          <label className="flex items-start gap-2 text-xs text-slate-300">
+          <label className="flex items-start gap-2 text-xs text-gray-300">
             <input type="checkbox" className="mt-0.5" checked={opt.pubgReplay !== false} onChange={(e) => setOpt({ pubgReplay: e.target.checked })} />
             <span>
               Maç sonu replay: yalnızca senin Steam kimliğin. Lobide ve takım arkadaşını izlerken klip açmaz.
               PUBG’de replay kaydı açık olmalı; kayıt maç boyunca tutulur (en fazla 45 dk, diskte 12 GB’tan fazla boş yer varsa).
             </span>
           </label>
-          <div className="space-y-1.5 rounded-lg bg-slate-900/80 p-2">
-            <div className="text-[11px] font-semibold text-slate-200">Canlı ekran</div>
+          <div className="space-y-1.5 rounded-lg bg-gray-900/80 p-2">
+            <div className="text-[11px] font-semibold text-gray-200">Canlı ekran</div>
             {[
               [false, false, 'Kapalı', 'Lobide ve izlerken klip yok. Öldürme ve asistlerin maç bitince, yalnızca senin replay kaydından kesilir.'],
               [true, false, 'Öldürme ve yere yıkma', 'Maç sırasında yakalanır. İzlediğin kişinin aynı bildirimi de klip olabilir. Asist yalnızca replay’den gelir.'],
@@ -196,7 +196,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
             ].map(([hud, assist, label, text]) => {
               const selected = (opt.hudDetect !== false) === hud && (opt.pubgHudAssist === true) === assist;
               return (
-                <label key={label} className={`flex items-start gap-2 rounded-md p-1.5 text-[11px] cursor-pointer ${selected ? 'bg-indigo-500/10 text-white' : 'text-slate-300'}`}>
+                <label key={label} className={`flex items-start gap-2 rounded-md p-1.5 text-[11px] cursor-pointer ${selected ? 'bg-brand-500/10 text-white' : 'text-gray-300'}`}>
                   <input
                     type="radio"
                     name="pubgLive"
@@ -210,41 +210,41 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
             })}
           </div>
           <div className="flex items-center gap-2">
-            <select value={clipId} onChange={(e) => setClipId(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white">
+            <select value={clipId} onChange={(e) => setClipId(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white">
               {pubgClips.length === 0 && <option value="">PUBG klibin yok</option>}
               {pubgClips.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
             </select>
-            <button disabled={!pubgClips.length} onClick={tryClip} className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
+            <button disabled={!pubgClips.length} onClick={tryClip} className="flex items-center gap-1.5 rounded-lg bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
               <FlaskConical className="w-3.5 h-3.5" /> Klibimde dene
             </button>
           </div>
-          {result && <p className="text-[11px] text-slate-300">{result}</p>}
+          {result && <p className="text-[11px] text-gray-300">{result}</p>}
         </Card>
 
         {TEACH_PRESETS.map(({ hint, ...preset }) => (
           <Card key={preset.game} title={preset.game} method={taught(preset.game) ? 'Öğretildi' : 'Bir kez öğret'} ok={taught(preset.game)} events="Öldürme (öğrettiğin bildirim)">
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-gray-500">
               Resmi verisi yok. {hint} “Öğret”e bas, bildirimi bu oyundan bir klibinde göster. Klibin yoksa bildirim ekrandayken F7 ile ekran görüntüsü al.
             </p>
-            <button onClick={() => onTeach?.(preset)} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">
+            <button onClick={() => onTeach?.(preset)} className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-on-brand">
               <GraduationCap className="w-3.5 h-3.5" /> Öğret
             </button>
           </Card>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-800 bg-gray-900/60 p-3">
         <div className="mr-auto">
           <div className="text-xs font-bold text-white">Tetikleyici paketleri</div>
-          <p className="text-[11px] text-slate-400">Öğrettiğin tetikleyicileri arkadaşlarınla paylaş ya da onlarınkini içe aktar (şablon görüntüleri dahil).</p>
+          <p className="text-[11px] text-gray-400">Öğrettiğin tetikleyicileri arkadaşlarınla paylaş ya da onlarınkini içe aktar (şablon görüntüleri dahil).</p>
         </div>
         <button
           disabled={!(opt.screenTriggers || []).length}
           onClick={() => exportPack(opt.screenTriggers || []).then(() => setPackNote('Paket indirildi')).catch((e) => setPackNote(String(e)))}
-          className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
         >
           <Download className="w-3.5 h-3.5" /> Dışa aktar
         </button>
-        <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white">
+        <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white">
           <Upload className="w-3.5 h-3.5" /> İçe aktar
           <input
             type="file"
@@ -264,7 +264,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
             }}
           />
         </label>
-        {packNote && <p className="w-full text-right text-[11px] text-slate-400">{packNote}</p>}
+        {packNote && <p className="w-full text-right text-[11px] text-gray-400">{packNote}</p>}
       </div>
     </div>
   );

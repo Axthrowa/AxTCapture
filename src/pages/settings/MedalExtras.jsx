@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Mic, RefreshCw, X, HardDrive, Sparkles } from 'lucide-react';
 import { desktop, formatBytes } from '../../lib/desktop';
 import { pollShown } from '../../lib/events';
-import { Row, Toggle, Choice, Slider, Button } from './RecorderExtras';
+import { Row, Toggle, Choice, Slider, Button } from '../../components/ui';
 
 // ---------------------------------------------------------------------------
 // K2 · Kalite uyarıları ve canlı sistem yükü
@@ -42,14 +42,14 @@ export function qualityWarnings({ resolution = '1920x1080', fps = 60, mbps = 30,
 
 function Bar({ label, value, hint }) {
   const v = value < 0 ? null : Math.min(100, value);
-  const tone = v == null ? 'bg-slate-700' : v > 90 ? 'bg-red-500' : v > 70 ? 'bg-amber-400' : 'bg-emerald-400';
+  const tone = v == null ? 'bg-gray-700' : v > 90 ? 'bg-red-500' : v > 70 ? 'bg-amber-400' : 'bg-emerald-400';
   return (
     <div className="w-56">
-      <div className="mb-1 flex justify-between text-[11px] text-slate-400">
+      <div className="mb-1 flex justify-between text-[11px] text-gray-400">
         <span>{label}</span>
-        <span className="font-mono text-slate-200">{v == null ? '—' : `%${Math.round(v)}`}{hint ? <span className="text-slate-500"> · {hint}</span> : null}</span>
+        <span className="font-mono text-gray-200">{v == null ? '—' : `%${Math.round(v)}`}{hint ? <span className="text-gray-500"> · {hint}</span> : null}</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+      <div className="h-1.5 overflow-hidden rounded-full bg-gray-800">
         <div className={`h-full rounded-full transition-all duration-500 ${tone}`} style={{ width: `${v ?? 0}%` }} />
       </div>
     </div>
@@ -90,9 +90,9 @@ export function PerfPanel({ resolution, fps, mbps, encoder }) {
         </div>
       </Row>
       {warnings.length > 0 && (
-        <div className="space-y-2 border-b border-slate-800 py-4">
+        <div className="space-y-2 border-b border-gray-800 py-4">
           {warnings.map((w) => (
-            <div key={w.text} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${w.level === 'bad' ? 'bg-red-500/10 text-red-300' : w.level === 'warn' ? 'bg-amber-500/10 text-amber-200' : 'bg-slate-800 text-slate-300'}`}>
+            <div key={w.text} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${w.level === 'bad' ? 'bg-red-500/10 text-red-300' : w.level === 'warn' ? 'bg-amber-500/10 text-amber-200' : 'bg-gray-800 text-gray-300'}`}>
               {w.level === 'info' ? <Activity className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
               <span>{w.text}</span>
             </div>
@@ -203,13 +203,13 @@ export function MicPanel({ opt, setOpt }) {
         <div className="w-72 space-y-2">
           <Slider value={gain} onChange={(micVolume) => setOpt({ micVolume })} width="w-52" />
           <div className="flex items-center gap-2">
-            <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+            <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-gray-800">
               <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-emerald-400 via-amber-300 to-red-500" style={{ width: `${Math.max(0, level)}%`, transition: 'width 60ms linear' }} />
               {level >= 0 && <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${Math.min(99.5, peak * 100)}%` }} />}
             </div>
             <button
               onClick={level >= 0 ? stop : start}
-              className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold ${level >= 0 ? 'bg-red-600 text-white' : 'bg-slate-800 text-white hover:bg-slate-700'}`}
+              className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold ${level >= 0 ? 'bg-red-600 text-white' : 'bg-gray-800 text-white hover:bg-gray-700'}`}
             >
               <Mic className="h-3 w-3" /> {level >= 0 ? 'Durdur' : 'Ölç'}
             </button>
@@ -254,20 +254,20 @@ export function StorageLimitRow({ opt, setOpt, onFreeUp }) {
           />
           {preset === 'custom' && (
             <>
-              <input type="number" min="1" max="10000" value={gb} onChange={(e) => setOpt({ storageGb: Math.max(1, Number(e.target.value) || 1) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-              <span className="text-xs text-slate-400">GB</span>
+              <input type="number" min="1" max="10000" value={gb} onChange={(e) => setOpt({ storageGb: Math.max(1, Number(e.target.value) || 1) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+              <span className="text-xs text-gray-400">GB</span>
             </>
           )}
         </div>
       </Row>
       <Row title="Disk bilgisi" text={info ? `${info.clips.count} kayıt · klipler ${formatBytes(info.clips.total)} · editör ${formatBytes(info.editor.total)} · ek dosyalar ${formatBytes(info.extra.total)}` : 'Hesaplanıyor…'}>
         <div className="w-72 space-y-2">
-          <div className="flex justify-between text-[11px] text-slate-400">
-            <span><HardDrive className="mr-1 inline h-3 w-3" />Kullanılan <b className="text-slate-200">{formatBytes(used)}</b>{limit ? ` / ${formatBytes(limit)}` : ''}</span>
-            <span>Boş <b className="text-slate-200">{info ? formatBytes(info.freeBytes) : '—'}</b>{info?.drive ? ` (${info.drive}\\)` : ''}</span>
+          <div className="flex justify-between text-[11px] text-gray-400">
+            <span><HardDrive className="mr-1 inline h-3 w-3" />Kullanılan <b className="text-gray-200">{formatBytes(used)}</b>{limit ? ` / ${formatBytes(limit)}` : ''}</span>
+            <span>Boş <b className="text-gray-200">{info ? formatBytes(info.freeBytes) : '—'}</b>{info?.drive ? ` (${info.drive}\\)` : ''}</span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-            <div className={`h-full rounded-full ${ratio > 0.9 ? 'bg-red-500' : 'bg-indigo-500'}`} style={{ width: `${limit ? ratio * 100 : 100}%`, opacity: limit ? 1 : 0.35 }} />
+          <div className="h-2 overflow-hidden rounded-full bg-gray-800">
+            <div className={`h-full rounded-full ${ratio > 0.9 ? 'bg-red-500' : 'bg-brand-500'}`} style={{ width: `${limit ? ratio * 100 : 100}%`, opacity: limit ? 1 : 0.35 }} />
           </div>
           {onFreeUp && (
             <div className="flex justify-end">
@@ -300,14 +300,14 @@ export function CustomGamesRows({ opt, setOpt }) {
         {games.map((g) => (
           <div key={g.process} className="flex items-center gap-2 text-xs">
             <span className="max-w-[160px] truncate font-semibold text-white" title={g.name}>{g.name}</span>
-            <span className="max-w-[140px] truncate font-mono text-[11px] text-slate-500">{g.process}</span>
-            <label className="flex items-center gap-1 text-slate-400">
+            <span className="max-w-[140px] truncate font-mono text-[11px] text-gray-500">{g.process}</span>
+            <label className="flex items-center gap-1 text-gray-400">
               Kaydet <Toggle checked={!isOff(g.name)} onChange={(on) => setRecord(g.name, on)} />
             </label>
             <button
               title="Kaldır"
               onClick={() => setOpt({ extraGames: games.filter((x) => x.process !== g.process), gameProfiles: profiles.filter((p) => !(p.game === g.name && p.recordingMode === 'off')) })}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-red-400"
+              className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-800 hover:text-red-400"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -341,7 +341,7 @@ export function BackupRows() {
     <>
       <Row title="Yedekle" text="Ayarlar, kütüphane kayıtları (etiketler, kişiler, işaretler), albümler ve maç geçmişi tek bir .axtbackup dosyasına yazılır. Video dosyaları yedeğe girmez.">
         <div className="flex flex-col items-end gap-1.5">
-          <label className="flex items-center gap-2 text-xs text-slate-300">Editör projeleri de <Toggle checked={projects} onChange={setProjects} /></label>
+          <label className="flex items-center gap-2 text-xs text-gray-300">Editör projeleri de <Toggle checked={projects} onChange={setProjects} /></label>
           <Button tone="primary" onClick={() => run(async () => {
             const r = await desktop.backupCreate(projects);
             return r ? `Yedeklendi: ${r.clips} kayıt, ${r.projects} proje · ${formatBytes(r.bytes)}` : '';
@@ -350,7 +350,7 @@ export function BackupRows() {
       </Row>
       <Row title="Geri yükle" text="Yedekteki kayıtlar mevcut kütüphaneyle birleştirilir; var olanlar korunur. Kayıt klasörü bu bilgisayardaki gibi kalır. Diski değiştirdiysen ardından “Kayıp dosyaları yeniden bul”u kullan.">
         <div className="flex flex-col items-end gap-1.5">
-          <label className="flex items-center gap-2 text-xs text-slate-300">Ayarları da geri yükle <Toggle checked={withSettings} onChange={setWithSettings} /></label>
+          <label className="flex items-center gap-2 text-xs text-gray-300">Ayarları da geri yükle <Toggle checked={withSettings} onChange={setWithSettings} /></label>
           <Button onClick={() => run(async () => {
             const r = await desktop.backupRestore(withSettings);
             if (!r) return '';
@@ -360,7 +360,7 @@ export function BackupRows() {
         </div>
       </Row>
       <RelinkRow onDone={setMsg} />
-      {msg && <p className="border-b border-slate-800 py-2 text-right text-[11px] text-emerald-300">{msg}</p>}
+      {msg && <p className="border-b border-gray-800 py-2 text-right text-[11px] text-emerald-300">{msg}</p>}
     </>
   );
 }

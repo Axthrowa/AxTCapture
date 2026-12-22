@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Gauge, Volume2, CheckCircle2, AlertTriangle, Loader2, ExternalLink } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { call, desktop } from '../../lib/desktop';
-import { Row, Button } from './RecorderExtras';
+import { Row, Button } from '../../components/ui';
 import { runPreviewBenchmark, BENCH_EFFECTS } from '../../editor/engine/bench';
 import logo from '../../assets/logo.png';
 
@@ -107,12 +107,12 @@ export default function AboutPanel() {
 
   return (
     <>
-      <div className="flex items-center gap-5 border-b border-slate-800 py-5">
+      <div className="flex items-center gap-5 border-b border-gray-800 py-5">
         <img src={logo} alt="AxT Capture" className="h-20 w-20 rounded-2xl shadow-[0_0_30px_rgba(16,185,129,0.35)]" />
         <div className="min-w-0">
-          <div className="text-xl font-extrabold text-white">AxT Capture <span className="font-mono text-base font-semibold text-slate-400">{info?.version || ''}</span></div>
+          <div className="text-xl font-extrabold text-white">AxT Capture <span className="font-mono text-base font-semibold text-gray-400">{info?.version || ''}</span></div>
           <div className="mt-0.5 text-sm font-semibold text-emerald-300">Created by AxthrowA</div>
-          <div className="mt-1 text-xs text-slate-400">{info?.ffmpeg ? `FFmpeg: ${info.ffmpeg}${info.ffmpegProbe?.source === 'bundled' ? ' (paketli)' : info.ffmpegProbe?.source === 'custom' ? ' (özel klasör)' : ' (PATH)'}${info.ffmpegProbe && !info.ffmpegProbe.gfxcapture ? ' · gfxcapture yok' : ''}` : 'FFmpeg bulunamadı.'}</div>
+          <div className="mt-1 text-xs text-gray-400">{info?.ffmpeg ? `FFmpeg: ${info.ffmpeg}${info.ffmpegProbe?.source === 'bundled' ? ' (paketli)' : info.ffmpegProbe?.source === 'custom' ? ' (özel klasör)' : ' (PATH)'}${info.ffmpegProbe && !info.ffmpegProbe.gfxcapture ? ' · gfxcapture yok' : ''}` : 'FFmpeg bulunamadı.'}</div>
         </div>
       </div>
 
@@ -124,10 +124,10 @@ export default function AboutPanel() {
           </Button>
           {bench?.error && <p className="text-right text-[11px] text-red-300">{bench.error}</p>}
           {bench && !bench.error && (
-            <div className="space-y-1 text-right text-[11px] text-slate-300">
+            <div className="space-y-1 text-right text-[11px] text-gray-300">
               <Badge ok={bench.fps >= 60}>{bench.fps.toFixed(0)} FPS ortalama</Badge>
               <div>kare başı {bench.avgMs.toFixed(1)} ms · en yavaş %5: {bench.fps95.toFixed(0)} FPS</div>
-              <div className="truncate text-slate-500" title={bench.renderer}>{bench.renderer}</div>
+              <div className="truncate text-gray-500" title={bench.renderer}>{bench.renderer}</div>
             </div>
           )}
         </div>
@@ -138,8 +138,8 @@ export default function AboutPanel() {
           <Button onClick={runAudio}>{audioBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Volume2 className="h-3.5 w-3.5" />} {audioBusy ? 'Ölçülüyor…' : 'Testi çalıştır'}</Button>
           {audio?.error && <p className="text-right text-[11px] text-red-300">{audio.error}</p>}
           {audio && !audio.error && (
-            audio.delta == null ? <p className="text-[11px] text-slate-400">İşlemci yükü okunamadı.</p> : (
-              <div className="space-y-1 text-right text-[11px] text-slate-300">
+            audio.delta == null ? <p className="text-[11px] text-gray-400">İşlemci yükü okunamadı.</p> : (
+              <div className="space-y-1 text-right text-[11px] text-gray-300">
                 <Badge ok={audio.delta < 10}>+%{Math.max(0, audio.delta).toFixed(1)} işlemci</Badge>
                 <div>boşta %{audio.base.toFixed(1)} → 4 izle %{audio.loaded.toFixed(1)}</div>
               </div>
@@ -148,53 +148,53 @@ export default function AboutPanel() {
         </div>
       </Row>
 
-      <div className="border-b border-slate-800 py-4">
+      <div className="border-b border-gray-800 py-4">
         <div className="text-sm font-semibold text-white">Lisanslar ve atıflar</div>
         <div className="mt-3 space-y-4 text-xs">
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">Uygulamanın içeriği</div>
-            {BUILT_IN.map(([a, b]) => <p key={a} className="py-1 text-slate-300"><b className="text-white">{a}</b> — {b}</p>)}
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">Uygulamanın içeriği</div>
+            {BUILT_IN.map(([a, b]) => <p key={a} className="py-1 text-gray-300"><b className="text-white">{a}</b> — {b}</p>)}
           </section>
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">İndirdiğin çevrimiçi içerik</div>
-            {!lic ? <p className="text-slate-500">Okunuyor…</p> : lic.online.length === 0 && lic.packs.length === 0 ? (
-              <p className="text-slate-500">Henüz çevrimiçi içerik indirmedin.</p>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">İndirdiğin çevrimiçi içerik</div>
+            {!lic ? <p className="text-gray-500">Okunuyor…</p> : lic.online.length === 0 && lic.packs.length === 0 ? (
+              <p className="text-gray-500">Henüz çevrimiçi içerik indirmedin.</p>
             ) : (
-              <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800">
+              <div className="divide-y divide-gray-800/70 rounded-lg border border-gray-800">
                 {lic.online.map((g) => (
                   <div key={g.source + g.license} className="flex items-start justify-between gap-3 px-3 py-2">
                     <div>
                       <div className="font-semibold text-white">{g.source} · {g.license}</div>
-                      {g.authors.length > 0 && <div className="text-[11px] text-slate-400">Yazarlar: {g.authors.slice(0, 12).join(', ')}{g.authors.length > 12 ? ` ve ${g.authors.length - 12} kişi daha` : ''}</div>}
+                      {g.authors.length > 0 && <div className="text-[11px] text-gray-400">Yazarlar: {g.authors.slice(0, 12).join(', ')}{g.authors.length > 12 ? ` ve ${g.authors.length - 12} kişi daha` : ''}</div>}
                     </div>
-                    <span className="shrink-0 text-slate-400">{g.count} dosya</span>
+                    <span className="shrink-0 text-gray-400">{g.count} dosya</span>
                   </div>
                 ))}
                 {lic.packs.map((p) => (
                   <div key={p.name} className="flex items-start justify-between gap-3 px-3 py-2">
                     <div>
                       <div className="font-semibold text-white">Paket: {p.name} · {p.license || 'lisans belirtilmemiş'}</div>
-                      <div className="text-[11px] text-slate-400">{p.author}{p.source ? ` · ${p.source}` : ''}</div>
+                      <div className="text-[11px] text-gray-400">{p.author}{p.source ? ` · ${p.source}` : ''}</div>
                     </div>
-                    <span className="shrink-0 text-slate-400">{p.files} dosya</span>
+                    <span className="shrink-0 text-gray-400">{p.files} dosya</span>
                   </div>
                 ))}
               </div>
             )}
           </section>
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">Çevrimiçi servisler</div>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">Çevrimiçi servisler</div>
             {SERVICES.map(([name, text, url]) => (
-              <p key={name} className="py-1 text-slate-300">
+              <p key={name} className="py-1 text-gray-300">
                 <b className="text-white">{name}</b> — {text}{' '}
-                <button onClick={() => openUrl(url).catch(() => window.open(url, '_blank'))} className="inline-flex items-center gap-0.5 text-indigo-300 hover:underline">koşullar <ExternalLink className="h-3 w-3" /></button>
+                <button onClick={() => openUrl(url).catch(() => window.open(url, '_blank'))} className="inline-flex items-center gap-0.5 text-brand-300 hover:underline">koşullar <ExternalLink className="h-3 w-3" /></button>
               </p>
             ))}
           </section>
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">Açık kaynak bileşenler</div>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">Açık kaynak bileşenler</div>
             <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
-              {OPEN_SOURCE.map(([a, b]) => <p key={a} className="flex justify-between gap-3 py-0.5 text-slate-300"><span>{a}</span><span className="text-slate-500">{b}</span></p>)}
+              {OPEN_SOURCE.map(([a, b]) => <p key={a} className="flex justify-between gap-3 py-0.5 text-gray-300"><span>{a}</span><span className="text-gray-500">{b}</span></p>)}
             </div>
           </section>
         </div>

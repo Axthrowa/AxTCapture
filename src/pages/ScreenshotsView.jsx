@@ -49,7 +49,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
   return (
     <div className="p-8 space-y-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/80 pb-5">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-800/80 pb-5">
         <div>
           <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
             <Camera className="w-6 h-6 text-cyan-400" />
@@ -58,7 +58,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
               {screenshots.length} Görüntü
             </span>
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-gray-400 mt-1">
             Tek tuşla (F7) alınan donanım ivmeli, kayıpsız ve yüksek çözünürlüklü oyun içi ekran görüntüleri.
           </p>
         </div>
@@ -66,7 +66,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
         <button
           onClick={handleSnap}
           disabled={snapping}
-          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-cyan-500/20 transition active:scale-95"
+          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-brand-600 hover:from-cyan-500 hover:to-brand-500 text-on-brand font-bold text-xs flex items-center space-x-2 shadow-lg shadow-cyan-500/20 transition active:scale-95"
         >
           <Camera className={`w-4 h-4 ${snapping ? 'animate-spin' : ''}`} />
           <span>{snapping ? 'Çekiliyor...' : 'Ekran Görüntüsü Al'}</span>
@@ -79,7 +79,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
           <button
             key={game}
             onClick={() => setSelectedGame(game)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium ${selectedGame === game ? 'bg-cyan-600 text-white' : 'bg-slate-900 text-slate-400 border border-slate-800'}`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium ${selectedGame === game ? 'bg-cyan-600 text-white' : 'bg-gray-900 text-gray-400 border border-gray-800'}`}
           >
             {game === 'all' ? 'Tüm oyunlar' : game}
           </button>
@@ -88,11 +88,11 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
 
       {/* Grid */}
       {screenshots.filter((shot) => selectedGame === 'all' || shot.game === selectedGame).length === 0 ? (
-        <div className="text-center py-20 rounded-2xl border border-dashed border-slate-800 bg-slate-900/20 space-y-3">
-          <ImageIcon className="w-12 h-12 text-slate-700 mx-auto" />
+        <div className="text-center py-20 rounded-2xl border border-dashed border-gray-800 bg-gray-900/20 space-y-3">
+          <ImageIcon className="w-12 h-12 text-gray-700 mx-auto" />
           <h3 className="text-sm font-bold text-white">Henüz Ekran Görüntüsü Yok</h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Oyun sırasında <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">F7</kbd> tuşuna basarak anında yüksek çözünürlüklü ekran görüntüsü yakalayabilirsiniz.
+          <p className="text-xs text-gray-500 max-w-sm mx-auto">
+            Oyun sırasında <kbd className="px-1.5 py-0.5 bg-gray-800 border border-gray-700 rounded text-gray-300">F7</kbd> tuşuna basarak anında yüksek çözünürlüklü ekran görüntüsü yakalayabilirsiniz.
           </p>
         </div>
       ) : (
@@ -100,7 +100,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
           {screenshots.filter((shot) => selectedGame === 'all' || shot.game === selectedGame).map((shot) => (
             <div
               key={shot.id}
-              className="group rounded-2xl overflow-hidden bg-slate-900/80 border border-slate-800 hover:border-cyan-500/50 transition-all flex flex-col justify-between shadow-lg"
+              className="group rounded-2xl overflow-hidden bg-gray-900/80 border border-gray-800 hover:border-cyan-500/50 transition-all flex flex-col justify-between shadow-lg"
             >
               <div 
                 onClick={() => setSelectedShot(shot)}
@@ -119,26 +119,26 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
               <div className="p-3.5 space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-bold text-white truncate">{shot.game}</span>
-                  <span className="text-[10px] font-mono text-slate-400">
+                  <span className="text-[10px] font-mono text-gray-400">
                     {(shot.fileSize / 1024 / 1024).toFixed(1)} MB
                   </span>
                 </div>
-                <div className="pt-2 border-t border-slate-800/80 flex justify-between items-center text-xs">
-                  <span className="text-[11px] text-slate-500 font-mono">
+                <div className="pt-2 border-t border-gray-800/80 flex justify-between items-center text-xs">
+                  <span className="text-[11px] text-gray-500 font-mono">
                     {new Date(shot.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
                   </span>
                   <div className="flex space-x-1">
                     <a
                       href={shot.url}
                       download
-                      className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+                      className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition"
                       title="İndir"
                     >
                       <Download className="w-3.5 h-3.5" />
                     </a>
                     <button
                       onClick={() => handleDelete(shot.id)}
-                      className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg hover:bg-slate-800 transition"
+                      className="p-1.5 text-gray-400 hover:text-red-400 rounded-lg hover:bg-gray-800 transition"
                       title="Sil"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -161,9 +161,9 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
             <img
               src={selectedShot.url}
               alt={selectedShot.title}
-              className="max-w-full max-h-[80vh] object-contain rounded-2xl border border-slate-800 shadow-2xl mx-auto"
+              className="max-w-full max-h-[80vh] object-contain rounded-2xl border border-gray-800 shadow-2xl mx-auto"
             />
-            <div className="flex justify-between items-center text-xs text-slate-300 px-2">
+            <div className="flex justify-between items-center text-xs text-gray-300 px-2">
               <span className="font-bold text-white">{selectedShot.title} • {selectedShot.resolution}</span>
               <a
                 href={selectedShot.url}

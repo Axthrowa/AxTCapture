@@ -1,7 +1,8 @@
 // FAZ M3 + M12 · Maç zaman çizelgesi (olay simgeleri, türe göre süzgeç, tıklayınca o ana atla), skor tablosu ve Supercut.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Scissors, X, Loader2, Clapperboard, Filter, Users, FileDown, RefreshCw } from 'lucide-react';
+import { Scissors, Loader2, Clapperboard, Filter, Users, FileDown, RefreshCw } from 'lucide-react';
 import { call, desktop } from '../lib/desktop';
+import { Dialog } from '../components/ui';
 import { MarkerIcon } from '../shell/eventMarkers';
 
 const KIND_LABELS = {
@@ -157,18 +158,18 @@ export function MatchTimeline({ match, clips, onOpen, onSupercut }) {
   const height = 20 + (Math.max(0, ...placed.map((p) => p.lane)) + 1) * 24;
   const open = (e) => e.clip && onOpen(e);
   return (
-    <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 shadow-xl">
+    <div className="p-6 rounded-2xl bg-gray-900/80 border border-gray-800 space-y-4 shadow-xl">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-bold text-white flex items-center gap-2 mr-auto">
           <Clapperboard className="w-4 h-4 text-lime-400" /> Maç zaman çizelgesi
-          <span className="text-[11px] font-normal text-slate-500">{events.length} olay · {SOURCE_TEXT[source] || ''}{full ? ' · tüm maç videosu' : ''}</span>
+          <span className="text-[11px] font-normal text-gray-500">{events.length} olay · {SOURCE_TEXT[source] || ''}{full ? ' · tüm maç videosu' : ''}</span>
         </h3>
-        {kinds.length > 1 && <Filter className="w-3.5 h-3.5 text-slate-500" />}
+        {kinds.length > 1 && <Filter className="w-3.5 h-3.5 text-gray-500" />}
         {kinds.length > 1 && kinds.map((k) => {
           const on = !off.includes(k);
           return (
             <button key={k} onClick={() => setOff((o) => (on ? [...o, k] : o.filter((x) => x !== k)))}
-              className={`h-7 pl-1 pr-2.5 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${on ? 'border-white/20 text-white' : 'border-slate-800 text-slate-500 line-through opacity-60'}`}>
+              className={`h-7 pl-1 pr-2.5 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 ${on ? 'border-white/20 text-white' : 'border-gray-800 text-gray-500 line-through opacity-60'}`}>
               <MarkerIcon marker={{ kind: k }} size={18} /> {kindLabel(k)} · {events.filter((e) => iconKind(e) === k).length}
             </button>
           );
@@ -179,11 +180,11 @@ export function MatchTimeline({ match, clips, onOpen, onSupercut }) {
         </button>
       </div>
       {events.length === 0 ? (
-        <p className="text-[12px] text-slate-500">Bu maçta olay yok. Olaylar maç demosundan, maç sırasında oyunun bildirdiklerinden ya da alınan kliplerden gelir.</p>
+        <p className="text-[12px] text-gray-500">Bu maçta olay yok. Olaylar maç demosundan, maç sırasında oyunun bildirdiklerinden ya da alınan kliplerden gelir.</p>
       ) : (
         <>
-          <div className="relative rounded-xl bg-slate-950/70 border border-slate-800" style={{ height }}>
-            <div className="absolute left-3 right-3 bottom-4 h-px bg-slate-700" />
+          <div className="relative rounded-xl bg-gray-950/70 border border-gray-800" style={{ height }}>
+            <div className="absolute left-3 right-3 bottom-4 h-px bg-gray-700" />
             {placed.map(({ e, pct, lane }, i) => (
               <button key={i} onClick={() => open(e)} disabled={!e.clip}
                 title={`${clock(e.at - start)}${e.round ? ` · ${e.round}. raunt` : ''} · ${kindLabel(iconKind(e))} · ${e.label || ''}${e.clip ? '' : ' (klip yok)'}`}
@@ -192,18 +193,18 @@ export function MatchTimeline({ match, clips, onOpen, onSupercut }) {
                 <MarkerIcon marker={{ kind: iconKind(e) }} size={20} dim={!e.clip} />
               </button>
             ))}
-            <span className="absolute left-3 bottom-0.5 text-[9px] font-mono text-slate-600">0:00</span>
-            <span className="absolute right-3 bottom-0.5 text-[9px] font-mono text-slate-600">{clock(span)}</span>
+            <span className="absolute left-3 bottom-0.5 text-[9px] font-mono text-gray-600">0:00</span>
+            <span className="absolute right-3 bottom-0.5 text-[9px] font-mono text-gray-600">{clock(span)}</span>
           </div>
-          <div className="max-h-64 overflow-y-auto divide-y divide-slate-800/60">
+          <div className="max-h-64 overflow-y-auto divide-y divide-gray-800/60">
             {shown.map((e, i) => (
               <button key={i} onClick={() => open(e)} disabled={!e.clip}
-                className="w-full flex items-center gap-3 py-1.5 text-left text-xs hover:bg-slate-800/40 disabled:hover:bg-transparent px-2 rounded">
-                <span className="w-12 font-mono text-slate-500">{clock(e.at - start)}</span>
-                <span className="w-14 font-mono text-slate-600">{e.round ? `R${e.round}` : ''}</span>
+                className="w-full flex items-center gap-3 py-1.5 text-left text-xs hover:bg-gray-800/40 disabled:hover:bg-transparent px-2 rounded">
+                <span className="w-12 font-mono text-gray-500">{clock(e.at - start)}</span>
+                <span className="w-14 font-mono text-gray-600">{e.round ? `R${e.round}` : ''}</span>
                 <MarkerIcon marker={{ kind: iconKind(e) }} size={18} />
                 <span className="w-20 font-semibold text-white">{kindLabel(iconKind(e))}</span>
-                <span className="truncate text-slate-400 flex-1">{e.label}</span>
+                <span className="truncate text-gray-400 flex-1">{e.label}</span>
                 {e.clip && <span className="text-[10px] text-lime-300 shrink-0">klipte izle</span>}
               </button>
             ))}
@@ -230,14 +231,14 @@ const TEAM_NAME = { T: 'Teröristler', CT: 'Terörle Mücadele' };
 
 function TeamTable({ team, players, rounds, me, score, won }) {
   return (
-    <div className="rounded-xl border border-slate-800 overflow-hidden">
+    <div className="rounded-xl border border-gray-800 overflow-hidden">
       <div className={`flex items-center justify-between px-4 py-2 text-xs font-bold ${team === 'T' ? 'bg-amber-500/10 text-amber-300' : 'bg-sky-500/10 text-sky-300'}`}>
         <span>{TEAM_NAME[team]} ({team})</span>
         <span className="font-mono text-base text-white">{score}{won ? ' · KAZANDI' : ''}</span>
       </div>
       <table className="w-full text-left text-xs">
-        <thead className="text-slate-500 font-mono">
-          <tr className="border-b border-slate-800">
+        <thead className="text-gray-500 font-mono">
+          <tr className="border-b border-gray-800">
             <th className="px-4 py-2">Oyuncu</th>
             <th className="px-2 py-2 text-right">K</th>
             <th className="px-2 py-2 text-right">D</th>
@@ -251,7 +252,7 @@ function TeamTable({ team, players, rounds, me, score, won }) {
             <th className="px-4 py-2 text-right">Rating</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800/60 text-slate-300 font-mono">
+        <tbody className="divide-y divide-gray-800/60 text-gray-300 font-mono">
           {players.map((p) => {
             const r = rating(p, rounds);
             const diff = p.kills - p.deaths;
@@ -309,9 +310,9 @@ export function MatchScoreboard({ match, onChanged, notify }) {
   };
   if (!demo) {
     return (
-      <div className="p-5 rounded-2xl bg-slate-900/80 border border-dashed border-slate-700 flex flex-col md:flex-row md:items-center gap-4">
-        <Users className="w-8 h-8 text-slate-500 shrink-0" />
-        <div className="flex-1 text-xs text-slate-400 space-y-1">
+      <div className="p-5 rounded-2xl bg-gray-900/80 border border-dashed border-gray-700 flex flex-col md:flex-row md:items-center gap-4">
+        <Users className="w-8 h-8 text-gray-500 shrink-0" />
+        <div className="flex-1 text-xs text-gray-400 space-y-1">
           <p className="text-sm font-bold text-white">Takım arkadaşların ve rakiplerin istatistikleri</p>
           <p>
             Oyun maç sırasında yalnızca senin istatistiğini veriyor. Tüm oyuncular için maçın demosu gerekir:
@@ -319,10 +320,10 @@ export function MatchScoreboard({ match, onChanged, notify }) {
           </p>
         </div>
         <div className="flex gap-2 shrink-0">
-          <button onClick={scan} disabled={!!busy || match.live} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-800 px-3 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50">
+          <button onClick={scan} disabled={!!busy || match.live} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gray-800 px-3 text-xs font-semibold text-white hover:bg-gray-700 disabled:opacity-50">
             <RefreshCw className={`w-3.5 h-3.5 ${busy === 'scan' ? 'animate-spin' : ''}`} /> Demoları tara
           </button>
-          <button onClick={importDemo} disabled={!!busy || match.live} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+          <button onClick={importDemo} disabled={!!busy || match.live} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-brand-600 px-3 text-xs font-semibold text-on-brand hover:bg-brand-500 disabled:opacity-50">
             <FileDown className="w-3.5 h-3.5" /> Demo seç…
           </button>
         </div>
@@ -333,14 +334,14 @@ export function MatchScoreboard({ match, onChanged, notify }) {
   const teams = myTeam === 'CT' ? ['CT', 'T'] : ['T', 'CT'];
   const winner = demo.tScore > demo.ctScore ? 'T' : demo.ctScore > demo.tScore ? 'CT' : '';
   return (
-    <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 shadow-xl">
+    <div className="p-6 rounded-2xl bg-gray-900/80 border border-gray-800 space-y-4 shadow-xl">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-bold text-white flex items-center gap-2 mr-auto">
           <Users className="w-4 h-4 text-lime-400" /> Maç skor tablosu
-          <span className="text-[11px] font-normal text-slate-500">{demo.map} · {demo.rounds} raunt · maç demosundan</span>
+          <span className="text-[11px] font-normal text-gray-500">{demo.map} · {demo.rounds} raunt · maç demosundan</span>
         </h3>
         {!demo.me && <span className="text-[11px] text-amber-300">Bu demoda Steam hesabın bulunamadı; yanlış demo seçilmiş olabilir.</span>}
-        <button onClick={importDemo} disabled={!!busy} className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-800 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50">
+        <button onClick={importDemo} disabled={!!busy} className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gray-800 px-3 text-xs font-semibold text-gray-200 hover:bg-gray-700 disabled:opacity-50">
           <FileDown className="w-3.5 h-3.5" /> Başka demo seç
         </button>
       </div>
@@ -348,7 +349,7 @@ export function MatchScoreboard({ match, onChanged, notify }) {
         <TeamTable key={t} team={t} players={demo.players.filter((p) => p.team === t)} rounds={demo.rounds} me={demo.me}
           score={t === 'T' ? demo.tScore : demo.ctScore} won={winner === t} />
       ))}
-      <p className="text-[10px] text-slate-500">Takımlar son yarıdaki taraflarıyla gösterilir. Rating, HLTV 2.0'ın yaygın yaklaşık formülüyle hesaplanır; KAST takasları içerir.</p>
+      <p className="text-[10px] text-gray-500">Takımlar son yarıdaki taraflarıyla gösterilir. Rating, HLTV 2.0'ın yaygın yaklaşık formülüyle hesaplanır; KAST takasları içerir.</p>
     </div>
   );
 }
@@ -373,21 +374,8 @@ export function SupercutDialog({ match, clips, onClose, onDone, notify }) {
     }
     setBusy(false);
   };
-  useEffect(() => {
-    const k = (e) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, []);
   return (
-    <div className="fixed inset-0 z-[160] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="w-[480px] max-w-full rounded-2xl bg-[#18181b] ring-1 ring-white/10 p-6 text-white space-y-4">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="text-[17px] font-bold flex items-center gap-2"><Scissors className="w-4 h-4 text-[#c6f432]" /> Supercut oluştur</div>
-            <div className="text-[12px] text-white/50 mt-0.5">{match.game} · {match.mapName || 'harita yok'} · {match.kills}/{match.deaths}/{match.assists}</div>
-          </div>
-          <button onClick={onClose} className="text-white/50 hover:text-white"><X className="w-5 h-5" /></button>
-        </div>
+    <Dialog title="Supercut oluştur" icon={Scissors} subtitle={`${match.game} · ${match.mapName || 'harita yok'} · ${match.kills}/${match.deaths}/${match.assists}`} onClose={onClose} className="w-[480px] space-y-4">
         <div>
           <div className="text-[12px] font-bold mb-2">Olay türleri</div>
           <div className="flex flex-wrap gap-1.5">
@@ -395,7 +383,7 @@ export function SupercutDialog({ match, clips, onClose, onDone, notify }) {
               const on = picked.includes(k);
               return (
                 <button key={k} onClick={() => setPicked((p) => (on ? p.filter((x) => x !== k) : [...p, k]))}
-                  className={`h-8 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5 ${on ? 'bg-[#c6f432] text-black' : 'bg-white/10 text-white/70'}`}>
+                  className={`h-8 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5 ${on ? 'bg-brand-400 text-black' : 'bg-white/10 text-white/70'}`}>
                   {kindLabel(k)} <span className="opacity-60">{events.filter((e) => String(e.kind).toLowerCase() === k).length}</span>
                 </button>
               );
@@ -405,11 +393,11 @@ export function SupercutDialog({ match, clips, onClose, onDone, notify }) {
         <div className="grid grid-cols-2 gap-3 text-[12px]">
           <label className="space-y-1">
             <span className="text-white/60">Olay öncesi: <b className="text-white">{pre} sn</b></span>
-            <input type="range" min="0" max="15" step="0.5" value={pre} onChange={(e) => setPre(Number(e.target.value))} className="w-full accent-[#c6f432]" />
+            <input type="range" min="0" max="15" step="0.5" value={pre} onChange={(e) => setPre(Number(e.target.value))} className="w-full accent-brand-400" />
           </label>
           <label className="space-y-1">
             <span className="text-white/60">Olay sonrası: <b className="text-white">{post} sn</b></span>
-            <input type="range" min="0" max="15" step="0.5" value={post} onChange={(e) => setPost(Number(e.target.value))} className="w-full accent-[#c6f432]" />
+            <input type="range" min="0" max="15" step="0.5" value={post} onChange={(e) => setPost(Number(e.target.value))} className="w-full accent-brand-400" />
           </label>
         </div>
         <p className="text-[11px] text-white/45">Yakın olaylar tek parçada birleşir. Parçalar yeniden kodlanmadan kesilir (hızlı); tüm ses izleri korunur. Sonuç kütüphanede ayrı bir klip olarak görünür.</p>
@@ -417,12 +405,11 @@ export function SupercutDialog({ match, clips, onClose, onDone, notify }) {
           <span className="text-[12px] text-white/60">{count} an seçili</span>
           <div className="flex gap-2">
             <button onClick={onClose} className="h-9 px-4 rounded-md bg-white/10 text-[12px] font-semibold">Vazgeç</button>
-            <button disabled={!count || busy} onClick={run} className="h-9 px-4 rounded-md bg-[#c6f432] text-black text-[12px] font-bold disabled:opacity-40 flex items-center gap-1.5">
+            <button disabled={!count || busy} onClick={run} className="h-9 px-4 rounded-md bg-brand-400 text-black text-[12px] font-bold disabled:opacity-40 flex items-center gap-1.5">
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />} Supercut oluştur
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
