@@ -57,7 +57,8 @@ pub fn make_template(image: &Path, region_frac: [f32; 4], out: &Path) -> Result<
 /// `passthrough` olmazsa ffmpeg onları kare hızını doldurmak için çoğaltır (2 yerine 64 kare).
 fn decode(input: &Path, graph: &str) -> Result<Vec<u8>, String> {
     let mut command = crate::capture::background("ffmpeg");
-    command.args(["-hide_banner", "-loglevel", "error"]);
+    // Bölgeler küçük: süzgeç başına iş parçacığı açmak, işin kendisinden pahalı.
+    command.args(["-hide_banner", "-loglevel", "error", "-filter_complex_threads", "1"]);
     let video = input.extension().is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "mkv" | "mp4" | "mov" | "webm"));
     if video {
         command.args(["-skip_frame", "nokey"]);

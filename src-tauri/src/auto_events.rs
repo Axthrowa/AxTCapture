@@ -161,7 +161,7 @@ pub const GAMES: &[GameDef] = &[
         aliases: &["pubg", "tslgame"],
         source: "replay",
         source_label: "Maç replay dosyası + ekran algılama",
-        note: "Oyun ayarlarında Replay açık olmalı. Canlı öldürme ve asist ekrandan, maç sonunda yıkıp takımının bitirdiği anlar replay'den asist olur. Dereceli maçta oyun replay bilgisini boş yazar; yalnızca ekran algılama çalışır.",
+        note: "Oyun ayarlarında Replay açık olmalı. Canlı öldürme, asist, düşürülme ve ölüm ekrandan, maç sonunda yıkıp takımının bitirdiği anlar replay'den asist olur. Dereceli maçta oyun replay bilgisini boş yazar; yalnızca ekran algılama çalışır.",
         streak_window: 12,
         setup: "",
         events: &[
