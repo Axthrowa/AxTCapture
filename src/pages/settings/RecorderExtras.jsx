@@ -462,6 +462,12 @@ export function StoragePanel({ opt, setOpt }) {
           <span className="text-xs text-slate-400">GB</span>
         </div>
       </Row>
+      <Row title="FFmpeg klasörü" text="Boş bırakılırsa uygulamayla gelen FFmpeg kullanılır. Kendi derlemeni (ör. x264 içeren GPL sürümü) kullanmak için ffmpeg.exe ve ffprobe.exe'nin bulunduğu klasörü seç.">
+        <div className="flex items-center gap-2">
+          <input value={opt.ffmpegDir || ''} onChange={(e) => setOpt({ ffmpegDir: e.target.value })} placeholder="Paketli FFmpeg" className="w-56 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+          <Button onClick={async () => { const f = await pick(); if (f) setOpt({ ffmpegDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
+        </div>
+      </Row>
       <Row title="Eski klipleri sıkıştır" text="Bu süreden eski klipler gece (02:00-07:00) ve oyun kapalıyken AV1 ya da HEVC ile yeniden kodlanır; genelde yarı yarıya yer kazandırır. Yeni dosya doğrulanmadan eskisi değiştirilmez. Harici klasörlerdeki videolara dokunulmaz.">
         <select
           value={String(opt.compressAfterDays ?? 0)}

@@ -25,13 +25,11 @@ fn trash_file(root: &Path) -> PathBuf {
 }
 
 pub(super) fn load_trash(root: &Path) -> Vec<TrashEntry> {
-    fs::read_to_string(trash_file(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    fs_atomic::read_json_or_recover(&trash_file(root))
 }
 
 fn save_trash(root: &Path, list: &[TrashEntry]) {
-    if let Ok(text) = serde_json::to_string_pretty(list) {
-        let _ = fs::write(trash_file(root), text);
-    }
+    let _ = fs_atomic::write_json(&trash_file(root), list);
 }
 
 /// Aynı adlı dosya varsa "-1", "-2" … ekler.

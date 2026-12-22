@@ -24,15 +24,26 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: http://asset.localhost blob: data: https://*.giphy.com https://cdn.pixabay.com",
+        "media-src": "'self' asset: http://asset.localhost blob: data: https://cdn.pixabay.com https://cdn.freesound.org",
+        "connect-src": "'self' ipc: http://ipc.localhost asset: http://asset.localhost blob: data:",
+        "worker-src": "'self' blob:",
+        "font-src": "'self' data:",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "frame-src": "'none'",
+        "form-action": "'none'"
+      },
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$VIDEO/**",
-          "$HOME/**",
           "$APPDATA/**",
-          "$TEMP/**",
-          "**"
+          "$TEMP/axt*",
+          "$TEMP/axt*/**"
         ]
       }
     }

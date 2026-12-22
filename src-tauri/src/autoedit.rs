@@ -112,7 +112,7 @@ fn has_audio(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn encoder() -> &'static [&'static str] {
+fn encoder() -> Vec<String> {
     let list = hidden("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
@@ -120,9 +120,9 @@ fn encoder() -> &'static [&'static str] {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     if list.contains("h264_nvenc") {
-        &["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21"]
+        ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21"].map(String::from).to_vec()
     } else {
-        &["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+        crate::ffmpeg::h264_cpu(20, "veryfast")
     }
 }
 
@@ -188,7 +188,8 @@ mod tests {
         let source = dir.join("klip.mp4");
         let made = hidden("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=60:d=6", "-f", "lavfi", "-i", "sine=d=6"])
-            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .args(crate::ffmpeg::h264_cpu(20, "veryfast"))
+            .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
             .arg(&source)
             .status();
         if !made.map(|s| s.success()).unwrap_or(false) {

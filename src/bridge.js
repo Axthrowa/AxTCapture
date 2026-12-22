@@ -38,7 +38,7 @@ const PASSTHROUGH = [
   "gameProfiles", "audioMode", "audioApps", "gameVolume", "desktopVolume", "discordVolume", "micVolume",
   "webcamMode", "webcamDevice", "webcamX", "webcamY", "webcamSize", "webcamRadius", "webcamOnlyWhenVisible",
   "showDashboard", "eventFallbackSession",
-  "fallbackDir", "minFreeGb", "linkedDirs", "captureWithoutGame", "screenTriggers", "autoHighlight",
+  "fallbackDir", "ffmpegDir", "minFreeGb", "linkedDirs", "captureWithoutGame", "screenTriggers", "autoHighlight",
   "shareTarget", "s3Endpoint", "s3Region", "s3Bucket", "s3AccessKey", "s3PublicBase", "shareHttpUrl",
   "sharePrivacy", "shareExpiryDays", "autoUpload", "hudDetect", "pubgReplay",
   "matchHighlights", "matchSummary", "overlayHotkey", "linkHotkey", "discordPresenceId", "updateUrl", "compressAfterDays", "autoEdit", "voiceCommand", "voicePhrase",
@@ -268,9 +268,11 @@ async function handle(url, init) {
         resolution: settings.resolution,
         fps: settings.fps,
         encoder: settings.encoder || (settings.useAv1 ? "av1_nvenc" : "otomatik"),
+        ffmpeg: state.ffmpegProbe || null,
       },
       gpu: { gpuName: "GPU yakalama", optimalEncoder: settings.encoder || (settings.useAv1 ? "av1_nvenc" : "otomatik"), nvencGen: "Donanım" },
       config: electronConfig(settings),
+      storage: state.storage || [],
     });
   }
   if (path === "/api/clips" && method === "GET") return json(clips.filter((c) => c.kind !== "screenshot"));

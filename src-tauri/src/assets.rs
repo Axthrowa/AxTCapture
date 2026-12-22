@@ -536,15 +536,8 @@ pub async fn assets_licenses(app: AppHandle) -> Result<serde_json::Value, String
 #[tauri::command]
 pub async fn app_info() -> serde_json::Value {
     tauri::async_runtime::spawn_blocking(|| {
-        let first = |prog: &str| {
-            crate::capture::hidden(prog)
-                .arg("-version")
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string())
-                .unwrap_or_default()
-        };
-        serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "ffmpeg": first("ffmpeg") })
+        let probe = crate::ffmpeg::probe();
+        serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "ffmpeg": probe.version, "ffmpegProbe": probe })
     })
     .await
     .unwrap_or_default()

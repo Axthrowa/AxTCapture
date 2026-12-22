@@ -30,6 +30,7 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 core_affinity = "0.8"
 # windows-native: özelliksiz keyring 3 bellekte sahte depo kullanır, sırlar kapanınca kaybolur.
 keyring = { version = "3", features = ["windows-native"] }
+uuid = { version = "1", features = ["v7"] }
 futures-util = "0.3"
 sha2 = "0.10"
 hmac = "0.12"
