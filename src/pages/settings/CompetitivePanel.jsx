@@ -152,7 +152,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
         </label>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <Card title="Counter-Strike 2" method="Resmi GSI" ok={/dinleniyor|cs2/i.test(gsi)} events="Öldürme, kafadan vuruş, 2K/3K/4K, ace, clutch, asist, ölüm">
+        <Card title="Counter-Strike 2" method="Resmi GSI" ok={/dinleniyor|cs2/i.test(gsi)} events="Öldürme, kafadan vuruş, 2K/3K/4K, ace, asist, ölüm">
           <p className="text-[11px] text-slate-500">{gsi || 'Durum bilinmiyor'}</p>
           <button
             onClick={async () => {

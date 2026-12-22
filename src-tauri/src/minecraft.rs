@@ -1,12 +1,12 @@
-//! Minecraft (Java): oyunun kendi günlük dosyası `.minecraft/logs/latest.log` izlenir.
+//! Minecraft (Java): oyunun kendi günlük dosyası (`logs/latest.log`) izlenir.
 //! Ölüm/öldürme mesajları, başarımlar ve görevler satır satır okunur. Oyun belleğine dokunulmaz.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::telemetry::GameEvent;
 
@@ -92,19 +92,46 @@ pub fn parse(line: &str, me: &str) -> Option<Parsed> {
     None
 }
 
-fn log_path() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join(".minecraft").join("logs").join("latest.log"))
+/// Bilinen başlatıcıların oyun klasörleri arasında en son yazılan günlük (çalışan oyununki).
+fn newest_log(appdata: &Path, home: &Path) -> Option<PathBuf> {
+    let mut games = vec![appdata.join(".minecraft")];
+    for instances in [
+        appdata.join("PrismLauncher/instances"),
+        appdata.join("ModrinthApp/profiles"),
+        appdata.join("ATLauncher/instances"),
+        home.join("curseforge/minecraft/Instances"),
+    ] {
+        for dir in std::fs::read_dir(instances).into_iter().flatten().flatten().map(|e| e.path()) {
+            games.extend([dir.join(".minecraft"), dir.join("minecraft"), dir]);
+        }
+    }
+    games
+        .into_iter()
+        .map(|dir| dir.join("logs").join("latest.log"))
+        .filter_map(|log| Some((std::fs::metadata(&log).ok()?.modified().ok()?, log)))
+        .max()
+        .map(|(_, log)| log)
 }
 
 pub fn run(on_event: Arc<dyn Fn(GameEvent) + Send + Sync>) {
-    let Some(path) = log_path() else { return };
+    let (Some(appdata), Some(home)) = (std::env::var_os("APPDATA"), std::env::var_os("USERPROFILE")) else { return };
+    let mut path: Option<PathBuf> = None;
+    let mut searched = Instant::now();
     let mut offset: Option<u64> = None;
     let mut carry = String::new();
     loop {
         thread::sleep(Duration::from_millis(700));
-        let Ok(mut file) = File::open(&path) else {
-            offset = None;
+        if path.is_none() || searched.elapsed() > Duration::from_secs(15) {
+            searched = Instant::now();
+            let newest = newest_log(Path::new(&appdata), Path::new(&home));
+            if newest != path {
+                path = newest;
+                offset = None;
+                carry.clear();
+            }
+        }
+        let Some(mut file) = path.as_ref().and_then(|p| File::open(p).ok()) else {
+            path = None;
             thread::sleep(Duration::from_secs(5));
             continue;
         };
@@ -175,6 +202,32 @@ fn set_name_if_empty(name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Prism, CurseForge gibi başlatıcılarda günlük .minecraft altında değildir; en son yazılan okunur.
+    #[test]
+    fn follows_the_launcher_that_is_running() {
+        let root = std::env::temp_dir().join(format!("axt-mc-{}", std::process::id()));
+        let (appdata, home) = (root.join("Roaming"), root.join("home"));
+        assert_eq!(newest_log(&appdata, &home), None);
+        let write = |path: PathBuf, age: u64| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = File::create(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+            path
+        };
+        let vanilla = write(appdata.join(".minecraft/logs/latest.log"), 500);
+        assert_eq!(newest_log(&appdata, &home), Some(vanilla));
+        for (age, path) in [
+            (400, appdata.join("PrismLauncher/instances/Paket/.minecraft/logs/latest.log")),
+            (300, appdata.join("PrismLauncher/instances/Yeni/minecraft/logs/latest.log")),
+            (200, appdata.join("ModrinthApp/profiles/Paket/logs/latest.log")),
+            (100, home.join("curseforge/minecraft/Instances/Paket/logs/latest.log")),
+        ] {
+            let log = write(path, age);
+            assert_eq!(newest_log(&appdata, &home), Some(log));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn reads_deaths_kills_and_advancements() {

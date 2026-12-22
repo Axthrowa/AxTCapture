@@ -159,8 +159,8 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
               note={`${selected.headshots || 0} kafadan vuruşla kill.`} />
             <StatCard icon={Swords} color="text-amber-400" label="ETKİ (IMPACT)" value={dash(selected.impact)}
               note="Round başı kill ve asistten hesaplanan etki puanı." />
-            <StatCard icon={Star} color="text-purple-400" label="ACE & CLUTCH" value={`${selected.aces || 0} / ${selected.clutches || 0}`}
-              note="Bu maçta alınan ACE ve kazanılan clutch sayısı." />
+            <StatCard icon={Star} color="text-purple-400" label="ACE" value={selected.aces || 0}
+              note="Bu maçta alınan ACE sayısı." />
           </div>
 
           <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 shadow-xl">

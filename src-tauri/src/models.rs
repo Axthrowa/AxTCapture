@@ -1252,8 +1252,8 @@ mod settings_tests {
         assert!(s.event_enabled_sub("Counter-Strike 2", "kill", "headshot"));
         assert!(!s.event_enabled_sub("Counter-Strike 2", "kill", "3k"));
         assert_eq!(s.event_timing("Counter-Strike 2", "ace"), (40, 9));
-        // Katalog önerisi (clutch 30/6) genel süreden uzunsa kullanılır
-        let (pre, post) = s.event_timing("Counter-Strike 2", "clutch");
+        // Katalog önerisi (pentakill 30/6) genel süreden uzunsa kullanılır
+        let (pre, post) = s.event_timing("League of Legends", "penta_kill");
         assert!(pre >= 30 && post >= 6);
         // Eski profil yalnızca genel türü listeler: düz öldürme açık, ayrıntılı 3K seçilmemiş
         s.game_profiles[0].events = vec!["kill".into()];

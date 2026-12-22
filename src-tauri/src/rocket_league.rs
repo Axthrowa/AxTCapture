@@ -128,6 +128,7 @@ struct Track {
     goals: u32,
     assists: u32,
     saves: u32,
+    deaths: u32,
     last_heartbeat: Option<Instant>,
 }
 
@@ -149,7 +150,7 @@ impl Track {
             detail: String::new(),
             seconds: if kind == "goal" { 20 } else { 15 },
             kills: self.goals,
-            deaths: 0,
+            deaths: self.deaths,
             assists: self.assists,
             headshots: self.saves,
             in_match,
@@ -174,6 +175,7 @@ impl Track {
                     self.goals = 0;
                     self.assists = 0;
                     self.saves = 0;
+                    self.deaths = 0;
                 }
                 self.in_match = true;
                 crate::people::begin_match(GAME, &self.arena, "");
@@ -185,13 +187,20 @@ impl Track {
             }
             "UpdateState" => self.update_state(&data, on_event),
             "StatfeedEvent" => {
-                let target = data.get("MainTarget").cloned().unwrap_or(Value::Null);
-                if self.me.is_empty() || text(&target, "Name") != self.me {
+                let is_me = |key: &str| !self.me.is_empty() && data.get(key).is_some_and(|t| text(t, "Name") == self.me);
+                let place = if self.arena.is_empty() { "Rocket League".to_string() } else { self.arena.clone() };
+                let sub = statfeed_id(&text(&data, "EventName"));
+                // Parçalanan oyuncu ikinci hedeftedir.
+                if sub == "demolish" && is_me("SecondaryTarget") {
+                    self.deaths += 1;
+                    let mut event = self.event("death", &format!("Parçalandın - {place}"), true);
+                    event.subkind = "demolished".into();
+                    on_event(event);
                     return;
                 }
-                let stat = text(&data, "EventName");
-                let place = if self.arena.is_empty() { "Rocket League".to_string() } else { self.arena.clone() };
-                let sub = statfeed_id(&stat);
+                if !is_me("MainTarget") {
+                    return;
+                }
                 let picked = match sub.as_str() {
                     "own_goal" => Some(("goal", format!("Kendi kalesine - {place}"))),
                     id if id.ends_with("_goal") || id == "goal" || id == "pool_shot" => {
@@ -236,7 +245,9 @@ impl Track {
         if !arena.is_empty() {
             self.arena = arena;
         }
-        if game.get("bHasTarget").and_then(|v| v.as_bool()).unwrap_or(false) {
+        // Gol tekrarında kamera başka oyuncuyu izler; o biz değiliz.
+        let flag = |key: &str| game.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        if flag("bHasTarget") && !flag("bReplay") {
             if let Some(target) = game.get("Target") {
                 let name = text(target, "Name");
                 if !name.is_empty() {
@@ -280,15 +291,19 @@ fn statfeed_id(name: &str) -> String {
     }
 }
 
-/// Stats API'yi açar: `DefaultStatsAPI.ini` içinde PacketSendRate 0 ise 30 yapar.
+/// Stats API'yi açar: oyunun okuduğu ayar dosyasında PacketSendRate 0 ise 30 yapar.
 pub fn enable_stats_api(roots: &[PathBuf]) -> Vec<String> {
+    let mut dirs: Vec<PathBuf> = roots.iter().map(|r| r.join("steamapps/common/rocketleague/TAGame/Config")).collect();
+    dirs.push(PathBuf::from(r"C:\Program Files\Epic Games\rocketleague\TAGame\Config"));
+    enable_in(&dirs)
+}
+
+fn enable_in(dirs: &[PathBuf]) -> Vec<String> {
     let mut written = Vec::new();
-    let mut candidates: Vec<PathBuf> = roots
-        .iter()
-        .map(|r| r.join("steamapps/common/rocketleague/TAGame/Config/DefaultStatsAPI.ini"))
-        .collect();
-    candidates.push(PathBuf::from(r"C:\Program Files\Epic Games\rocketleague\TAGame\Config\DefaultStatsAPI.ini"));
-    for path in candidates {
+    for dir in dirs {
+        // Resmi belge: TAStatsAPI.ini varsa o geçerlidir, yoksa DefaultStatsAPI.ini.
+        let own = dir.join("TAStatsAPI.ini");
+        let path = if own.is_file() { own } else { dir.join("DefaultStatsAPI.ini") };
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let mut changed = false;
         let lines: Vec<String> = text
@@ -346,6 +361,45 @@ mod tests {
         ]);
         let subs: Vec<_> = events.iter().filter(|e| e.kind != "heartbeat").map(|e| e.subkind.clone()).collect();
         assert_eq!(subs, vec!["goal".to_string(), "epic_save".to_string()]);
+    }
+
+    /// Alanlar resmi belgeden: SecondaryTarget parçalanan oyuncu, bReplay gol tekrarı.
+    #[test]
+    fn being_demolished_is_a_death_and_replay_camera_is_not_me() {
+        let seen: Arc<Mutex<Vec<GameEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        let sink: Sink = Arc::new(move |e| sink_seen.lock().unwrap().push(e));
+        let mut track = Track::default();
+        let state = |name: &str, replay: bool| serde_json::json!({ "Event": "UpdateState", "Data": { "Players": [], "Game": { "Arena": "Stadium_P", "bReplay": replay, "bHasTarget": true, "Target": { "Name": name, "TeamNum": 0 } } } }).to_string();
+        let demo = |by: &str, victim: &str| serde_json::json!({ "Event": "StatfeedEvent", "Data": { "EventName": "Demolish", "Type": "Demolition", "MainTarget": { "Name": by }, "SecondaryTarget": { "Name": victim } } }).to_string();
+        track.feed(&state("Ben", false), &sink);
+        track.feed(&state("Rakip", true), &sink);
+        track.feed(&demo("Rakip", "Ben"), &sink);
+        track.feed(&demo("Ben", "Rakip"), &sink);
+        track.feed(&demo("Rakip", "Mate"), &sink);
+        let events = seen.lock().unwrap();
+        let got: Vec<_> = events.iter().filter(|e| e.kind != "heartbeat").map(|e| (e.kind.as_str(), e.subkind.as_str(), e.deaths)).collect();
+        assert_eq!(got, [("death", "demolished", 1), ("demolish", "demolish", 1)]);
+        assert!(crate::auto_events::known(GAME, "demolished"));
+    }
+
+    /// Resmi belge: TAStatsAPI.ini varsa oyun onu okur, DefaultStatsAPI.ini yalnızca yedektir.
+    #[test]
+    fn stats_api_is_enabled_in_the_file_the_game_reads() {
+        let root = std::env::temp_dir().join(format!("axt-rl-{}", std::process::id()));
+        let dir = root.join("Config");
+        std::fs::create_dir_all(&dir).unwrap();
+        let off = "[TAGame.MatchStatsExporter_TA]\r\nPacketSendRate=0\r\n";
+        std::fs::write(dir.join("DefaultStatsAPI.ini"), off).unwrap();
+        enable_in(&[dir.clone()]);
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(read("DefaultStatsAPI.ini").contains("PacketSendRate=30"));
+        std::fs::write(dir.join("DefaultStatsAPI.ini"), off).unwrap();
+        std::fs::write(dir.join("TAStatsAPI.ini"), off).unwrap();
+        enable_in(&[dir.clone()]);
+        assert!(read("TAStatsAPI.ini").contains("PacketSendRate=30"));
+        assert_eq!(read("DefaultStatsAPI.ini"), off);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
