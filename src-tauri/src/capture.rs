@@ -85,8 +85,12 @@ fn auto_encoder(user: &UserSettings) -> &'static str {
         .unwrap_or_else(crate::ffmpeg::software_h264)
 }
 
+/// Karedeki piksel sayısı.
+const HD: u32 = 1280 * 720;
+pub const FULL_HD: u32 = 1920 * 1080;
+
 fn encoder_works(name: &str, user: &UserSettings) -> bool {
-    encodes(&args_with(name, user, 60, true)) || encodes(&args_with(name, user, 60, false))
+    encodes(&args_with(name, user, 60, HD, true)) || encodes(&args_with(name, user, 60, HD, false))
 }
 
 /// Kodlayıcı bu argümanlarla bu bilgisayarda gerçekten çalışıyor mu? Kısa bir deneme kaydıyla bakılır;
@@ -153,13 +157,14 @@ pub fn codec_cq(encoder: &str, cq: u32) -> u32 {
     if encoder.starts_with("av1") { (cq * 63 + 25) / 51 } else { cq }
 }
 
-pub fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
-    let optional = encoder.ends_with("_amf") || encoder.ends_with("_qsv");
-    args_with(encoder, user, fps, !optional || encodes(&args_with(encoder, user, 60, true)))
+pub fn encoder_args(encoder: &str, user: &UserSettings, fps: u32, pixels: u32) -> Vec<String> {
+    let optional = encoder == "hevc_nvenc" || encoder.ends_with("_amf") || encoder.ends_with("_qsv");
+    args_with(encoder, user, fps, pixels, !optional || encodes(&args_with(encoder, user, fps, pixels, true)))
 }
 
-/// `quality`: AMD ve Intel'de kalite sınırı da verilsin mi? Eski sürücü kabul etmezse yalnız bit hızı kalır.
-fn args_with(encoder: &str, user: &UserSettings, fps: u32, quality: bool) -> Vec<String> {
+/// `quality`: her kartta bulunmayan seçenekler de verilsin mi (HEVC NVENC ince ayarı, AMD ve Intel'de
+/// kalite sınırı)? Kart ya da sürücü kabul etmezse onlarsız kayıt yapılır.
+fn args_with(encoder: &str, user: &UserSettings, fps: u32, pixels: u32, quality: bool) -> Vec<String> {
     let bitrate = user.bitrate_mbps.clamp(3, 100);
     let cq = codec_cq(encoder, user.quality_cq()).to_string();
     let mut args: Vec<String> = vec!["-c:v".into(), encoder.into()];
@@ -167,8 +172,16 @@ fn args_with(encoder: &str, user: &UserSettings, fps: u32, quality: bool) -> Vec
     if encoder.ends_with("_nvenc") {
         // AV1'de hızlı ön ayar (p2) p4 ile aynı boyut ve kaliteyi verir (ölçüm: +%1 bit, VMAF farkı 0,04),
         // kodlayıcıyı daha az meşgul eder. HEVC/H.264'te hızlı ön ayar dosyayı %14-20 büyüttüğü için p4 kalır.
-        let preset = if encoder.starts_with("av1") { "p2" } else { "p4" };
+        // HEVC'de p6 + zamansal AQ aynı kalitede %4-7 küçük (docs/OLCUM.md), ama p6 yaklaşık üç kat yavaş: 4K60'a
+        // RTX 5070 bile yetişemez. Bu yüzden yalnızca 1080p60 ve altında.
+        let tuned = quality && encoder == "hevc_nvenc" && pixels as u64 * fps as u64 <= FULL_HD as u64 * 60;
+        let preset = if encoder.starts_with("av1") { "p2" } else if tuned { "p6" } else { "p4" };
+        // Aynı CQ'da p6 daha iyi görüntü verir; bir fazlası eski kaliteyi daha küçük dosyayla tutturur.
+        let cq = if tuned { (codec_cq(encoder, user.quality_cq()) + 1).to_string() } else { cq };
         push(&mut args, &["-preset", preset, "-tune", "hq", "-rc", "vbr", "-cq", &cq, "-spatial-aq", "1", "-forced-idr", "1"]);
+        if tuned {
+            push(&mut args, &["-temporal-aq", "1"]);
+        }
         if user.gpu_index >= 0 {
             push(&mut args, &["-gpu", &user.gpu_index.to_string()]);
         }
@@ -695,7 +708,7 @@ impl Pipeline {
                 }
             }
         }
-        command.args(encoder_args(encoder, user, fps));
+        command.args(encoder_args(encoder, user, fps, width * height));
         if cam_track.is_some() {
             // Kamera izi: aynı kodlayıcı, düşük bit hızı; editörde bölünmüş ekran için.
             command.args(["-b:v:1", "3M", "-maxrate:v:1", "4M", "-metadata:s:v:1", "title=Kamera"]);
@@ -1206,13 +1219,13 @@ mod timeline_tests {
         user.bitrate_mbps = 30;
         user.cq = 23;
         user.quality_preset = "custom".into();
-        let args = encoder_args("hevc_nvenc", &user, 60);
+        let args = encoder_args("hevc_nvenc", &user, 60, 2560 * 1440);
         let at = |k: &str| args.iter().position(|a| a == k).map(|i| args[i + 1].clone());
         assert_eq!(at("-b:v").as_deref(), Some("0"), "hedef bit hızı olmamalı");
         assert_eq!(at("-maxrate").as_deref(), Some("30M"));
         assert_eq!(at("-cq").as_deref(), Some("23"));
         assert_eq!(at("-rc").as_deref(), Some("vbr"));
-        let x = encoder_args("libx264", &user, 60);
+        let x = encoder_args("libx264", &user, 60, FULL_HD);
         assert!(!x.iter().any(|a| a == "-b:v"), "x264 yalnızca CRF");
     }
 
@@ -1228,7 +1241,7 @@ mod timeline_tests {
             ("hevc_qsv", vec![("-global_quality", "24")]),
             ("av1_qsv", vec![("-global_quality", "24")]),
         ] {
-            let (quality, plain) = (args_with(encoder, &user, 60, true), args_with(encoder, &user, 60, false));
+            let (quality, plain) = (args_with(encoder, &user, 60, FULL_HD, true), args_with(encoder, &user, 60, FULL_HD, false));
             let at = |args: &[String], key: &str| args.iter().position(|a| a == key).map(|i| args[i + 1].clone());
             for (key, value) in wanted {
                 assert_eq!(at(&quality, key).as_deref(), Some(value), "{encoder} {key}");
@@ -1239,6 +1252,26 @@ mod timeline_tests {
                 assert_eq!(at(args, "-maxrate").as_deref(), Some("30M"), "{encoder}: tavan değişmez");
             }
         }
+    }
+
+    /// Yavaş ön ayar yalnızca kodlayıcının rahat yetişeceği yükte: 4K60'ta RTX 5070 bile kare düşürür.
+    #[test]
+    fn slow_hevc_preset_is_used_only_up_to_full_hd_60() {
+        let user = UserSettings::default();
+        let preset = |encoder: &str, pixels: u32, fps: u32, quality: bool| {
+            let args = args_with(encoder, &user, fps, pixels, quality);
+            let at = |key: &str| args.iter().position(|a| a == key).map(|i| args[i + 1].clone());
+            (at("-preset").unwrap(), at("-temporal-aq").is_some(), at("-cq").unwrap().parse::<u32>().unwrap() - codec_cq(encoder, user.quality_cq()))
+        };
+        // Yavaş ön ayar aynı CQ'da daha kaliteli kodlar; bir fazlası eski kaliteyi daha küçük dosyayla verir.
+        let is = |name: &str, tuned: bool| (name.to_string(), tuned, tuned as u32);
+        assert_eq!(preset("hevc_nvenc", FULL_HD, 60, true), is("p6", true));
+        assert_eq!(preset("hevc_nvenc", FULL_HD, 120, true), is("p4", false));
+        assert_eq!(preset("hevc_nvenc", 2560 * 1440, 60, true), is("p4", false));
+        assert_eq!(preset("hevc_nvenc", 3840 * 2160, 60, true), is("p4", false));
+        assert_eq!(preset("hevc_nvenc", FULL_HD, 60, false), is("p4", false), "eski kart: eski argümanlar");
+        assert_eq!(preset("h264_nvenc", FULL_HD, 60, true), is("p4", false));
+        assert_eq!(preset("av1_nvenc", FULL_HD, 60, true), is("p2", false));
     }
 
     /// Listede adı olan ama verilen argümanlarla açılmayan kodlayıcı seçilmemeli.
@@ -1256,7 +1289,7 @@ mod timeline_tests {
         assert_eq!(codec_cq("av1_nvenc", 23), 28);
         assert_eq!(codec_cq("av1_nvenc", 26), 32);
         let cq_of = |user: &UserSettings, encoder: &str| {
-            let args = encoder_args(encoder, user, 60);
+            let args = encoder_args(encoder, user, 60, FULL_HD);
             args.iter().position(|a| a == "-cq").map(|i| args[i + 1].clone()).unwrap()
         };
         let mut user = UserSettings::default();
