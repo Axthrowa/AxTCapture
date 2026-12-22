@@ -6,7 +6,6 @@ import ScreenTriggersPanel from './ScreenTriggers';
 import { PageTitle } from './common';
 
 export default function AutoClipSection({ opt, setOpt, formData, setFormData }) {
-  const [pluginResult, setPluginResult] = useState('');
   const [teach, setTeach] = useState(null);
 
   return (
@@ -18,13 +17,8 @@ export default function AutoClipSection({ opt, setOpt, formData, setFormData }) 
         preRoll={Number(formData.buffer.preRollSeconds || 15)}
         postRoll={Number(formData.buffer.postRollSeconds || 5)}
         setRolls={({ pre, post }) => setFormData((prev) => ({ ...prev, buffer: { ...prev.buffer, ...(pre !== undefined ? { preRollSeconds: pre } : {}), ...(post !== undefined ? { postRollSeconds: post } : {}) } }))}
-        onInstallPlugins={async () => {
-          const res = await fetch('/api/cs2/install-cfg', { method: 'POST' }).then((r) => r.json()).catch(() => null);
-          setPluginResult(res?.error || (res?.paths ? `${res.paths.length} dosya yazıldı` : 'Kurulamadı'));
-        }}
         onTeach={(preset) => setTeach({ ...preset, nonce: Date.now() })}
       />
-      {pluginResult && <p className="text-right text-[11px] text-gray-400">{pluginResult}</p>}
       <Row title="Tüm oyunlarda olay türleri" text="Genel anahtarlar: kapatılan tür hiçbir oyunda otomatik klip üretmez (oyun listesindeki seçimlerden önce gelir).">
         <div className="flex flex-wrap justify-end gap-3 text-xs text-gray-300">
           <label className="flex items-center gap-1.5"><Toggle checked={formData.autoCapture?.lol?.kill !== false} onChange={(kill) => setFormData({ ...formData, autoCapture: { ...formData.autoCapture, lol: { ...formData.autoCapture.lol, kill }, cs2: { ...formData.autoCapture.cs2, kill } } })} />Öldürme</label>

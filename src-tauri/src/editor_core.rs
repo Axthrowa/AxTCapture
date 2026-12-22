@@ -925,6 +925,15 @@ pub fn best_h264_encoder() -> &'static str {
     })
 }
 
+/// Bu bilgisayarda çalışan H.264 kodlayıcısının `-c:v` dahil argümanları; `cq` düşük = iyi kalite.
+pub fn h264_args(cq: u32) -> Vec<String> {
+    match best_h264_encoder() {
+        enc @ ("libx264" | "h264_mf") => crate::ffmpeg::cpu_args(enc, cq, "veryfast"),
+        "h264_nvenc" => ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", &cq.to_string(), "-b:v", "0"].map(String::from).to_vec(),
+        other => ["-c:v", other, "-b:v", "20M"].map(String::from).to_vec(),
+    }
+}
+
 /// JPEG kare akışını kodlayan ffmpeg süreci (WebCodecs yoksa).
 pub fn spawn_jpeg_encoder(fps: u32, quality: &str, output: &Path) -> Result<std::process::Child, String> {
     let enc = best_h264_encoder();

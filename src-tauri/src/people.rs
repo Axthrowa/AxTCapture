@@ -180,7 +180,7 @@ fn reg_value(key: &str, value: &str) -> Option<String> {
     Some(parts.collect::<Vec<_>>().join(" "))
 }
 
-fn steam_root() -> Option<PathBuf> {
+pub(crate) fn steam_root() -> Option<PathBuf> {
     let path = reg_value(r"HKCU\Software\Valve\Steam", "SteamPath")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)\Steam"));

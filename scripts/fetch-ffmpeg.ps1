@@ -5,9 +5,10 @@
 #
 # Paketlemede kullanım: npx tauri build --config src-tauri\tauri.ffmpeg.json
 # Sürümü yükseltmek için aşağıdaki üç değeri birlikte değiştir (gh release view <etiket> -R FFmpeg-Builds/FFmpeg-Builds).
-$Name = "ffmpeg-n8.1.4-4-g49be4137df-win64-lgpl-shared-8.1"
-$Url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/$Name.zip"
-$Sha256 = "ad928fad6b559d505922dadb4e28f827b9972ae8db5c2cdb2cff10e78e4c2027"
+# Yalnızca ay sonu derlemesi seç: günlük derlemeler iki hafta sonra silinir ve adres 404 verir.
+$Name = "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1"
+$Url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$Name.zip"
+$Sha256 = "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e"
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
