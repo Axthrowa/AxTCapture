@@ -3,6 +3,7 @@
 
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct SessionState {
     pub(super) start: (u32, u32),
     pub(super) started: Instant,
@@ -77,6 +78,14 @@ pub(super) struct ClosingSession {
     pub(super) state: SessionState,
     pub(super) end: Option<(u32, u32)>,
     pub(super) marked_at: Instant,
+    /// Oturum dosyasını yazan iş. Bitene dek oturum kapanıyor sayılır, segmentleri silinmez.
+    pub(super) job: Option<thread::JoinHandle<()>>,
+}
+
+impl ClosingSession {
+    fn new(state: SessionState) -> Self {
+        ClosingSession { state, end: None, marked_at: Instant::now(), job: None }
+    }
 }
 
 pub(super) fn desktop_target() -> WindowInfo {
@@ -165,6 +174,7 @@ pub(super) fn capture_worker(
     let mut pending: Vec<PendingSave> = Vec::new();
     let mut session: Option<SessionState> = None;
     let mut closing: Option<ClosingSession> = None;
+    let mut start_requested = false;
     let mut restart_requested = false;
     let mut last_target_check = Instant::now();
     let mut game = String::from("Masaüstü");
@@ -228,36 +238,11 @@ pub(super) fn capture_worker(
                         write_session_marker(&dir, state, &game);
                     }
                 }
-                Ok(Cmd::SessionStart) => {
-                    if disk_full {
-                        with_live(&live, |s| s.message = DISK_FULL.into());
-                    } else if session.is_none() && closing.is_none() {
-                        let segs = capture::list_segments(&dir);
-                        let start = match pipeline.as_ref() {
-                            Some(p) => segs
-                                .iter()
-                                .filter(|s| s.generation == p.generation)
-                                .last()
-                                .map(Segment::key)
-                                .unwrap_or((p.generation, 0)),
-                            None => (generation + 1, 0),
-                        };
-                        session = Some(SessionState { start, started: Instant::now(), bookmarks: Vec::new() });
-                        if let Some(state) = session.as_ref() {
-                            write_session_marker(&dir, state, &game);
-                        }
-                        let name = game.clone();
-                        with_live(&live, |s| {
-                            s.mode = "session".into();
-                            s.session_seconds = 0;
-                            s.bookmarks.clear();
-                            s.message = format!("{name} oturumu kaydediliyor.");
-                        });
-                    }
-                }
+                Ok(Cmd::SessionStart) => start_requested = true,
                 Ok(Cmd::SessionStop) => {
+                    start_requested = false;
                     if let Some(state) = session.take() {
-                        closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                        closing = Some(ClosingSession::new(state));
                         with_live(&live, |s| {
                             s.mode = "replay".into();
                             s.message = "Oturum dosyası hazırlanıyor…".into();
@@ -265,6 +250,36 @@ pub(super) fn capture_worker(
                     }
                 }
                 Ok(Cmd::Restart) => restart_requested = true,
+            }
+        }
+
+        // Önceki oturumun dosyası hâlâ yazılıyorsa istek o bitene kadar bekler.
+        if start_requested && closing.is_none() {
+            start_requested = false;
+            if disk_full {
+                with_live(&live, |s| s.message = DISK_FULL.into());
+            } else if session.is_none() {
+                let segs = capture::list_segments(&dir);
+                let start = match pipeline.as_ref() {
+                    Some(p) => segs
+                        .iter()
+                        .filter(|s| s.generation == p.generation)
+                        .last()
+                        .map(Segment::key)
+                        .unwrap_or((p.generation, 0)),
+                    None => (generation + 1, 0),
+                };
+                session = Some(SessionState { start, started: Instant::now(), bookmarks: Vec::new() });
+                if let Some(state) = session.as_ref() {
+                    write_session_marker(&dir, state, &game);
+                }
+                let name = game.clone();
+                with_live(&live, |s| {
+                    s.mode = "session".into();
+                    s.session_seconds = 0;
+                    s.bookmarks.clear();
+                    s.message = format!("{name} oturumu kaydediliyor.");
+                });
             }
         }
 
@@ -292,7 +307,7 @@ pub(super) fn capture_worker(
         }
         if disk_full {
             if let Some(state) = session.take() {
-                closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                closing = Some(ClosingSession::new(state));
                 auto_session = false;
                 with_live(&live, |s| {
                     s.mode = "replay".into();
@@ -376,7 +391,7 @@ pub(super) fn capture_worker(
                 });
                 if auto_session {
                     if let Some(state) = session.take() {
-                        closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                        closing = Some(ClosingSession::new(state));
                     }
                     auto_session = false;
                 }
@@ -408,7 +423,7 @@ pub(super) fn capture_worker(
                         });
                     } else if !wants_session && auto_session {
                         if let Some(state) = session.take() {
-                            closing = Some(ClosingSession { state, end: None, marked_at: Instant::now() });
+                            closing = Some(ClosingSession::new(state));
                         }
                         auto_session = false;
                     }
@@ -639,19 +654,24 @@ pub(super) fn capture_worker(
             let _ = item.request.reply.send(result);
         }
 
-        let mut finished: Option<ClosingSession> = None;
-        if let Some(close) = closing.as_mut() {
+        // Uzun oturumun yazılması dakikalar sürebilir; bu sırada klip alınabilsin diye ayrı iş parçacığında.
+        let mut saved = false;
+        if let Some(close) = closing.as_mut().filter(|c| c.job.is_none()) {
             if close.end.is_none() {
                 close.end = live_key.or_else(|| segs.last().map(Segment::key));
                 close.marked_at = Instant::now();
             }
             let ready = close.end.map_or(true, closed) || close.marked_at.elapsed() > Duration::from_secs(8);
             if ready {
-                finished = closing.take();
+                let (segs, state, end, game, root) = (segs.clone(), close.state.clone(), close.end, game.clone(), root.clone());
+                let (settings, clips, live) = (Arc::clone(&settings), Arc::clone(&clips), Arc::clone(&live));
+                close.job = Some(thread::spawn(move || finish_session(&segs, state, end, &game, &settings, &clips, &live, &root)));
             }
+        } else if let Some(close) = closing.as_ref() {
+            saved = close.job.as_ref().is_some_and(|job| job.is_finished());
         }
-        if let Some(close) = finished {
-            finish_session(&segs, close.state, close.end, &game, &settings, &clips, &live, &root);
+        if saved {
+            closing = None;
             remove_session_marker(&dir);
         }
 
@@ -712,7 +732,10 @@ pub(super) fn capture_worker(
         let _ = item.request.reply.send(result);
     }
     if let Some(close) = closing.take() {
-        finish_session(&segs, close.state, close.end, &game, &settings, &clips, &live, &root);
+        match close.job {
+            Some(job) => drop(job.join()),
+            None => finish_session(&segs, close.state, close.end, &game, &settings, &clips, &live, &root),
+        }
     }
     if let Some(state) = session.take() {
         finish_session(&segs, state, None, &game, &settings, &clips, &live, &root);
@@ -734,10 +757,10 @@ pub(super) fn capture_worker(
 const DISK_RESERVE: u64 = 1024 * 1024 * 1024;
 const DISK_FULL: &str = "Disk dolmak üzere: kayıt durdu. Yer açınca kendiliğinden devam eder.";
 
-/// Tampon ya da klip diski dolmak üzere mi? Süren oturum kapanırken segmentlerin yanında ara dosya ve
-/// son dosya da yazılır; oturum, bu yer hâlâ varken durmalı. Ölçülemeyen disk kaydı durdurmaz.
+/// Tampon ya da klip diski dolmak üzere mi? Süren oturum kapanırken segmentlerin yanına
+/// oturum dosyası da yazılır; oturum, bu yer hâlâ varken durmalı. Ölçülemeyen disk kaydı durdurmaz.
 pub(super) fn disk_low(buffer_free: Option<u64>, clips_free: Option<u64>, session_bytes: u64) -> bool {
-    buffer_free.is_some_and(|free| free < DISK_RESERVE) || clips_free.is_some_and(|free| free < DISK_RESERVE + 2 * session_bytes)
+    buffer_free.is_some_and(|free| free < DISK_RESERVE) || clips_free.is_some_and(|free| free < DISK_RESERVE + session_bytes)
 }
 
 #[cfg(test)]
@@ -762,9 +785,9 @@ mod tests {
         const GB: u64 = 1024 * 1024 * 1024;
         assert!(!disk_low(Some(50 * GB), Some(50 * GB), 10 * GB));
         assert!(disk_low(Some(GB / 2), Some(50 * GB), 0), "tampon diski dolu");
-        // Oturum dosyası yazılırken segmentler ve ara dosya da diskte durur: iki kat yer gerekir.
-        assert!(disk_low(Some(50 * GB), Some(20 * GB), 10 * GB));
-        assert!(!disk_low(Some(50 * GB), Some(22 * GB), 10 * GB));
+        // Oturum dosyası tek geçişte yazılır: segmentler kadar yer yeter.
+        assert!(disk_low(Some(50 * GB), Some(10 * GB), 10 * GB));
+        assert!(!disk_low(Some(50 * GB), Some(12 * GB), 10 * GB));
         // Ölçülemeyen disk (ağ yolu) kaydı durdurmaz.
         assert!(!disk_low(None, None, 10 * GB));
     }
