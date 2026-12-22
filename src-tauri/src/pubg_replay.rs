@@ -202,6 +202,11 @@ fn classify_combat(rows: &[Combat]) -> Vec<ReplayEvent> {
     out
 }
 
+/// Replay olayının katalogdaki kimliği (`auto_events`).
+pub fn event_id(kind: &str) -> &str {
+    if kind == "win" { "chicken_dinner" } else { kind }
+}
+
 fn rank(kind: &str) -> u8 {
     match kind {
         "win" => 6,
@@ -264,6 +269,19 @@ mod tests {
 
     fn at(s: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_000 + s)
+    }
+
+    #[test]
+    fn win_follows_the_chicken_dinner_switch() {
+        const GAME: &str = "PUBG: BATTLEGROUNDS";
+        let mut settings = crate::models::UserSettings::default();
+        settings.game_profiles = vec![crate::models::GameProfile { game: GAME.into(), events: vec!["chicken_dinner".into()], ..Default::default() }];
+        let on = |kind: &str| settings.event_enabled_sub(GAME, kind, event_id(kind));
+        assert!(on("win"));
+        assert!(!on("kill"));
+        for kind in ["win", "kill", "death", "down", "knock", "assist"] {
+            assert!(crate::auto_events::known(GAME, event_id(kind)), "{kind} katalogda yok");
+        }
     }
 
     #[test]

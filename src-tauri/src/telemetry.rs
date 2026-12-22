@@ -163,13 +163,9 @@ fn serve_gsi(port: u16, on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync
             continue;
         };
         if path.contains("/gsi/dota") {
-            if let Some(event) = dota.push(&payload) {
-                on_event(event);
-            }
+            dota.push(&payload).into_iter().for_each(|event| on_event(event));
         } else {
-            if let Some(event) = cs2.push(&payload) {
-                on_event(event);
-            }
+            cs2.push(&payload).into_iter().for_each(|event| on_event(event));
         }
     }
 }
@@ -267,15 +263,16 @@ struct Cs2Track {
     r_assist: bool,
     r_died: bool,
     r_closed: bool,
-    /// Aynı pakette kill ile gelen asist bir sonraki boş karede bildirilir.
-    held_assist: bool,
+    /// Bildirilen son ölüm sayısı: can 0, sayaç ve kamera değişimi aynı ölümü iki kez saydırmasın.
+    deaths_told: u32,
     /// Maç sonu olayı gönderildi (skor ekranı bir kez kliplenir).
     ended: bool,
 }
 
 impl Cs2Track {
-    fn push(&mut self, payload: &Value) -> Option<GameEvent> {
-        let player = payload.get("player")?;
+    /// Bir GSI yükündeki tüm olaylar; olay yoksa tek kalp atışı.
+    fn push(&mut self, payload: &Value) -> Vec<GameEvent> {
+        let Some(player) = payload.get("player") else { return Vec::new() };
         let map = payload
             .pointer("/map/name")
             .and_then(|v| v.as_str())
@@ -286,13 +283,16 @@ impl Cs2Track {
         if map.is_empty() {
             let event = self.board("heartbeat", "", "", false);
             *self = Cs2Track::default();
-            return Some(event);
+            return vec![event];
         }
         // Yeni maç (harita değişti ya da round sayacı geri gitti): eski sayılar karışmasın.
         if self.seen && (map != self.map || round + 1 < self.round) {
             *self = Cs2Track::default();
         }
         let map_phase = payload.pointer("/map/phase").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let place = crate::people::pretty_map(&map);
+        let place = if place.is_empty() { "CS2".to_string() } else { place };
+        let mut out = Vec::new();
         // Ölüyken GSI `player` alanına izlenen oyuncuyu koyar; onun kill/asistleri bizim değil.
         let me = payload.pointer("/provider/steamid").and_then(|v| v.as_str()).unwrap_or("");
         let id = player.get("steamid").and_then(|v| v.as_str()).unwrap_or("");
@@ -301,11 +301,20 @@ impl Cs2Track {
             if !self.r_closed && self.round_phase == "live" {
                 self.r_died = true;
             }
-            self.round_tick(payload, &map_phase);
-            if let Some(event) = self.match_end(&map_phase, &map) {
-                return Some(event);
+            // Can 0 karesi gelmeden kamera başkasına geçti: yine öldük.
+            let fighting = matches!(payload.pointer("/round/phase").and_then(|v| v.as_str()), Some("live" | "over"));
+            if self.seen && self.health > 0 && fighting {
+                self.health = 0;
+                self.deaths += 1;
+                self.deaths_told = self.deaths;
+                out.push(self.moment("death", "death", &format!("Ölüm - {place}"), &format!("{map} · raunt {round}"), 16));
             }
-            return Some(self.board("heartbeat", "", "", map_phase != "gameover"));
+            self.round_tick(payload, &map_phase);
+            out.extend(self.match_end(&map_phase, &map));
+            if out.is_empty() {
+                out.push(self.board("heartbeat", "", "", map_phase != "gameover"));
+            }
+            return out;
         }
         let state = player.get("state").cloned().unwrap_or(Value::Null);
         let stats = player.get("match_stats").cloned().unwrap_or(Value::Null);
@@ -329,12 +338,11 @@ impl Cs2Track {
         self.stats.score = num(stats.get("score"));
         let weapon = active_weapon(player);
         observe_cs2(payload, player, &map);
-        let place = crate::people::pretty_map(&map);
-        let place = if place.is_empty() { "CS2".to_string() } else { place };
         if !self.seen {
+            self.deaths_told = deaths;
             self.remember(kills, deaths, assists, round_kills, round_hs, health, round, &phase, &map);
             self.round_tick(payload, &map_phase);
-            return Some(self.board("heartbeat", "", "", map_phase != "gameover"));
+            return vec![self.board("heartbeat", "", "", map_phase != "gameover")];
         }
         if !self.r_closed && map_phase != "warmup" {
             self.r_kills = self.r_kills.max(round_kills);
@@ -349,38 +357,35 @@ impl Cs2Track {
             self.ace_sent = false;
             self.clutch_sent = false;
         }
-        let mut picked: Option<(&str, String, String, u32)> = None;
-        // Ayrıntılı olay kimliği (Medal: 2K/3K/4K, Headshot, bıçak)
-        let mut sub = "";
+        // (tür, ayrıntılı kimlik, başlık, açıklama, süre)
+        let mut picked: Vec<(&str, &str, String, String, u32)> = Vec::new();
         if round_kills >= 5 && !self.ace_sent && round_kills > self.round_kills {
             self.ace_sent = true;
-            picked = Some(("ace", format!("ACE - {place}"), format!("{map} · raunt {round}"), 30));
+            picked.push(("ace", "ace", format!("ACE - {place}"), format!("{map} · raunt {round}"), 30));
         } else if kills > self.kills || round_kills > self.round_kills {
             let knife = weapon.contains("knife") || weapon.contains("bayonet");
-            let title = if round_kills >= 2 {
-                sub = match round_kills { 2 => "2k", 3 => "3k", _ => "4k" };
-                format!("{round_kills}K - {place}")
+            // Ayrıntılı olay kimliği (Medal: 2K/3K/4K, Headshot, bıçak)
+            let (sub, title) = if round_kills >= 2 {
+                (match round_kills { 2 => "2k", 3 => "3k", _ => "4k" }, format!("{round_kills}K - {place}"))
             } else if round_hs > self.round_hs {
-                sub = "headshot";
-                format!("Headshot - {place}")
+                ("headshot", format!("Headshot - {place}"))
             } else if knife {
-                sub = "knife";
-                format!("Bıçak - {place}")
+                ("knife", format!("Bıçak - {place}"))
             } else {
-                sub = "kill";
-                format!("Kill - {place}")
+                ("kill", format!("Kill - {place}"))
             };
-            picked = Some(("kill", title, format!("{weapon} · {map} · raunt {round}"), 20));
-        } else if assists > self.assists {
-            picked = Some(("assist", format!("Asist - {place}"), format!("{map} · raunt {round}"), 16));
-        } else if health == 0 && self.health > 0 {
-            picked = Some(("death", format!("Ölüm - {place}"), format!("{map} · raunt {round}"), 16));
+            picked.push(("kill", sub, title, format!("{weapon} · {map} · raunt {round}"), 20));
         }
-        if picked.is_none() && self.held_assist {
-            self.held_assist = false;
-            picked = Some(("assist", format!("Asist - {place}"), format!("{map} · raunt {round}"), 16));
-        } else if self.seen && assists > self.assists && !matches!(picked, Some(("assist", _, _, _))) {
-            self.held_assist = true;
+        if assists > self.assists {
+            picked.push(("assist", "assist", format!("Asist - {place}"), format!("{map} · raunt {round}"), 16));
+        }
+        let counted = deaths > self.deaths_told;
+        if counted || (health == 0 && self.health > 0) {
+            // Sayaç cana göre geç gelebilir; geldiğinde ikinci ölüm sayılmaz.
+            self.deaths_told = if counted { deaths } else { deaths + 1 };
+            picked.push(("death", "death", format!("Ölüm - {place}"), format!("{map} · raunt {round}"), 16));
+        } else if health > 0 {
+            self.deaths_told = deaths;
         }
         if let (Some(allies), Some(enemies)) = (alive(payload, team, true), alive(payload, team, false)) {
             if phase == "live" && health > 0 && allies <= 1 && enemies >= 1 {
@@ -393,7 +398,7 @@ impl Cs2Track {
             .unwrap_or("");
         if phase == "over" && self.phase != "over" && self.in_clutch && !self.clutch_sent && health > 0 && win == team {
             self.clutch_sent = true;
-            picked = Some(("clutch", format!("Clutch - {place}"), format!("{map} · raunt {round}"), 25));
+            picked.push(("clutch", "clutch", format!("Clutch - {place}"), format!("{map} · raunt {round}"), 25));
         }
         if round_hs > self.round_hs {
             self.total_hs += round_hs - self.round_hs;
@@ -402,18 +407,19 @@ impl Cs2Track {
         }
         self.remember(kills, deaths, assists, round_kills, round_hs, health, round, &phase, &map);
         self.round_tick(payload, &map_phase);
-        if picked.is_none() {
-            if let Some(event) = self.match_end(&map_phase, &map) {
-                return Some(event);
-            }
+        out.extend(picked.iter().map(|(kind, sub, title, detail, seconds)| self.moment(kind, sub, title, detail, *seconds)));
+        out.extend(self.match_end(&map_phase, &map));
+        if out.is_empty() {
+            out.push(self.board("heartbeat", "", "", map_phase != "gameover"));
         }
-        if let Some((kind, title, detail, seconds)) = picked {
-            let mut event = self.board(kind, &title, &detail, true);
-            event.seconds = seconds;
-            event.subkind = if kind == "kill" { sub.to_string() } else { kind.to_string() };
-            return Some(event);
-        }
-        Some(self.board("heartbeat", "", "", map_phase != "gameover"))
+        out
+    }
+
+    fn moment(&self, kind: &str, sub: &str, title: &str, detail: &str, seconds: u32) -> GameEvent {
+        let mut event = self.board(kind, title, detail, true);
+        event.seconds = seconds;
+        event.subkind = sub.into();
+        event
     }
 
     /// Maç bitti (skor ekranı): bir kez "matchend" olayı. Klip son raundu ve skor ekranını kapsar;
@@ -562,14 +568,13 @@ struct DotaTrack {
     deaths: u32,
     assists: u32,
     seen: bool,
-    /// Kill ile aynı pakette artan asist, bir sonraki boş karede bildirilir.
-    held_assist: bool,
     map: String,
 }
 
 impl DotaTrack {
-    fn push(&mut self, payload: &Value) -> Option<GameEvent> {
-        let player = payload.get("player")?;
+    /// Bir GSI yükündeki tüm olaylar; olay yoksa tek kalp atışı.
+    fn push(&mut self, payload: &Value) -> Vec<GameEvent> {
+        let Some(player) = payload.get("player") else { return Vec::new() };
         let kills = num(player.get("kills"));
         let deaths = num(player.get("deaths"));
         let assists = num(player.get("assists"));
@@ -582,42 +587,29 @@ impl DotaTrack {
             .is_some_and(|items| items.values().any(|i| i.get("name").and_then(|n| n.as_str()) == Some("item_aegis")));
         let aegis_now = self.seen && has_aegis && !self.aegis;
         self.aegis = has_aegis;
-        let mut kind = if !self.seen {
-            "heartbeat"
-        } else if aegis_now {
-            "objective"
-        } else if kills > self.kills {
-            "kill"
-        } else if deaths > self.deaths {
-            "death"
-        } else if assists > self.assists {
-            "assist"
-        } else {
-            "heartbeat"
-        };
-        if kind == "heartbeat" && self.held_assist {
-            kind = "assist";
-            self.held_assist = false;
-        } else if self.seen && assists > self.assists && kind != "assist" {
-            self.held_assist = true;
-        }
+        let happened = [
+            ("objective", "Aegis alındı - Dota 2", 18, aegis_now),
+            ("kill", "Dota 2 öldürme", 18, kills > self.kills),
+            ("death", "Dota 2 ölüm", 16, deaths > self.deaths),
+            ("assist", "Dota 2 asist", 16, assists > self.assists),
+        ];
+        let known = std::mem::replace(&mut self.seen, true);
         self.kills = kills;
         self.deaths = deaths;
         self.assists = assists;
         self.map = map;
-        self.seen = true;
-        let (title, seconds) = match kind {
-            "kill" => ("Dota 2 öldürme", 18),
-            "death" => ("Dota 2 ölüm", 16),
-            "assist" => ("Dota 2 asist", 16),
-            "objective" => ("Aegis alındı - Dota 2", 18),
-            _ => ("", 0),
-        };
-        let mut event = self.event(kind, title, &self.map.clone(), seconds, in_match || kind != "heartbeat");
-        if kind == "objective" {
+        let mut out: Vec<GameEvent> = happened
+            .into_iter()
+            .filter(|(.., now)| known && *now)
+            .map(|(kind, title, seconds, _)| self.event(kind, title, &self.map, seconds, true))
+            .collect();
+        for event in out.iter_mut().filter(|e| e.kind == "objective") {
             event.subkind = "aegis_picked".into();
         }
-        Some(event)
+        if out.is_empty() {
+            out.push(self.event("heartbeat", "", &self.map, 0, in_match));
+        }
+        out
     }
 
     fn event(&self, kind: &str, title: &str, detail: &str, seconds: u32, in_match: bool) -> GameEvent {
@@ -648,17 +640,11 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
     let Ok(client) = client else {
         return;
     };
-    let mut seen = std::collections::HashSet::<u64>::new();
-    let mut active = false;
-    let mut name = String::new();
-    let mut team = String::new();
-    let mut kills = 0u32;
-    let mut deaths = 0u32;
-    let mut assists = 0u32;
+    let mut lol = LolTrack::default();
     loop {
         thread::sleep(Duration::from_millis(700));
         // LoL açık değilken yerel API'ye bağlanmayı deneme (başka oyun oynanırken boşa iş).
-        if !active && !crate::games::is_open("League of Legends") {
+        if !lol.active && !crate::games::is_open("League of Legends") {
             thread::sleep(Duration::from_secs(3));
             continue;
         }
@@ -666,47 +652,66 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
             .get("https://127.0.0.1:2999/liveclientdata/allgamedata")
             .send();
         let Ok(response) = response else {
-            if active {
-                active = false;
-                seen.clear();
-                on_event(GameEvent { subkind: String::new(),
-                    game: "League of Legends".into(),
-                    map: String::new(),
-                    kind: "heartbeat".into(),
-                    title: String::new(),
-                    detail: String::new(),
-                    seconds: 0,
-                    kills,
-                    deaths,
-                    assists,
-                    headshots: 0,
-                    in_match: false,
-                    source: "lol-live".into(),
-                    hwnd: 0,
-                    stats: None,
-                });
+            if let Some(event) = lol.miss() {
+                on_event(event);
             }
             continue;
         };
         let Ok(data) = response.json::<Value>() else {
             continue;
         };
-        if !active {
-            active = true;
-            name = data
+        lol.push(&data).into_iter().for_each(|event| on_event(event));
+    }
+}
+
+/// Art arda bu kadar yanıtsız istekten sonra maç kapanmış sayılır (yaklaşık 5 sn).
+const LOL_MISSES: u32 = 5;
+
+#[derive(Default)]
+struct LolTrack {
+    active: bool,
+    misses: u32,
+    seen: std::collections::HashSet<u64>,
+    name: String,
+    team: String,
+    kills: u32,
+    deaths: u32,
+    assists: u32,
+}
+
+impl LolTrack {
+    /// Yerel API yanıt vermedi. Oyun takılınca tek istek düşebilir; maç hemen kapatılmaz.
+    fn miss(&mut self) -> Option<GameEvent> {
+        self.misses += 1;
+        if !self.active || self.misses < LOL_MISSES {
+            return None;
+        }
+        self.active = false;
+        self.seen.clear();
+        Some(lol_event("heartbeat", "", 0, self.kills, self.deaths, self.assists, false))
+    }
+
+    fn push(&mut self, data: &Value) -> Vec<GameEvent> {
+        self.misses = 0;
+        // API her yanıtta maçın bütün olaylarını yollar; bağlandığımız andan öncekiler geçmiştir.
+        let history = !self.active;
+        if history {
+            self.active = true;
+            self.name = data
                 .pointer("/activePlayer/riotIdGameName")
                 .or_else(|| data.pointer("/activePlayer/summonerName"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            team = player_team(&data, &name);
+            self.team = player_team(data, &self.name);
         }
+        let name = self.name.clone();
         {
             const GAME: &str = "League of Legends";
             let mode = data.pointer("/gameData/gameMode").and_then(|v| v.as_str()).unwrap_or("");
             let map = data.pointer("/gameData/mapName").and_then(|v| v.as_str()).unwrap_or("");
             crate::people::begin_match(GAME, map, mode);
-            crate::people::set_me(GAME, &name, &team);
+            crate::people::set_me(GAME, &name, &self.team);
             for player in data.get("allPlayers").and_then(|v| v.as_array()).into_iter().flatten() {
                 let riot = player.get("riotIdGameName").and_then(|v| v.as_str()).unwrap_or("");
                 let summoner = player.get("summonerName").and_then(|v| v.as_str()).unwrap_or("");
@@ -722,15 +727,15 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
             .and_then(|v| v.as_array())
             .and_then(|players| players.iter().find(|p| same_player(p, &name)))
         {
-            kills = num(scores.get("scores").and_then(|s| s.get("kills")));
-            deaths = num(scores.get("scores").and_then(|s| s.get("deaths")));
-            assists = num(scores.get("scores").and_then(|s| s.get("assists")));
+            self.kills = num(scores.get("scores").and_then(|s| s.get("kills")));
+            self.deaths = num(scores.get("scores").and_then(|s| s.get("deaths")));
+            self.assists = num(scores.get("scores").and_then(|s| s.get("assists")));
         }
         let events = data.pointer("/events/Events").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let mut emitted = false;
+        let mut out = Vec::new();
         for ev in events {
             let id = ev.get("EventID").and_then(|v| v.as_u64()).unwrap_or(0);
-            if !seen.insert(id) {
+            if !self.seen.insert(id) || history {
                 continue;
             }
             let event_name = ev.get("EventName").and_then(|v| v.as_str()).unwrap_or("");
@@ -759,7 +764,7 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 Some((kind, sub, label.to_string(), 28))
             } else if event_name == "Ace" {
                 let acing = ev.get("AcingTeam").and_then(|v| v.as_str()).unwrap_or("");
-                if !team.is_empty() && acing == team {
+                if !self.team.is_empty() && acing == self.team {
                     Some(("ace", "ace", "LoL ace".into(), 24))
                 } else {
                     None
@@ -791,15 +796,15 @@ fn poll_lol(on_event: std::sync::Arc<dyn Fn(GameEvent) + Send + Sync>) {
                 None
             };
             if let Some((kind, sub, title, seconds)) = built {
-                let mut event = lol_event(kind, &title, seconds, kills, deaths, assists, true);
+                let mut event = lol_event(kind, &title, seconds, self.kills, self.deaths, self.assists, true);
                 event.subkind = sub.to_string();
-                on_event(event);
-                emitted = true;
+                out.push(event);
             }
         }
-        if !emitted {
-            on_event(lol_event("heartbeat", "", 0, kills, deaths, assists, true));
+        if out.is_empty() {
+            out.push(lol_event("heartbeat", "", 0, self.kills, self.deaths, self.assists, true));
         }
+        out
     }
 }
 
@@ -988,13 +993,97 @@ mod tests {
     fn cs2_ignores_spectated_player_kills() {
         let mut track = Cs2Track::default();
         track.push(&cs2("me", 0, 0));
-        let spectated = track.push(&cs2("mate", 4, 2)).unwrap();
-        assert_eq!(spectated.kind, "heartbeat");
-        assert_eq!((spectated.kills, spectated.assists), (0, 0));
-        assert_eq!(track.push(&cs2("me", 1, 0)).unwrap().kind, "kill");
-        assert_eq!(track.push(&cs2("me", 1, 1)).unwrap().kind, "assist");
-        assert_eq!(track.push(&cs2("me", 2, 2)).unwrap().kind, "kill");
-        assert_eq!(track.push(&cs2("me", 2, 2)).unwrap().kind, "assist");
+        // Canlı rauntta kamera takım arkadaşına geçti: öldük. Onun sayıları bizim değil.
+        let spectated = track.push(&cs2("mate", 4, 2));
+        assert_eq!(kinds(&spectated), ["death"]);
+        assert_eq!((spectated[0].kills, spectated[0].assists), (0, 0));
+        assert_eq!(kinds(&track.push(&cs2("mate", 5, 3))), ["heartbeat"]);
+        assert_eq!(kinds(&track.push(&cs2("me", 1, 0))), ["kill"]);
+        assert_eq!(kinds(&track.push(&cs2("me", 1, 1))), ["assist"]);
+        assert_eq!(kinds(&track.push(&cs2("me", 2, 2))), ["kill", "assist"]);
+        assert_eq!(kinds(&track.push(&cs2("me", 2, 2))), ["heartbeat"]);
+    }
+
+    fn kinds(events: &[GameEvent]) -> Vec<&str> {
+        events.iter().map(|e| e.kind.as_str()).collect()
+    }
+
+    /// Canlı rauntta kendi karemiz: (öldürme, ölüm, asist, raunt öldürmesi, can).
+    fn own(kills: u32, deaths: u32, assists: u32, round_kills: u32, health: u32) -> Value {
+        frame("me", "live", "live", 0, 0, (kills, deaths, assists, round_kills, health, 0))
+    }
+
+    #[test]
+    fn cs2_reports_everything_in_one_payload() {
+        let mut t = Cs2Track::default();
+        t.push(&own(0, 0, 0, 0, 100));
+        // Takas: öldürme, asist ve ölüm aynı GSI yükünde.
+        assert_eq!(kinds(&t.push(&own(1, 1, 1, 1, 0))), ["kill", "assist", "death"]);
+        assert_eq!(kinds(&t.push(&own(1, 1, 1, 1, 0))), ["heartbeat"]);
+    }
+
+    #[test]
+    fn cs2_death_is_reported_once_however_it_arrives() {
+        // Can 0 karesi kaçtı (hemen doğma): yalnızca sayaç arttı.
+        let mut t = Cs2Track::default();
+        t.push(&own(0, 0, 0, 0, 100));
+        assert_eq!(kinds(&t.push(&own(0, 1, 0, 0, 100))), ["death"]);
+        assert_eq!(kinds(&t.push(&own(0, 1, 0, 0, 100))), ["heartbeat"]);
+        // Sayaç bir kare geç geldi: ikinci ölüm değil.
+        assert_eq!(kinds(&t.push(&own(0, 1, 0, 0, 0))), ["death"]);
+        assert_eq!(kinds(&t.push(&own(0, 2, 0, 0, 0))), ["heartbeat"]);
+        // GSI can 0 karesi yollamadan izlenen oyuncuya geçti; sayaç sonraki rauntta görünüyor.
+        t.push(&own(0, 2, 0, 0, 100));
+        assert_eq!(kinds(&t.push(&frame("mate", "live", "live", 0, 0, (5, 0, 0, 1, 100, 0)))), ["death"]);
+        assert_eq!(kinds(&t.push(&frame("me", "live", "freezetime", 0, 1, (0, 3, 0, 0, 100, 0)))), ["heartbeat"]);
+        // Raunt başı hazırlığında başkasını görmek ölüm değildir.
+        assert_eq!(kinds(&t.push(&frame("mate", "live", "freezetime", 0, 1, (5, 0, 0, 0, 100, 0)))), ["heartbeat"]);
+    }
+
+    #[test]
+    fn dota_reports_everything_in_one_payload() {
+        let frame = |kills: u32, deaths: u32, assists: u32| {
+            json!({ "map": { "name": "start", "game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS" },
+                    "player": { "kills": kills, "deaths": deaths, "assists": assists } })
+        };
+        let mut t = DotaTrack::default();
+        assert_eq!(kinds(&t.push(&frame(3, 1, 4))), ["heartbeat"], "maç ortasında bağlanınca eski sayılar olay değildir");
+        assert_eq!(kinds(&t.push(&frame(4, 2, 5))), ["kill", "death", "assist"]);
+        assert_eq!(kinds(&t.push(&frame(4, 2, 5))), ["heartbeat"]);
+        assert_eq!(kinds(&t.push(&frame(4, 3, 5))), ["death"]);
+    }
+
+    /// LoL yerel API yanıtı: olaylar (kimlik, öldüren, ölen, asist yapan) maç başından beri birikir.
+    fn lol(events: &[(u64, &str, &str, &str)]) -> Value {
+        let events: Vec<Value> = events
+            .iter()
+            .map(|(id, killer, victim, assister)| json!({ "EventID": id, "EventName": "ChampionKill", "KillerName": killer, "VictimName": victim, "Assisters": [assister] }))
+            .collect();
+        json!({
+            "activePlayer": { "riotIdGameName": "ben" },
+            "allPlayers": [{ "riotIdGameName": "ben", "team": "ORDER", "scores": { "kills": 1, "deaths": 1, "assists": 1 } }],
+            "events": { "Events": events }
+        })
+    }
+
+    #[test]
+    fn lol_does_not_replay_old_events() {
+        let mut t = LolTrack::default();
+        let mut feed = vec![(1, "ben", "x", ""), (2, "y", "ben", "")];
+        assert_eq!(kinds(&t.push(&lol(&feed))), ["heartbeat"], "maç ortasında bağlanınca geçmiş kliplenmez");
+        feed.push((3, "ben", "z", ""));
+        feed.push((4, "dost", "z", "ben"));
+        feed.push((5, "z", "ben", ""));
+        assert_eq!(kinds(&t.push(&lol(&feed))), ["kill", "assist", "death"]);
+        // Tek yanıtsız istek maçı kapatmaz, o sırada olan öldürme kaybolmaz.
+        assert!(t.miss().is_none());
+        feed.push((6, "ben", "w", ""));
+        assert_eq!(kinds(&t.push(&lol(&feed))), ["kill"]);
+        // Oyun gerçekten kapandı: maç bir kez kapanır, geri dönülürse geçmiş yine kliplenmez.
+        let closed: Vec<GameEvent> = (0..10).filter_map(|_| t.miss()).collect();
+        assert_eq!(closed.len(), 1);
+        assert!(!closed[0].in_match);
+        assert_eq!(kinds(&t.push(&lol(&feed))), ["heartbeat"]);
     }
 
     /// Bir GSI karesi: kim izleniyor, round evresi, skor ve kendi sayılarımız.
@@ -1026,11 +1115,11 @@ mod tests {
         t.push(&frame("mate", "live", "live", 1, 0, (9, 0, 0, 3, 100, 300)));
         t.push(&frame("mate", "live", "over", 1, 1, (9, 0, 0, 3, 100, 300)));
         // Maç sonu: önce skor ekranı klibi (maç hâlâ açık), sonraki karede maç kapanır.
-        let scene = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).unwrap();
+        let scene = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).remove(0);
         assert_eq!(scene.kind, "matchend");
         assert!(scene.in_match);
         assert_eq!(scene.title, "Maç sonu · Berabere 1-1 · Mirage");
-        let end = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).unwrap();
+        let end = t.push(&frame("me", "gameover", "over", 1, 1, (2, 1, 0, 0, 100, 0))).remove(0);
         assert!(!end.in_match);
         assert_eq!(end.kind, "heartbeat", "maç sonu bir kez kliplenir");
         let stats = end.stats.unwrap();
@@ -1038,7 +1127,7 @@ mod tests {
         assert_eq!(stats.multi_kills, [0, 1, 0, 0, 0]);
         assert_eq!((stats.team_score, stats.enemy_score, stats.result.as_str()), (1, 1, "draw"));
         // Menüye dönüş: istatistikler sıfırlanmadan kapanış olayında gelir.
-        let menu = t.push(&json!({ "provider": { "steamid": "me" }, "player": { "steamid": "me" } })).unwrap();
+        let menu = t.push(&json!({ "provider": { "steamid": "me" }, "player": { "steamid": "me" } })).remove(0);
         assert!(!menu.in_match);
         assert_eq!((menu.kills, menu.deaths), (2, 1));
         assert_eq!(menu.stats.unwrap().rounds, 2);

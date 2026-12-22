@@ -77,7 +77,8 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
 
   const isEventOn = (g, e) => {
     const list = profileOf(g.game).events || [];
-    if (!list.length) return e.defaultOn;
+    // Öğretilen olay açık sayılır (models.rs: taught).
+    if (!list.length) return e.defaultOn || (opt.screenTriggers || []).some((t) => t.enabled !== false && t.event === e.id && t.game?.toLowerCase() === g.game.toLowerCase());
     return list.includes(e.id) || (list.includes(e.kind) && !g.events.some((x) => x.id === e.id));
   };
   const setEvent = (g, e, on) => {

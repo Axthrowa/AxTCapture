@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CircleDashed, FlaskConical, GraduationCap, Wrench, Download, Upload } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
+import { addTriggers } from './ScreenTriggers';
 
 const isPubg = (game) => /pubg|battlegrounds/i.test(game || '');
 
@@ -255,7 +256,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
               if (!file) return;
               try {
                 const added = await importPack(file);
-                setOpt({ screenTriggers: [...(opt.screenTriggers || []), ...added] });
+                setOpt(addTriggers(opt, added));
                 setPackNote(`${added.length} tetikleyici eklendi.`);
               } catch (err) {
                 setPackNote(String(err.message || err));
