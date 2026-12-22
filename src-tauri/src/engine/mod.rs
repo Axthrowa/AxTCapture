@@ -24,6 +24,7 @@ mod cleanup;
 mod trash;
 mod backup;
 mod relink;
+mod screen;
 mod library;
 mod matches;
 mod store;
@@ -84,7 +85,7 @@ enum Cmd {
     Stop,
     Save(SaveRequest),
     SaveRange(RangeRequest),
-    Bookmark { label: String, kind: String },
+    Bookmark { label: String, kind: String, at: SystemTime },
     SessionStart,
     SessionStop,
     Restart,
@@ -106,7 +107,7 @@ pub struct Engine {
     open_match: Mutex<Option<MatchRecord>>,
     last_clip: Mutex<HashMap<String, Instant>>,
     /// Oyunun kendisi çoklu öldürme bildirmiyorsa (ekran algılama) arka arkaya öldürme sayacı.
-    kill_streak: Mutex<HashMap<String, (Instant, u32)>>,
+    kill_streak: Mutex<HashMap<String, (SystemTime, u32)>>,
     /// Son otomatik olaylar (ayarlar ekranındaki "olay geldi mi?" göstergesi): (zaman, oyun, olay, kaynak, klip?)
     event_log: Mutex<Vec<(String, String, String, String, bool)>>,
     /// Otomatik klibin olay sonrası süresi sürerken gelen olaylar aynı klibe eklenir (Medal gibi).
@@ -380,27 +381,27 @@ impl Engine {
     }
 
     pub fn save_clip(&self, seconds: u32) -> Result<Clip, String> {
-        self.save_labeled(seconds, 0, String::new(), "manual".into(), String::new())
+        self.save_labeled(SystemTime::now(), seconds, 0, String::new(), "manual".into(), String::new())
     }
 
     /// Sesli komutla alınan klip: kütüphanede "Sesli komut" olarak ayrılır.
     pub fn save_voice_clip(&self, seconds: u32, heard: &str) -> Result<Clip, String> {
         let game = self.live.lock().unwrap_or_else(|e| e.into_inner()).game.clone();
         let title = if game.is_empty() { "Sesli komut".to_string() } else { format!("Sesli komut - {game}") };
-        self.save_labeled(seconds, 0, title, "voice".into(), heard.trim().to_string())
+        self.save_labeled(SystemTime::now(), seconds, 0, title, "voice".into(), heard.trim().to_string())
     }
 
     pub fn bookmark(&self, label: String) -> Result<(), String> {
-        self.bookmark_event(label, "bookmark".into())
+        self.bookmark_event(label, "bookmark".into(), SystemTime::now())
     }
 
     /// Oturum zaman çubuğuna olay türüyle işaret bırakır (ölüm, asist, yer imi).
-    pub fn bookmark_event(&self, label: String, kind: String) -> Result<(), String> {
+    fn bookmark_event(&self, label: String, kind: String, at: SystemTime) -> Result<(), String> {
         if self.live.lock().unwrap_or_else(|e| e.into_inner()).mode != "session" {
             return Err("Yer imi için oturum kaydı açık olmalı.".into());
         }
         let kind = if kind.is_empty() { "bookmark".into() } else { kind };
-        self.send(Cmd::Bookmark { label, kind })
+        self.send(Cmd::Bookmark { label, kind, at })
     }
 
     pub fn screenshot(&self) -> Result<Clip, String> {
@@ -596,6 +597,13 @@ impl Engine {
             *self.gsi.lock().unwrap_or_else(|e| e.into_inner()) = event.detail;
             return None;
         }
+        let at = event.when();
+        if event.unsure {
+            if !self.clipped_within("belki", 30) && self.bookmark_event(format!("Olası: {}", event.title), event.kind, at).is_ok() {
+                self.mark_clipped("belki");
+            }
+            return None;
+        }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let manual = {
             let mut hold = self.manual_hwnd.lock().unwrap_or_else(|e| e.into_inner());
@@ -613,7 +621,7 @@ impl Engine {
         self.track_match(&event);
         if event.kind != "heartbeat" && !event.title.is_empty() {
             let mut recent = self.recent_events.lock().unwrap_or_else(|e| e.into_inner());
-            recent.push_back((SystemTime::now(), event.kind.clone(), event.title.clone()));
+            recent.push_back((at, event.kind.clone(), event.title.clone()));
             while recent.len() > 64 {
                 recent.pop_front();
             }
@@ -692,30 +700,23 @@ impl Engine {
         // Ses vurgusu: zaman çizgisinde "olası an" işareti; yalnızca sesli klip açıksa mikrofon klip üretir.
         if event.kind == "highlight" && !(event.source == "ses-mikrofon" && settings.voice_clipping) {
             if mode == "session" {
-                let too_soon = self
-                    .last_clip
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get("ses-yer-imi")
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(30));
-                if !too_soon {
-                    let _ = self.bookmark_event(event.title.clone(), event.kind.clone());
+                if !self.clipped_within("ses-yer-imi", 30) {
+                    let _ = self.bookmark_event(event.title.clone(), event.kind.clone(), at);
                     self.mark_clipped("ses-yer-imi");
                 }
             }
             return None;
         }
         if mode == "session" {
-            let _ = self.bookmark_event(event.title.clone(), event.kind.clone());
+            let _ = self.bookmark_event(event.title.clone(), event.kind.clone(), at);
         }
         // Tüm maçı kaydet: olay anında klip alınmaz, maç sonunda tampondan kesilir.
         let in_open_match = self.open_match.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.game == event.game);
         if settings.match_capture(&event.game) != "normal" && api_source(&event.source) && in_open_match {
-            self.match_events.lock().unwrap_or_else(|e| e.into_inner()).push((SystemTime::now(), event.kind.clone(), event.title.clone()));
+            self.match_events.lock().unwrap_or_else(|e| e.into_inner()).push((at, event.kind.clone(), event.title.clone()));
             self.add_highlight();
             return None;
         }
-        self.mark_clipped(&event.kind);
         let (before, after) = if event.source == "manual" {
             (event.seconds.max(5), 0)
         } else {
@@ -726,7 +727,9 @@ impl Engine {
         if event.source != "manual" {
             *self.auto_open.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs(after as u64));
         }
-        match self.save_labeled(before, after, event.title, event.kind, event.detail) {
+        // Klip penceresi açıldıktan sonra: aynı anda gelen ikinci olay bekleme süresine takılmasın.
+        self.mark_clipped(&event.kind);
+        match self.save_labeled(at, before, after, event.title, event.kind, event.detail) {
             Ok(clip) => {
                 self.add_highlight();
                 Some(clip)
@@ -797,6 +800,8 @@ impl Engine {
                 source: "manual".into(),
                 hwnd: 0,
                 stats: None,
+
+                ..Default::default()
             }));
         }
         self.start_replay()?;
@@ -814,12 +819,13 @@ impl Engine {
         if def.streak_window == 0 {
             return;
         }
+        let at = event.when();
         let mut map = self.kill_streak.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = map.entry(def.game.to_string()).or_insert((Instant::now(), 0));
-        if entry.0.elapsed() > Duration::from_secs(def.streak_window as u64) {
+        let entry = map.entry(def.game.to_string()).or_insert((at, 0));
+        if at.duration_since(entry.0).unwrap_or_default() > Duration::from_secs(def.streak_window as u64) {
             entry.1 = 0;
         }
-        entry.0 = Instant::now();
+        entry.0 = entry.0.max(at);
         entry.1 += 1;
         if let Some(id) = crate::auto_events::streak_id(&event.game, entry.1) {
             event.subkind = id.to_string();
@@ -862,20 +868,19 @@ impl Engine {
         if self.auto_open.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|until| Instant::now() < until) {
             return true;
         }
-        let last = self.last_clip.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(prev) = last.get(&event.kind) {
-            if prev.elapsed() < Duration::from_secs(8) {
-                return false;
-            }
-        }
-        true
+        !self.clipped_within(&event.kind, 8)
+    }
+
+    fn clipped_within(&self, kind: &str, seconds: u64) -> bool {
+        self.last_clip.lock().unwrap_or_else(|e| e.into_inner()).get(kind).is_some_and(|t| t.elapsed() < Duration::from_secs(seconds))
     }
 
     fn mark_clipped(&self, kind: &str) {
         self.last_clip.lock().unwrap_or_else(|e| e.into_inner()).insert(kind.to_string(), Instant::now());
     }
 
-    fn save_labeled(&self, before: u32, after: u32, title: String, event_type: String, detail: String) -> Result<Clip, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn save_labeled(&self, requested: SystemTime, before: u32, after: u32, title: String, event_type: String, detail: String) -> Result<Clip, String> {
         self.paused.store(false, Ordering::Relaxed);
         self.replay_wanted.store(true, Ordering::Relaxed);
         if self.ensure_worker() {
@@ -883,7 +888,6 @@ impl Engine {
         }
         let buffer = self.settings.lock().unwrap_or_else(|e| e.into_inner()).buffer_seconds.max(15);
         let before = before.clamp(3, buffer);
-        let requested = SystemTime::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         self.send(Cmd::Save(SaveRequest {
             before,
@@ -1396,6 +1400,57 @@ mod live_tests {
             source: source.into(),
             hwnd: 0,
             stats: None,
+
+            ..Default::default()
+        }
+    }
+
+    /// Gelen istekleri toplayan sahte kayıt döngüsü.
+    fn fake_worker(engine: &Engine, mode: &str) -> Arc<Mutex<Vec<Cmd>>> {
+        let (tx, rx) = mpsc::channel();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let handle = thread::spawn(move || {
+            for cmd in rx {
+                if let Cmd::Save(request) = &cmd {
+                    let _ = request.reply.send(Err("deneme".into()));
+                }
+                log.lock().unwrap().push(cmd);
+            }
+        });
+        *engine.worker.lock().unwrap() = Some(Worker { tx, handle });
+        engine.live.lock().unwrap().mode = mode.into();
+        seen
+    }
+
+    /// Ekran algılama olayı geç fark eder; klip ve yer imi olayın yaşandığı ana göre alınır.
+    #[test]
+    fn late_events_keep_their_own_time() {
+        let engine = Engine::for_test(UserSettings::default());
+        let seen = fake_worker(&engine, "session");
+        let at = SystemTime::now() - Duration::from_secs(4);
+        engine.ingest(GameEvent { at: Some(at), title: "Öldürme".into(), ..event("VALORANT", "kill", "ekran") });
+        thread::sleep(Duration::from_millis(100));
+        let times: Vec<(&str, SystemTime)> = seen.lock().unwrap().iter().filter_map(|cmd| match cmd {
+            Cmd::Save(request) => Some(("klip", request.requested)),
+            Cmd::Bookmark { at, .. } => Some(("yer imi", *at)),
+            _ => None,
+        }).collect();
+        assert_eq!(times, [("yer imi", at), ("klip", at)]);
+    }
+
+    /// Emin olunmayan olay sayaçlara ve kliplere karışmaz; oturumda "olası" yer imi olur.
+    #[test]
+    fn unsure_event_only_leaves_a_bookmark() {
+        for (mode, marks) in [("session", 1), ("replay", 0)] {
+            let engine = Engine::for_test(UserSettings::default());
+            let seen = fake_worker(&engine, mode);
+            engine.ingest(GameEvent { unsure: true, title: "Öldürme".into(), ..event("VALORANT", "kill", "ekran") });
+            thread::sleep(Duration::from_millis(100));
+            let seen = seen.lock().unwrap();
+            assert!(seen.iter().all(|cmd| matches!(cmd, Cmd::Bookmark { label, .. } if label == "Olası: Öldürme")), "klip alınmamalı");
+            assert_eq!(seen.len(), marks);
+            assert!(engine.kill_streak.lock().unwrap().is_empty() && engine.open_match.lock().unwrap().is_none());
         }
     }
 

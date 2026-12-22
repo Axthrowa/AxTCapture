@@ -1076,6 +1076,8 @@ fn auto_clip_test(game: String, event: String) -> Result<(), String> {
         source: "test".into(),
         hwnd: 0,
         stats: None,
+
+        ..Default::default()
     });
     Ok(())
 }

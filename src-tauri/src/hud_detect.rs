@@ -11,8 +11,7 @@
 use crate::tool::{LONG, Tool};
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Instant;
-
+use std::time::{Duration, SystemTime};
 
 /// İncelenen bölge (kare kesri): x, y, genişlik, yükseklik.
 const REGION: [f32; 4] = [0.25, 0.678, 0.50, 0.057];
@@ -39,6 +38,8 @@ fn is_pubg(game: &str) -> bool {
 pub struct HudEvent {
     pub kind: &'static str,
     pub title: String,
+    /// Ekranda göründüğü an.
+    pub at: SystemTime,
 }
 
 /// Algılayıcı durumu; segmentler arasında korunur (bir olay iki segmente bölünebilir).
@@ -48,9 +49,9 @@ pub struct HudState {
     message: Option<Vec<bool>>,
     counter: bool,
     assist: bool,
-    pending_knock: bool,
+    pending_knock: Option<SystemTime>,
     streak: u32,
-    last_kill: Option<Instant>,
+    last_kill: Option<SystemTime>,
 }
 
 impl HudState {
@@ -163,7 +164,7 @@ fn kill_title(streak: u32) -> String {
 }
 
 /// Tek kare (W×H RGB24) → olaylar. Yere yıkma, aynı anda/hemen ardından sayaç çıkmazsa bildirilir.
-fn step(state: &mut HudState, frame: &[u8], now: Instant) -> Vec<HudEvent> {
+fn step(state: &mut HudState, frame: &[u8], now: SystemTime) -> Vec<HudEvent> {
     let mut out = Vec::new();
     let message = message_line(frame);
     let counter = kill_counter(frame);
@@ -178,20 +179,19 @@ fn step(state: &mut HudState, frame: &[u8], now: Instant) -> Vec<HudEvent> {
     // Mavi yazı tek başına yetmez: lobi arayüzü de mavidir. Yeni öldürme mesajı da olmalı.
     let new_assist = assist && new_message && !new_kill;
     if new_kill {
-        let continues = state.last_kill.is_some_and(|t| now.duration_since(t).as_secs() <= STREAK_GAP);
+        let continues = state.last_kill.is_some_and(|t| now.duration_since(t).unwrap_or_default().as_secs() <= STREAK_GAP);
         state.streak = if continues { state.streak + 1 } else { 1 };
         state.last_kill = Some(now);
-        out.push(HudEvent { kind: "kill", title: kill_title(state.streak) });
-        state.pending_knock = false;
+        out.push(HudEvent { kind: "kill", title: kill_title(state.streak), at: now });
+        state.pending_knock = None;
     } else if new_assist {
-        out.push(HudEvent { kind: "assist", title: "PUBG asist".into() });
-        state.pending_knock = false;
-    } else if state.pending_knock {
-        out.push(HudEvent { kind: "knock", title: "PUBG yere yıkma".into() });
-        state.pending_knock = false;
+        out.push(HudEvent { kind: "assist", title: "PUBG asist".into(), at: now });
+        state.pending_knock = None;
+    } else if let Some(at) = state.pending_knock.take() {
+        out.push(HudEvent { kind: "knock", title: "PUBG yere yıkma".into(), at });
     }
     if new_message && !new_kill && !new_assist {
-        state.pending_knock = true;
+        state.pending_knock = Some(now);
     }
     state.message = message;
     state.counter = counter;
@@ -205,10 +205,11 @@ pub fn region() -> (String, usize, usize) {
     (format!("crop=w=iw*{w}:h=ih*{h}:x=iw*{x}:y=ih*{y},scale={W}:{H}:flags=area,format=rgb24"), W, H)
 }
 
-/// Kapanan bir kayıt segmentinin anahtar karelerini (`screen_detect::scan` çıktısı) işler.
-pub fn feed(frames: &[u8], game: &str, state: &mut HudState) -> Vec<HudEvent> {
+/// Kapanan bir kayıt segmentinin anahtar karelerini (`screen_detect::scan` çıktısı) işler. İlk kare `start`
+/// anındadır, sonrakiler `every` arayla gelir.
+pub fn feed(frames: &[u8], game: &str, state: &mut HudState, start: SystemTime, every: Duration) -> Vec<HudEvent> {
     state.reset_for(game);
-    frames.chunks_exact(W * H * 3).flat_map(|frame| step(state, frame, Instant::now())).collect()
+    frames.chunks_exact(W * H * 3).enumerate().flat_map(|(i, frame)| step(state, frame, start + every * i as u32)).collect()
 }
 
 /// Bir videonun tamamını saniyede bir kare ile tarar (ayarlar ekranındaki "klibimde dene" ve testler).
@@ -227,12 +228,11 @@ pub fn scan_video(path: &Path, game: &str) -> Result<Vec<(u32, HudEvent)>, Strin
         .map_err(|e| e.to_string())?
         .stdout;
     let mut state = HudState { game: game.to_string(), ..Default::default() };
-    let start = Instant::now();
+    let start = SystemTime::UNIX_EPOCH;
     let mut out = Vec::new();
     for (second, frame) in raw.chunks_exact(W * H * 3).enumerate() {
-        let at = start + std::time::Duration::from_secs(second as u64);
-        for event in step(&mut state, frame, at) {
-            out.push((second as u32, event));
+        for event in step(&mut state, frame, start + Duration::from_secs(second as u64)) {
+            out.push((event.at.duration_since(start).unwrap_or_default().as_secs() as u32, event));
         }
     }
     Ok(out)
@@ -270,26 +270,26 @@ mod tests {
     #[test]
     fn knock_then_kill_with_streak() {
         let mut state = HudState::default();
-        let t = Instant::now();
+        let t = SystemTime::now();
         assert!(step(&mut state, &blank(), t).is_empty());
         let mut knock = blank();
         draw_message(&mut knock, 120, 520);
         assert!(step(&mut state, &knock, t).is_empty(), "yere yıkma bir kare bekler");
-        let events = step(&mut state, &knock, t);
-        assert_eq!(events.iter().map(|e| e.kind).collect::<Vec<_>>(), ["knock"]);
+        let events = step(&mut state, &knock, t + Duration::from_secs(1));
+        assert_eq!(events.iter().map(|e| (e.kind, e.at)).collect::<Vec<_>>(), [("knock", t)], "ilk göründüğü an");
         // Aynı mesaj sürerken yeni olay yok.
         assert!(step(&mut state, &knock, t).is_empty());
         let mut kill = blank();
         draw_message(&mut kill, 180, 480);
         draw_counter(&mut kill);
         let events = step(&mut state, &kill, t);
-        assert_eq!(events, vec![HudEvent { kind: "kill", title: "PUBG öldürme".into() }]);
+        assert_eq!(events, vec![HudEvent { kind: "kill", title: "PUBG öldürme".into(), at: t }]);
         assert!(step(&mut state, &kill, t).is_empty());
         // Sayaç ekrandayken yeni mesaj = ikinci öldürme.
         let mut second = blank();
         draw_message(&mut second, 101, 421);
         draw_counter(&mut second);
-        let events = step(&mut state, &second, t + std::time::Duration::from_secs(3));
+        let events = step(&mut state, &second, t + Duration::from_secs(3));
         assert_eq!(events[0].title, "PUBG çift öldürme");
     }
 
@@ -303,8 +303,8 @@ mod tests {
                 frame[i..i + 3].copy_from_slice(&[220, 30, 30]);
             }
         }
-        assert!(step(&mut state, &frame, Instant::now()).is_empty());
-        assert!(step(&mut state, &frame, Instant::now()).is_empty());
+        assert!(step(&mut state, &frame, SystemTime::now()).is_empty());
+        assert!(step(&mut state, &frame, SystemTime::now()).is_empty());
     }
 
     fn draw_assist(frame: &mut [u8]) {
@@ -321,19 +321,19 @@ mod tests {
     #[test]
     fn blue_counter_is_assist_not_knock() {
         let mut state = HudState::default();
-        let t = Instant::now();
+        let t = SystemTime::now();
         let mut frame = blank();
         draw_message(&mut frame, 140, 500);
         draw_assist(&mut frame);
         let events = step(&mut state, &frame, t);
-        assert_eq!(events, vec![HudEvent { kind: "assist", title: "PUBG asist".into() }]);
+        assert_eq!(events, vec![HudEvent { kind: "assist", title: "PUBG asist".into(), at: t }]);
         assert!(step(&mut state, &frame, t).is_empty());
     }
 
     #[test]
     fn blue_without_message_is_not_an_assist() {
         let mut state = HudState::default();
-        let t = Instant::now();
+        let t = SystemTime::now();
         let mut frame = blank();
         draw_assist(&mut frame);
         assert!(step(&mut state, &frame, t).is_empty());
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn solid_blue_button_is_not_an_assist() {
         let mut state = HudState::default();
-        let t = Instant::now();
+        let t = SystemTime::now();
         let mut frame = blank();
         draw_message(&mut frame, 140, 500);
         for y in 28..42 {
@@ -409,7 +409,7 @@ mod segments {
         let mut all = Vec::new();
         for (i, path) in paths.iter().enumerate() {
             let frames = crate::screen_detect::scan(path, true, &[]).unwrap().hud;
-            for event in feed(&frames, "PUBG: BATTLEGROUNDS", &mut state) {
+            for event in feed(&frames, "PUBG: BATTLEGROUNDS", &mut state, SystemTime::now(), Duration::from_secs(1)) {
                 println!("segment {i}: {} · {}", event.kind, event.title);
                 all.push(event);
             }

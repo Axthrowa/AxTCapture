@@ -194,6 +194,8 @@ pub fn run(on_event: Arc<dyn Fn(GameEvent) + Send + Sync>) {
                     source: "minecraft-log".into(),
                     hwnd: 0,
                     stats: None,
+
+                    ..Default::default()
                 });
             }
         }

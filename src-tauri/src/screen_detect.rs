@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use crate::models::ScreenTrigger;
 
@@ -159,14 +160,63 @@ fn search_area(trigger: &ScreenTrigger, template: &Template) -> (String, usize, 
 /// Bir video segmentinde (yalnız anahtar kareler) ya da tek görüntüde en yüksek eşleşme puanı.
 pub fn score(input: &Path, trigger: &ScreenTrigger) -> Result<f32, String> {
     load_template(&trigger.template)?;
-    scan(input, false, std::slice::from_ref(trigger))?.scores[0].ok_or_else(|| "Kare çözülemedi.".into())
+    scan(input, false, std::slice::from_ref(trigger))?.scores[0].as_ref().map(|s| best(s)).ok_or_else(|| "Kare çözülemedi.".into())
 }
 
-/// Bir segmentin taraması: HUD bölgesinin RGB kareleri ve her tetikleyicinin puanı.
+fn best(scores: &[f32]) -> f32 {
+    scores.iter().copied().fold(-1.0, f32::max)
+}
+
+/// Bir segmentin taraması: HUD bölgesinin RGB kareleri ve her tetikleyicinin kare kare puanı.
 #[derive(Default)]
 pub struct Scan {
+    pub frames: usize,
     pub hud: Vec<u8>,
-    pub scores: Vec<Option<f32>>,
+    pub scores: Vec<Option<Vec<f32>>>,
+}
+
+/// Puan eşiğin bu kadar altına inmeden bildirim ekrandan kalkmış sayılmaz (sıkıştırma ve solma payı).
+const NEAR: f32 = 0.07;
+
+/// Bir tetikleyicinin ekrandaki durumu; segmentler arasında korunur.
+#[derive(Default)]
+pub struct Sighting {
+    since: Option<SystemTime>,
+    best: f32,
+    matched: bool,
+    fired: Option<SystemTime>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Hit {
+    pub at: SystemTime,
+    pub score: f32,
+    /// Eşiğe hiç ulaşmadan kaybolan benzer görüntü kesin sayılmaz.
+    pub sure: bool,
+}
+
+impl Sighting {
+    /// Bildirim kaybolup yeniden çıkınca bekleme süresi dolmasa da yeni olaydır; `repeats` yanlışsa
+    /// (ölüm, maç sonu) bekleme süresi her zaman uygulanır. Kaybolmadan süren bildirim, bekleme süresi
+    /// dolunca yeniden sayılır.
+    pub fn push(&mut self, trigger: &ScreenTrigger, repeats: bool, at: SystemTime, score: f32) -> Option<Hit> {
+        if score < trigger.threshold - NEAR {
+            let gone = std::mem::replace(self, Sighting { fired: self.fired, ..Default::default() });
+            return gone.since.filter(|_| !gone.matched).map(|at| Hit { at, score: gone.best, sure: false });
+        }
+        let since = *self.since.get_or_insert(at);
+        self.best = self.best.max(score);
+        if score < trigger.threshold {
+            return None;
+        }
+        let new = !std::mem::replace(&mut self.matched, true);
+        let waited = self.fired.map_or(true, |t| at.duration_since(t).unwrap_or_default() > Duration::from_secs(trigger.cooldown as u64));
+        if !waited && !(new && repeats) {
+            return None;
+        }
+        self.fired = Some(at);
+        Some(Hit { at: if new { since } else { at }, score, sure: true })
+    }
 }
 
 /// Dosyayı tek süreçte bir kez çözer. Bölgeler aynı genişliğe doldurulup alt alta dizilir; piksel
@@ -176,7 +226,7 @@ pub fn scan(input: &Path, hud: bool, triggers: &[ScreenTrigger]) -> Result<Scan,
     let mut areas: Vec<(String, usize, usize)> = hud.then(crate::hud_detect::region).into_iter().collect();
     areas.extend(triggers.iter().zip(&templates).filter_map(|(t, template)| Some(search_area(t, template.as_ref()?))));
     let Some(width) = areas.iter().map(|(_, w, _)| *w).max() else {
-        return Ok(Scan { hud: Vec::new(), scores: vec![None; triggers.len()] });
+        return Ok(Scan { scores: vec![None; triggers.len()], ..Default::default() });
     };
     let count = areas.len();
     let labels = |prefix: &str| (0..count).map(|i| format!("[{prefix}{i}]")).collect::<String>();
@@ -208,10 +258,10 @@ pub fn scan(input: &Path, hud: bool, triggers: &[ScreenTrigger]) -> Result<Scan,
         .map(|template| {
             let template = template.as_ref()?;
             let (_, w, h) = areas.next()?;
-            Some(take(w, h, 3).iter().map(|image| best_ncc(image, w, h, template)).fold(-1.0, f32::max))
+            Some(take(w, h, 3).iter().map(|image| best_ncc(image, w, h, template)).collect())
         })
         .collect();
-    Ok(Scan { hud, scores })
+    Ok(Scan { frames: raw.len() / frame, hud, scores })
 }
 
 #[cfg(test)]
@@ -243,11 +293,45 @@ mod tests {
         let found = scan(&video, true, &[left.clone(), broken, right, elsewhere]).unwrap();
         let (_, w, h) = crate::hud_detect::region();
         assert_eq!(found.hud.len(), 2 * w * h * 3, "2 saniyede 2 anahtar kare");
-        assert!(found.scores[0].unwrap() > 0.95 && found.scores[2].unwrap() > 0.95, "{:?}", found.scores);
-        assert_eq!(found.scores[1], None);
-        assert!(found.scores[3].unwrap() < 0.9, "{:?}", found.scores);
+        let score = |i: usize| found.scores[i].as_ref().map(|s| best(s));
+        assert!(score(0).unwrap() > 0.95 && score(2).unwrap() > 0.95, "{:?}", found.scores);
+        assert_eq!((found.frames, score(1)), (2, None));
+        assert!(score(3).unwrap() < 0.9, "{:?}", found.scores);
         assert_eq!(scan(&video, false, &[left.clone()]).unwrap().scores[0], found.scores[0], "tek ve toplu tarama aynı puanı verir");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Saniyede bir kare; dönen: (saniye, kesin mi).
+    fn hits(repeats: bool, scores: &[f32]) -> Vec<(u64, bool)> {
+        let trigger = ScreenTrigger { threshold: 0.75, cooldown: 6, ..Default::default() };
+        let mut seen = Sighting::default();
+        let at = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let mut out = Vec::new();
+        for (i, score) in scores.iter().enumerate() {
+            if let Some(hit) = seen.push(&trigger, repeats, at(i as u64), *score) {
+                out.push((hit.at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs(), hit.sure));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn each_new_notification_counts_even_within_the_cooldown() {
+        // Üç öldürme 6 saniyeden kısa sürede: bildirim her seferinde kaybolup yeniden çıkıyor.
+        assert_eq!(hits(true, &[0.1, 0.9, 0.9, 0.1, 0.9, 0.1, 0.9]), [(1, true), (4, true), (6, true)]);
+        // Ekranda kalan tek bildirim, puanı oynasa da bir kez sayılır.
+        assert_eq!(hits(true, &[0.9, 0.7, 0.9, 0.72, 0.9]), [(0, true)]);
+        // Kaybolmadan süren bildirimde bekleme süresi dolunca yeniden sayılır.
+        assert_eq!(hits(true, &[0.9; 9]), [(0, true), (7, true)]);
+        // Ölüm ve maç sonu saniyeler içinde tekrarlanamaz.
+        assert_eq!(hits(false, &[0.9, 0.1, 0.9, 0.1, 0.1, 0.1, 0.1, 0.9]), [(0, true), (7, true)]);
+    }
+
+    #[test]
+    fn match_starts_when_the_notification_first_appears() {
+        assert_eq!(hits(true, &[0.1, 0.7, 0.9, 0.1]), [(1, true)], "belirirken eşiğin biraz altında");
+        assert_eq!(hits(true, &[0.1, 0.7, 0.72, 0.1]), [(1, false)], "eşiğe hiç ulaşmadı");
+        assert_eq!(hits(true, &[0.1, 0.6, 0.1]), []);
     }
 
     #[test]
