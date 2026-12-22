@@ -317,6 +317,7 @@ export function MatchScoreboard({ match, onChanged, notify }) {
           <p>
             Oyun maç sırasında yalnızca senin istatistiğini veriyor. Tüm oyuncular için maçın demosu gerekir:
             CS2 → İzle → Maçlarınız → bu maçı indir. İndirince AxT Capture oyun kapalıyken demoyu kendiliğinden bulur ve bu maça ekler.
+            Maçı uzun kayıtla çektiysen, canlı kaçan öldürme, ölüm ve asistler de o kayıttan klip olarak kesilir.
           </p>
         </div>
         <div className="flex gap-2 shrink-0">
