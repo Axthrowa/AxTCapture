@@ -3,7 +3,10 @@ import {
   Star, Copy, HardDrive, Users, Hash, Gamepad2, MapPin, FolderOpen, Check, LayoutGrid, List, ArrowDownUp,
   Trash2, FolderPlus, Sparkles, Download, X, CheckSquare, Square, Clapperboard, FileX2, Film, Zap, Mic,
 } from 'lucide-react';
+import VirtualGrid from '../components/VirtualGrid';
 import { clipSource, desktop, eventIcon, formatBytes, formatClock, timeAgo } from '../lib/desktop';
+import { KINDS, clipKinds, tally } from '../lib/library';
+import { releaseVideo } from './eventMarkers';
 
 // Klibi kim aldı: oyun olayı (otomatik) ya da sesli komut. Kısayolla alınanlarda rozet yok.
 function SourceBadge({ clip, className = '' }) {
@@ -24,7 +27,6 @@ function SourceBadge({ clip, className = '' }) {
   }
   return null;
 }
-import { releaseVideo } from './eventMarkers';
 
 const SORTS = [
   ['date', 'Tarih'],
@@ -33,6 +35,9 @@ const SORTS = [
   ['size', 'Boyut'],
   ['game', 'Oyun'],
 ];
+
+// Çip olarak gösterilen oyun sayısı; fazlası açılır listeden seçilir.
+const TOP_GAMES = 6;
 
 // Görünüm tercihleri yalnızca bu cihazda hatırlanır.
 function usePref(key, fallback) {
@@ -66,6 +71,20 @@ function Filter({ icon: Icon, value, onChange, options, placeholder }) {
         })}
       </select>
     </label>
+  );
+}
+
+// Açılıp kapanan süzgeç çipi; yanında klip sayısı.
+function Chip({ on, onClick, label, count }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[12px] ${on ? 'bg-lime-400/15 text-lime-200' : 'bg-white/5 text-white/70 hover:text-white'}`}
+    >
+      {label} <span className="text-[11px] text-white/40">{count}</span>
+    </button>
   );
 }
 
@@ -119,11 +138,12 @@ export function Thumb({ clip, className = 'absolute inset-0 w-full h-full object
       </div>
     );
   }
-  return <img src={clip.thumbnailUrl} alt="" className={className} loading="lazy" onError={() => setFailed(true)} />;
+  return <img src={clip.thumbnailUrl} alt="" className={className} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
   const videoRef = useRef(null);
+  const hoverTimer = useRef(0);
   const [hover, setHover] = useState(false);
   const [copied, copy] = useCopy(clip.path);
   const icon = eventIcon(clip);
@@ -133,22 +153,24 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
     const el = videoRef.current;
     return () => releaseVideo(el);
   }, [hover]);
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
   return (
     <div className="group">
       <div
         onClick={(e) => (selecting || e.ctrlKey || e.shiftKey ? onSelect(e) : onOpen(clip))}
-        onMouseEnter={() => {
-          setHover(true);
-          setTimeout(() => videoRef.current?.play?.().catch(() => {}), 0);
+        // Kaydırırken imlecin altından geçen her kart video açmasın diye kısa bekleme.
+        onMouseEnter={() => { hoverTimer.current = setTimeout(() => setHover(true), 150); }}
+        onMouseLeave={() => {
+          clearTimeout(hoverTimer.current);
+          setHover(false);
         }}
-        onMouseLeave={() => setHover(false)}
         className={`relative aspect-video rounded-xl overflow-hidden bg-white/5 cursor-pointer ring-1 transition ${
           selected ? 'ring-2 ring-lime-400' : 'ring-white/5 group-hover:ring-lime-400/50'
         }`}
       >
         <Thumb clip={clip} />
         {hover && !selecting && !clip.missing && clip.kind !== 'screenshot' && clip.videoUrl && (
-          <video ref={videoRef} src={clip.videoUrl} muted playsInline loop className="absolute inset-0 w-full h-full object-cover" />
+          <video ref={videoRef} src={clip.videoUrl} autoPlay muted playsInline loop className="absolute inset-0 w-full h-full object-cover" />
         )}
         {clip.kind !== 'screenshot' && (
           <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/70 text-[11px] font-semibold text-white">
@@ -158,7 +180,15 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
         {clip.kind === 'session' && (
           <span className="absolute top-2 left-10 px-1.5 py-0.5 rounded-md bg-red-500/80 text-[10px] font-bold text-white">UZUN KAYIT</span>
         )}
-        <SourceBadge clip={clip} className="absolute bottom-2 left-2" />
+        <div className="absolute bottom-2 left-2 flex items-center gap-1">
+          <SourceBadge clip={clip} />
+          {clip.people?.length > 0 && (
+            <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/70 text-[11px] text-white">
+              <Users className="w-3 h-3" />
+              {clip.people.length}
+            </span>
+          )}
+        </div>
         <SelectBox
           selected={selected}
           onToggle={onSelect}
@@ -173,12 +203,6 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
         >
           <Star className={`w-3.5 h-3.5 ${clip.favorite ? 'text-yellow-300 fill-yellow-300' : 'text-white'}`} />
         </button>
-        {clip.people?.length > 0 && (
-          <span className="absolute bottom-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/70 text-[11px] text-white">
-            <Users className="w-3 h-3" />
-            {clip.people.length}
-          </span>
-        )}
       </div>
       <div className="pt-2 px-0.5">
         <p className="text-[13px] font-semibold text-white truncate">
@@ -303,11 +327,11 @@ function TopToday({ clips, onOpen }) {
   );
 }
 
-function BulkBar({ count, total, onAll, onClear, actions }) {
+function BulkBar({ count, hidden, total, onAll, onClear, actions }) {
   const [album, setAlbum] = useState(null);
   return (
     <div className="sticky top-0 z-20 -mx-6 mb-4 px-6 py-2 bg-gray-950/95 backdrop-blur border-b border-white/10 flex flex-wrap items-center gap-2">
-      <span className="text-[13px] font-bold text-white mr-1">{count} seçili</span>
+      <span className="text-[13px] font-bold text-white mr-1">{count} seçili{hidden > 0 && ` (${hidden} tanesi süzgeç dışında)`}</span>
       <button onClick={count === total ? onClear : onAll} className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-[12px] text-white/80">
         <CheckSquare className="w-3.5 h-3.5" /> {count === total ? 'Hiçbiri' : 'Tümünü seç'}
       </button>
@@ -370,7 +394,8 @@ function BulkBar({ count, total, onAll, onClear, actions }) {
  * `bulk` verilirse çoklu seçim ve toplu işlemler açılır.
  */
 export default function ClipLibrary({ clips, search, onOpen, onFavorite, title = 'Klipler', empty, tabs, activeTab, onTab, bulk, children, notice, toolbar }) {
-  const [game, setGame] = useState('');
+  const [pickedGame, setGame] = useState('');
+  const [pickedKinds, setKinds] = useState([]);
   const [map, setMap] = useState('');
   const [person, setPerson] = useState('');
   const [tag, setTag] = useState('');
@@ -383,15 +408,23 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
   const anchor = useRef(null);
 
   const unique = (pick) => [...new Set(clips.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr'));
+  const gameCounts = useMemo(() => tally(clips, (c) => [c.game]), [clips]);
   const games = useMemo(() => unique((c) => [c.game]), [clips]);
   const maps = useMemo(() => unique((c) => [c.map]), [clips]);
   const people = useMemo(() => unique((c) => c.people || []), [clips]);
   const tags = useMemo(() => unique((c) => c.hashtags || []), [clips]);
   const albums = useMemo(() => unique((c) => c.albums || []), [clips]);
 
-  const shown = sortClips(
+  // Çipi artık görünmeyen süzgeç (son klibi silinen oyun, seçili oyunda olmayan olay) listeyi gizlice boşaltmasın.
+  const game = games.includes(pickedGame) ? pickedGame : '';
+  const kindCounts = useMemo(() => new Map(tally(game ? clips.filter((c) => c.game === game) : clips, clipKinds)), [clips, game]);
+  const kinds = pickedKinds.filter((kind) => kindCounts.has(kind));
+  const kindKey = kinds.join();
+
+  const shown = useMemo(() => sortClips(
     clips.filter((c) =>
       (!game || c.game === game) &&
+      (!kinds.length || kinds.some((kind) => clipKinds(c).has(kind))) &&
       (!map || c.map === map) &&
       (!person || (c.people || []).includes(person)) &&
       (!tag || (c.hashtags || []).includes(tag)) &&
@@ -400,7 +433,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
       matchesSearch(c, search)
     ),
     sort
-  );
+  ), [clips, game, kindKey, map, person, tag, album, onlyFav, search, sort]);
 
   // Kaybolan kliplerin seçimini temizle.
   useEffect(() => {
@@ -461,17 +494,23 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
     remove: () => setConfirm(true),
   };
   const selecting = selected.size > 0;
+  const hidden = useMemo(() => {
+    const visible = new Set(shown.map((c) => c.id));
+    return [...selected].filter((id) => !visible.has(id)).length;
+  }, [selected, shown]);
   const Item = view === 'list' ? ClipRow : ClipCard;
+  // Görüntüleyicide sonraki/önceki, ekrandaki süzülmüş sırayla gezer.
+  const open = (clip) => onOpen(clip, shown);
 
   return (
     <div className="px-6 py-4">
       {bulk && selecting && (
-        <BulkBar count={selected.size} total={shown.length} onAll={() => setSelected(new Set(shown.map((c) => c.id)))} onClear={clear} actions={actions} />
+        <BulkBar count={selected.size} hidden={hidden} total={shown.length} onAll={() => setSelected(new Set(shown.map((c) => c.id)))} onClear={clear} actions={actions} />
       )}
       {confirm && (
         <div className="mb-4 flex items-center gap-3 rounded-xl bg-red-500/10 ring-1 ring-red-500/40 px-4 py-3 text-[13px] text-white">
           <Trash2 className="w-4 h-4 text-red-300" />
-          {selected.size} klip silinsin mi? {bulk?.deleteNote || 'Bu işlem geri alınamaz.'}
+          {selected.size} klip silinsin mi?{hidden > 0 && ` ${hidden} tanesi süzgeç yüzünden listede görünmüyor.`} {bulk?.deleteNote || 'Bu işlem geri alınamaz.'}
           <div className="flex-1" />
           <button
             onClick={async () => {
@@ -507,7 +546,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
         )}
         {!children && (
           <>
-            <Filter icon={Gamepad2} value={game} onChange={setGame} options={games} placeholder="Oyun" />
+            {games.length > TOP_GAMES && <Filter icon={Gamepad2} value={game} onChange={setGame} options={games} placeholder="Oyun" />}
             <Filter icon={MapPin} value={map} onChange={setMap} options={maps} placeholder="Harita" />
             <Filter icon={Users} value={person} onChange={setPerson} options={people} placeholder="Kişi" />
             <Filter icon={Hash} value={tag} onChange={setTag} options={tags} placeholder="Etiket" />
@@ -533,24 +572,29 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
           </>
         )}
       </div>
+      {!children && (gameCounts.length > 1 || kindCounts.size > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-4">
+          {gameCounts.length > 1 && gameCounts.slice(0, TOP_GAMES).map(([name, count]) => (
+            <Chip key={name} label={name} count={count} on={game === name} onClick={() => setGame(game === name ? '' : name)} />
+          ))}
+          {gameCounts.length > 1 && kindCounts.size > 0 && <span className="w-px h-5 bg-white/10 mx-1" />}
+          {KINDS.filter(([kind]) => kindCounts.has(kind)).map(([kind, label]) => (
+            <Chip key={kind} label={label} count={kindCounts.get(kind)} on={kinds.includes(kind)} onClick={() => setKinds(kinds.includes(kind) ? kinds.filter((k) => k !== kind) : [...kinds, kind])} />
+          ))}
+        </div>
+      )}
       {notice}
       {!children && !selecting && <TopToday clips={clips} onOpen={onOpen} />}
       {children || (shown.length === 0 ? (
         <div className="py-24 text-center text-white/40 text-sm">
-          {empty || 'Henüz klip yok. Oyundayken klip kısayoluna bas.'}
-        </div>
-      ) : view === 'list' ? (
-        <div className="flex flex-col gap-0.5">
-          {shown.map((clip) => (
-            <Item key={clip.id} clip={clip} onOpen={onOpen} onFavorite={onFavorite} selected={selected.has(clip.id)} selecting={selecting} onSelect={(e) => toggle(clip, e)} />
-          ))}
+          {clips.length > 0 ? 'Aramaya ve süzgeçlere uyan kayıt yok.' : empty || 'Henüz klip yok. Oyundayken klip kısayoluna bas.'}
         </div>
       ) : (
-        <div className="grid gap-x-4 gap-y-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
-          {shown.map((clip) => (
-            <Item key={clip.id} clip={clip} onOpen={onOpen} onFavorite={onFavorite} selected={selected.has(clip.id)} selecting={selecting} onSelect={(e) => toggle(clip, e)} />
-          ))}
-        </div>
+        <VirtualGrid key={view} items={shown} {...(view === 'list' ? { gapY: 2 } : { minWidth: 240, gapX: 16, gapY: 20 })}>
+          {(clip) => (
+            <Item key={clip.id} clip={clip} onOpen={open} onFavorite={onFavorite} selected={selected.has(clip.id)} selecting={selecting} onSelect={(e) => toggle(clip, e)} />
+          )}
+        </VirtualGrid>
       ))}
     </div>
   );

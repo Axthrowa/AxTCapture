@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node --max-old-space-size=4096 ./node_modules/vite/bin/vite.js build",
+    "test": "node --test \"src/**/*.test.js\"",
     "desktop": "tauri dev",
     "package": "tauri build",
     "preview": "vite preview"

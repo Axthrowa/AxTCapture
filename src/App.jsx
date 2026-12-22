@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { TopBar, Rail } from './shell/Chrome';
 import ClipLibrary, { DraftGrid } from './shell/ClipLibrary';
 import ClipViewer from './shell/ClipViewer';
@@ -14,11 +14,14 @@ import FreeUpSpace from './shell/FreeUpSpace';
 import TrashGrid from './shell/TrashGrid';
 import { relinkFlow } from './pages/settings/MedalExtras';
 import { HardDrive } from 'lucide-react';
-import { desktop } from './lib/desktop';
+import { call, desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
 import { installZoomKeys } from './lib/uiScale';
 import { isShown, onShown, pollShown } from './lib/events';
 import { Toast } from './components/ui';
+
+// Kullanıcının kendi aldığı ya da ürettiği klipler; bunların dışındakiler oyun olayıyla alınmıştır.
+const MANUAL_TYPES = new Set(['manual', 'replay', 'clip', 'session', 'edit', 'trim', 'screenshot', 'import', 'obs', 'montage', '']);
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('library');
@@ -233,15 +236,25 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
     }
   };
 
-  const handleDeleteClip = async (id) => {
-    try {
-      await fetch(`/api/clips/${id}`, { method: 'DELETE' });
-      setClips(prev => prev.filter(c => c.id !== id));
-      setShots(prev => prev.filter(c => c.id !== id));
-      if (selectedClip?.id === id) setSelectedClip(null);
-    } catch (e) {
-      console.error('[App] Delete clip error:', e.message);
+  // Listeyi bir kez günceller; silinemeyen klip listede kalır ve nedeni bildirilir.
+  const deleteClips = async (ids, done) => {
+    const gone = new Set();
+    let error = '';
+    for (const id of ids) {
+      try {
+        await call('delete_clip', { id });
+        gone.add(id);
+      } catch (e) {
+        error = String(e.message || e);
+      }
     }
+    const keep = (prev) => prev.filter(c => !gone.has(c.id));
+    setClips(keep);
+    setShots(keep);
+    if (gone.has(selectedClip?.id)) setSelectedClip(null);
+    if (error) showNotification(`${ids.length - gone.size} kayıt silinemedi: ${error}`);
+    else if (done) showNotification(done);
+    return !error;
   };
 
   const handleSaveConfig = async (newConfig, { silent = false } = {}) => {
@@ -262,7 +275,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
 
   // --- Klip görüntüleyici -------------------------------------------------
   const allItems = [...clips, ...shots];
-  const openViewer = (list) => (clip) => setViewer({ ids: list.map(c => c.id), index: list.findIndex(c => c.id === clip.id) });
+  const openViewer = (all) => (clip, list = all) => setViewer({ ids: list.map(c => c.id), index: list.findIndex(c => c.id === clip.id) });
   const viewerClip = viewer ? allItems.find(c => c.id === viewer.ids[viewer.index]) : null;
   const navigate = useCallback((delta) => {
     setViewer(v => (v ? { ...v, index: Math.min(v.ids.length - 1, Math.max(0, v.index + delta)) } : v));
@@ -281,7 +294,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
     }
   };
   const deleteFromViewer = async (clip) => {
-    await handleDeleteClip(clip.id);
+    if (!(await deleteClips([clip.id]))) return;
     setViewer(v => {
       if (!v) return v;
       const ids = v.ids.filter(id => id !== clip.id);
@@ -290,33 +303,34 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
     });
   };
 
-  const libraryClips = clips.filter(c => c.kind !== 'session');
-  const sessionClips = clips.filter(c => c.kind === 'session');
-  const lowerMe = meNames.map((n) => n.toLowerCase());
+  // Durum 1,5 saniyede bir yenilenir; listeler yalnızca klipler değişince yeniden kurulur.
+  const libraryClips = useMemo(() => clips.filter(c => c.kind !== 'session'), [clips]);
+  const sessionClips = useMemo(() => clips.filter(c => c.kind === 'session'), [clips]);
   // Medal "Auto Clips": olayla (öldürme, gol, galibiyet…) kendiliğinden alınan klipler
-  const MANUAL_TYPES = new Set(['manual', 'replay', 'clip', 'session', 'edit', 'trim', 'screenshot', 'import', 'obs', 'montage', '']);
-  const autoClips = libraryClips.filter((c) => !MANUAL_TYPES.has(String(c.eventType || '').toLowerCase()));
-  const myClips = libraryClips.filter((c) => (c.people || []).some((n) => lowerMe.includes(String(n).toLowerCase())));
+  const autoClips = useMemo(() => libraryClips.filter((c) => !MANUAL_TYPES.has(String(c.eventType || '').toLowerCase())), [libraryClips]);
+  const myClips = useMemo(() => {
+    const lowerMe = meNames.map((n) => n.toLowerCase());
+    return libraryClips.filter((c) => (c.people || []).some((n) => lowerMe.includes(String(n).toLowerCase())));
+  }, [libraryClips, meNames]);
 
   // Toplu işlemler
   const bulk = (withMontage) => ({
     remove: async (ids) => {
-      for (const id of ids) await handleDeleteClip(id);
-      showNotification(trashDays ? `${ids.length} klip Son Silinenler'e taşındı (${trashDays} gün geri yüklenebilir)` : `${ids.length} klip silindi`);
+      await deleteClips(ids, trashDays ? `${ids.length} klip Son Silinenler'e taşındı (${trashDays} gün geri yüklenebilir)` : `${ids.length} klip silindi`);
       setTrashCount(undefined);
     },
     deleteNote: trashDays ? `Klipler ${trashDays} gün Son Silinenler'de bekler, geri yüklenebilir.` : 'Bu işlem geri alınamaz.',
     album: async (ids, name) => {
-      for (const id of ids) {
-        const clip = allItems.find((c) => c.id === id);
-        if (!clip || (clip.albums || []).includes(name)) continue;
-        try {
-          await desktop.albumAdd(name, [id]);
-          replaceClip({ ...clip, albums: [...(clip.albums || []), name] });
-        } catch (e) {
-          showNotification(String(e));
-        }
+      try {
+        await desktop.albumAdd(name, ids);
+      } catch (e) {
+        showNotification(String(e));
+        return;
       }
+      const picked = new Set(ids);
+      const put = (prev) => prev.map((c) => (picked.has(c.id) && !(c.albums || []).includes(name) ? { ...c, albums: [...(c.albums || []), name] } : c));
+      setClips(put);
+      setShots(put);
       showNotification(`“${name}” albümüne eklendi`);
     },
     // Montaj sihirbazı: seçili kliplerle editörde açılır (olay anları + geçiş + müzik)
@@ -428,8 +442,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
                   <button
                     onClick={async () => {
                       const ids = libraryClips.filter((c) => c.missing).map((c) => c.id);
-                      for (const id of ids) await handleDeleteClip(id);
-                      showNotification(`${ids.length} kayıt kütüphaneden kaldırıldı`);
+                      await deleteClips(ids, `${ids.length} kayıt kütüphaneden kaldırıldı`);
                     }}
                     className="shrink-0 h-7 px-3 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-white"
                   >
