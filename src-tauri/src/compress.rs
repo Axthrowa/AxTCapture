@@ -7,22 +7,30 @@ use std::process::Stdio;
 
 use crate::capture::{background, hidden, probe_duration};
 
-/// Kullanılabilir en verimli kodlayıcı ve kalite ayarı. Sabit kalite (CQ) ile görsel kalite korunur;
-/// dosya boyutu sahnenin karmaşıklığına göre kendiliğinden ayarlanır.
-pub fn pick_encoder() -> (&'static str, &'static [&'static str]) {
-    let list = hidden("ffmpeg")
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .tool_output(QUICK)
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    if list.contains("av1_nvenc") {
-        ("av1", &["-c:v", "av1_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "26", "-b:v", "0", "-spatial-aq", "1"])
-    } else if list.contains("hevc_nvenc") {
-        ("hevc", &["-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "24", "-b:v", "0", "-spatial-aq", "1", "-tag:v", "hvc1"])
-    } else {
-        ("hevc", &["-c:v", "libx265", "-preset", "medium", "-crf", "23", "-tag:v", "hvc1"])
-    }
+/// Kodek adı ve ffmpeg argümanları.
+pub type Encoder = (&'static str, Vec<String>);
+
+pub const NO_ENCODER: &str = "Bu ekran kartında çalışan AV1/HEVC kodlayıcı yok; klipler sıkıştırılamıyor.";
+
+/// Bu bilgisayarda gerçekten çalışan en verimli donanım kodlayıcısı. Sabit kalite ile görsel kalite
+/// korunur; dosya boyutu sahnenin karmaşıklığına göre kendiliğinden ayarlanır.
+pub fn pick_encoder() -> Option<Encoder> {
+    [
+        ("av1", "-c:v av1_nvenc -preset p6 -tune hq -rc vbr -cq 26 -b:v 0 -spatial-aq 1"),
+        ("hevc", "-c:v hevc_nvenc -preset p6 -tune hq -rc vbr -cq 24 -b:v 0 -spatial-aq 1 -tag:v hvc1"),
+        ("av1", "-c:v av1_amf -usage transcoding -quality quality -rc cqp -qp_i 104 -qp_p 104"),
+        ("hevc", "-c:v hevc_amf -usage transcoding -quality quality -rc cqp -qp_i 24 -qp_p 24 -tag:v hvc1"),
+        ("av1", "-c:v av1_qsv -preset slow -global_quality 26"),
+        ("hevc", "-c:v hevc_qsv -preset slow -global_quality 24 -tag:v hvc1"),
+    ]
+    .into_iter()
+    .map(|(codec, args)| (codec, args.split(' ').map(String::from).collect::<Vec<_>>()))
+    .find(|(_, args)| crate::capture::encodes(args))
+}
+
+/// Klip AV1'e çevrilsin mi? Zaten AV1 olan yeniden kodlanmaz: kalite düşer, kazanç olmaz.
+pub fn wants_av1(path: &Path, encoder: &str) -> bool {
+    encoder == "av1" && video_codec(path) != "av1"
 }
 
 pub fn video_codec(path: &Path) -> String {
@@ -75,8 +83,7 @@ pub fn worth_compressing(codec: &str, bpp: f64) -> bool {
 }
 
 /// Yeniden kodlar; kazanılan bayt sayısını döner. Kazanç %15'ten azsa ya da süre tutmazsa dosyaya dokunmaz.
-pub fn recompress(path: &Path) -> Result<u64, String> {
-    let (_, args) = pick_encoder();
+pub fn recompress(path: &Path, args: &[String]) -> Result<u64, String> {
     let info = probe_video(path).ok_or("video okunamadı")?;
     if !worth_compressing(&info.codec, bits_per_pixel(&info)) {
         return Err("zaten sıkıştırılmış".into());
@@ -120,6 +127,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn av1_clip_is_not_encoded_to_av1_again() {
+        let dir = std::env::temp_dir().join(format!("axt-av1-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |name: &str, args: Vec<String>| {
+            let clip = dir.join(name);
+            let made = hidden("ffmpeg")
+                .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:d=1", "-pix_fmt", "yuv420p"])
+                .args(args)
+                .arg(&clip)
+                .status()
+                .unwrap();
+            assert!(made.success());
+            clip
+        };
+        let av1 = make("av1.mp4", ["-c:v", "libsvtav1", "-preset", "12", "-crf", "5"].map(String::from).to_vec());
+        let h264 = make("h264.mp4", crate::ffmpeg::h264_cpu(20, "veryfast"));
+        assert!(!wants_av1(&av1, "av1"));
+        assert!(wants_av1(&h264, "av1"));
+        assert!(!wants_av1(&h264, "hevc"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn recompresses_h264_and_skips_second_pass() {
         let dir = std::env::temp_dir().join(format!("axt-compress-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -133,11 +163,12 @@ mod tests {
         if !made.map(|s| s.success()).unwrap_or(false) {
             return; // ffmpeg yok
         }
-        let saved = recompress(&clip).expect("sıkıştırılmalı");
+        let Some((_, encoder)) = pick_encoder() else { return }; // donanım kodlayıcı yok
+        let saved = recompress(&clip, &encoder).expect("sıkıştırılmalı");
         assert!(saved > 0);
         assert!(matches!(video_codec(&clip).as_str(), "av1" | "hevc"));
         assert!((probe_duration(&clip).unwrap() - 4.0).abs() < 0.5);
-        assert!(recompress(&clip).is_err(), "ikinci geçiş dosyaya dokunmamalı");
+        assert!(recompress(&clip, &encoder).is_err(), "ikinci geçiş dosyaya dokunmamalı");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

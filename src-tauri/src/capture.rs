@@ -61,33 +61,46 @@ pub fn pick_encoder(user: &UserSettings) -> &'static str {
         if *found == "libx264" {
             return crate::ffmpeg::software_h264();
         }
-        if encoder_works(found) {
+        if encoder_works(found, user) {
             return found;
         }
     }
-    if user.use_av1 && encoder_works("av1_nvenc") {
-        return "av1_nvenc";
+    let auto = auto_encoder(user);
+    if user.use_av1 {
+        // Aynı kartın AV1'i: kareler o kartta, başka kartın kodlayıcısı alamaz.
+        let hardware = auto.split_once('_').map_or("", |(_, name)| name);
+        if let Some(av1) = KNOWN_ENCODERS.iter().find(|name| **name == format!("av1_{hardware}")) {
+            if encoder_works(av1, user) {
+                return av1;
+            }
+        }
     }
-    auto_encoder()
+    auto
 }
 
-fn auto_encoder() -> &'static str {
-    static PICK: OnceLock<&'static str> = OnceLock::new();
-    PICK.get_or_init(|| {
-        ["hevc_nvenc", "h264_nvenc", "hevc_amf", "h264_amf", "hevc_qsv", "h264_qsv"]
-            .into_iter()
-            .find(|name| encoder_works(name))
-            .unwrap_or_else(crate::ffmpeg::software_h264)
-    })
+fn auto_encoder(user: &UserSettings) -> &'static str {
+    ["hevc_nvenc", "h264_nvenc", "hevc_amf", "h264_amf", "hevc_qsv", "h264_qsv"]
+        .into_iter()
+        .find(|name| encoder_works(name, user))
+        .unwrap_or_else(crate::ffmpeg::software_h264)
 }
 
-fn encoder_works(name: &str) -> bool {
+fn encoder_works(name: &str, user: &UserSettings) -> bool {
+    encodes(&args_with(name, user, 60, true)) || encodes(&args_with(name, user, 60, false))
+}
+
+/// Kodlayıcı bu argümanlarla bu bilgisayarda gerçekten çalışıyor mu? Kısa bir deneme kaydıyla bakılır;
+/// ffmpeg'in listesinde adı olması donanımda olduğunu göstermez. Sonuç uygulama kapanana dek saklanır.
+pub fn encodes(args: &[String]) -> bool {
     static CACHE: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
-    if let Some(hit) = CACHE.lock().ok().and_then(|cache| cache.iter().find(|(n, _)| n == name).map(|(_, ok)| *ok)) {
+    let key = args.join(" ");
+    if let Some(hit) = CACHE.lock().ok().and_then(|cache| cache.iter().find(|(k, _)| *k == key).map(|(_, ok)| *ok)) {
         return hit;
     }
     let ok = hidden("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2", "-frames:v", "3", "-c:v", name, "-f", "null", "-"])
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=1280x720:r=60:d=0.5", "-pix_fmt", "nv12"])
+        .args(args)
+        .args(["-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -95,7 +108,7 @@ fn encoder_works(name: &str) -> bool {
         .map(|status| status.success())
         .unwrap_or(false);
     if let Ok(mut cache) = CACHE.lock() {
-        cache.push((name.to_string(), ok));
+        cache.push((key, ok));
     }
     ok
 }
@@ -140,7 +153,13 @@ pub fn codec_cq(encoder: &str, cq: u32) -> u32 {
     if encoder.starts_with("av1") { (cq * 63 + 25) / 51 } else { cq }
 }
 
-fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
+pub fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
+    let optional = encoder.ends_with("_amf") || encoder.ends_with("_qsv");
+    args_with(encoder, user, fps, !optional || encodes(&args_with(encoder, user, 60, true)))
+}
+
+/// `quality`: AMD ve Intel'de kalite sınırı da verilsin mi? Eski sürücü kabul etmezse yalnız bit hızı kalır.
+fn args_with(encoder: &str, user: &UserSettings, fps: u32, quality: bool) -> Vec<String> {
     let bitrate = user.bitrate_mbps.clamp(3, 100);
     let cq = codec_cq(encoder, user.quality_cq()).to_string();
     let mut args: Vec<String> = vec!["-c:v".into(), encoder.into()];
@@ -155,8 +174,20 @@ fn encoder_args(encoder: &str, user: &UserSettings, fps: u32) -> Vec<String> {
         }
     } else if encoder.ends_with("_amf") {
         push(&mut args, &["-usage", "transcoding", "-quality", "balanced", "-rc", "vbr_peak"]);
+        // AMF'te üst sınırlı sabit kalite yok (QVBR ön çözümleme ister). En küçük QP verilince durağan
+        // sahnede bit hızı hedefe şişmez; dosya eskisinden büyük olamaz. AV1'in QP ölçeği 0-255'tir.
+        if quality && encoder == "h264_amf" {
+            push(&mut args, &["-qmin", &cq, "-qmax", "51"]);
+        } else if quality {
+            let qp = if encoder == "av1_amf" { (codec_cq(encoder, user.quality_cq()) * 4).to_string() } else { cq.clone() };
+            push(&mut args, &["-min_qp_i", &qp, "-min_qp_p", &qp]);
+        }
     } else if encoder.ends_with("_qsv") {
         push(&mut args, &["-preset", "veryfast", "-look_ahead", "0"]);
+        // Kalite + bit hızı + tavan birlikte verilince ffmpeg QVBR seçer. Ölçek her kodekte 1-51'dir.
+        if quality {
+            push(&mut args, &["-global_quality", &codec_cq("hevc_qsv", user.quality_cq()).to_string()]);
+        }
     } else {
         // Yazılım H.264: libx264 (CRF) ya da Windows h264_mf (kalite modu).
         args = crate::ffmpeg::cpu_args(encoder, cq.parse().unwrap_or(23), "veryfast");
@@ -1183,6 +1214,40 @@ mod timeline_tests {
         assert_eq!(at("-rc").as_deref(), Some("vbr"));
         let x = encoder_args("libx264", &user, 60);
         assert!(!x.iter().any(|a| a == "-b:v"), "x264 yalnızca CRF");
+    }
+
+    /// AMD ve Intel'de de kalite sınırlanır: durağan sahne hedef bit hızına şişirilmez, üst sınır aynı kalır.
+    #[test]
+    fn amd_and_intel_get_the_quality_setting_too() {
+        let mut user = UserSettings::default();
+        (user.bitrate_mbps, user.cq, user.quality_preset) = (20, 24, "custom".into());
+        for (encoder, wanted) in [
+            ("hevc_amf", vec![("-min_qp_i", "24"), ("-min_qp_p", "24")]),
+            ("av1_amf", vec![("-min_qp_i", "120"), ("-min_qp_p", "120")]),
+            ("h264_amf", vec![("-qmin", "24"), ("-qmax", "51")]),
+            ("hevc_qsv", vec![("-global_quality", "24")]),
+            ("av1_qsv", vec![("-global_quality", "24")]),
+        ] {
+            let (quality, plain) = (args_with(encoder, &user, 60, true), args_with(encoder, &user, 60, false));
+            let at = |args: &[String], key: &str| args.iter().position(|a| a == key).map(|i| args[i + 1].clone());
+            for (key, value) in wanted {
+                assert_eq!(at(&quality, key).as_deref(), Some(value), "{encoder} {key}");
+                assert_eq!(at(&plain, key), None, "{encoder}: yedek argümanlar eskisi gibi");
+            }
+            for args in [&quality, &plain] {
+                assert_eq!(at(args, "-b:v").as_deref(), Some("20M"));
+                assert_eq!(at(args, "-maxrate").as_deref(), Some("30M"), "{encoder}: tavan değişmez");
+            }
+        }
+    }
+
+    /// Listede adı olan ama verilen argümanlarla açılmayan kodlayıcı seçilmemeli.
+    #[test]
+    fn encoder_is_tried_with_its_real_arguments() {
+        let works = |args: &[&str]| encodes(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(works(&["-c:v", "libsvtav1", "-preset", "12"]));
+        assert!(!works(&["-c:v", "libsvtav1", "-preset", "12", "-olmayan_secenek", "1"]));
+        assert!(!works(&["-c:v", "libx265"]), "pakette yok");
     }
 
     #[test]

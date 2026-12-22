@@ -1399,6 +1399,20 @@ mod live_tests {
         }
     }
 
+    /// Kodlayıcı yokken klip "sıkıştırıldı" sayılmaz; yoksa donanım gelince de hiç sıkıştırılmaz.
+    #[test]
+    fn clip_is_not_marked_compressed_without_an_encoder() {
+        let engine = Engine::for_test(UserSettings::default());
+        let clip = Clip { id: "k1".into(), kind: "clip".into(), path: "yok.mp4".into(), ..Default::default() };
+        engine.clips.lock().unwrap().push(clip);
+        let compressed = || engine.clips.lock().unwrap()[0].compressed;
+        assert_eq!(engine.compress_with("k1", None).unwrap_err(), crate::compress::NO_ENCODER);
+        assert!(!compressed());
+        // Kodlayıcı varken okunamayan dosya işaretlenir: her gece yeniden denenmesin.
+        assert!(engine.compress_with("k1", Some(("hevc", Vec::new()))).is_err());
+        assert!(compressed());
+    }
+
     /// Ekran algılamada arka arkaya öldürmeler oyunun çoklu öldürme olayına çevrilir.
     #[test]
     fn screen_kills_become_multikills() {
