@@ -372,7 +372,7 @@ function FiltersPanel({ item, commit, ctx }) {
               <button
                 title={favs.includes(f.id) ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                 onClick={() => toggleFav(f.id)}
-                className={`absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-[11px] leading-none flex items-center justify-center ${favs.includes(f.id) ? 'text-[#c6f432]' : 'text-white/70 opacity-0 group-hover/fav:opacity-100'}`}
+                className={`absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-[11px] leading-none flex items-center justify-center ${favs.includes(f.id) ? 'text-brand-400' : 'text-white/70 opacity-0 group-hover/fav:opacity-100'}`}
               >★</button>
             )}
           </div>
@@ -785,7 +785,7 @@ export default function RightPanel({ tab, item, selection, project, commit, ctx,
   const def = tabs.find((t) => t.id === tab) || tabs[0];
   const transitionItem = selection.type === 'transition' ? project.items.find((i) => i.id === selection.itemId) : null;
   return (
-    <div className="w-[264px] shrink-0 bg-[#18181b] rounded-xl flex flex-col min-h-0 overflow-hidden">
+    <div className="w-[264px] shrink-0 bg-gray-900 rounded-xl flex flex-col min-h-0 overflow-hidden">
       <PanelHeader title={def.label} onClose={onClose} />
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-4">
         {def.id === 'project' && <ProjectPanel project={project} commit={commit} ctx={ctx} />}
@@ -812,7 +812,7 @@ export function RightRail({ tabs, active, onSelect }) {
           <button key={t.id} onClick={() => onSelect(t.id)} className={`relative w-16 py-2 rounded-lg flex flex-col items-center gap-1 ${active === t.id ? 'bg-white/10 text-white' : 'text-white/55 hover:text-white'}`}>
             <Icon className="w-4 h-4" />
             <span className="text-[10px] font-semibold">{t.label}</span>
-            {t.dot && <span className="absolute top-1.5 right-3 w-1.5 h-1.5 rounded-full bg-[#c6f432]" />}
+            {t.dot && <span className="absolute top-1.5 right-3 w-1.5 h-1.5 rounded-full bg-brand-400" />}
           </button>
         );
       })}

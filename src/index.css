@@ -4,7 +4,7 @@
 
 @layer base {
   body {
-    @apply bg-[#0e0e10] text-slate-100 antialiased selection:bg-[#c6f432] selection:text-black;
+    @apply bg-page text-gray-100 antialiased selection:bg-brand-400 selection:text-black;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
@@ -42,24 +42,11 @@
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-/* Vurgu rengi (limon yeşili) üzerinde beyaz yazı okunmaz: dolu vurgu düğmelerinde koyu yazı */
-.bg-indigo-400.text-white, .bg-indigo-500.text-white, .bg-indigo-600.text-white, .bg-indigo-700.text-white,
-.bg-indigo-400 .text-white, .bg-indigo-500 .text-white, .bg-indigo-600 .text-white, .bg-indigo-700 .text-white {
-  color: #0b0b0d;
-}
-.bg-indigo-500 .fill-white, .bg-indigo-600 .fill-white, .bg-indigo-700 .fill-white,
-.bg-indigo-500.fill-white, .bg-indigo-600.fill-white {
-  fill: #0b0b0d;
-}
-[class*="from-indigo-500"].text-white, [class*="from-indigo-600"].text-white, [class*="from-cyan-600"].text-white {
-  color: #0b0b0d;
-}
-
 /* Yerel form öğeleri: mavi Windows/Chromium vurgusu yerine uygulama vurgusu */
 input[type="checkbox"], input[type="radio"], input[type="range"], progress {
-  accent-color: #c6f432;
+  accent-color: theme('colors.brand.400');
 }
-select option { background: #18181b; color: #f4f4f5; }
+select option { background: theme('colors.gray.900'); color: #f4f4f5; }
 
 /* Editör kaydırıcısı: dolu kısım vurgu renginde (--pct), ince iz ve yuvarlak tutamaç */
 .axt-range {
@@ -72,7 +59,7 @@ select option { background: #18181b; color: #f4f4f5; }
 .axt-range::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(to right, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.14) var(--from, 0%), #c6f432 var(--from, 0%), #c6f432 var(--pct, 0%), rgba(255, 255, 255, 0.14) var(--pct, 0%), rgba(255, 255, 255, 0.14) 100%);
+  background: linear-gradient(to right, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.14) var(--from, 0%), theme('colors.brand.400') var(--from, 0%), theme('colors.brand.400') var(--pct, 0%), rgba(255, 255, 255, 0.14) var(--pct, 0%), rgba(255, 255, 255, 0.14) 100%);
 }
 .axt-range::-webkit-slider-thumb {
   -webkit-appearance: none;

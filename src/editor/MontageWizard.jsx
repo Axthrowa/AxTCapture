@@ -2,8 +2,9 @@
 // Her klipten olay işaretlerinin (öldürme, ace…) çevresi kesilir, aralara geçiş, alta müzik eklenir.
 // "Ritme göre kes" açıksa parça uzunlukları müziğin vuruş aralığına yuvarlanır.
 import React, { useMemo, useState } from 'react';
-import { X, Sparkles, Music, Loader2, Check } from 'lucide-react';
+import { Sparkles, Music, Loader2, Check } from 'lucide-react';
 import { Segmented } from './ui';
+import { Dialog } from '../components/ui';
 import { TRANSITIONS } from './engine/transitions';
 import { detectBeats } from './engine/beats';
 import { loadPeaks, WAVE_RATE } from './assets';
@@ -130,21 +131,16 @@ export default function MontageWizard({ clips, preselected = [], onClose, onBuil
   });
 
   return (
-    <div className="fixed inset-0 z-[200] bg-black/70 flex items-center justify-center">
-      <div className="w-[760px] max-h-[86vh] rounded-2xl bg-[#18181b] ring-1 ring-white/10 shadow-2xl p-5 flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div className="text-[15px] font-bold flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#c6f432]" /> Montaj sihirbazı</div>
-          {!busy && <button onClick={onClose} className="text-white/50 hover:text-white"><X className="w-4 h-4" /></button>}
-        </div>
+    <Dialog title="Montaj sihirbazı" icon={Sparkles} onClose={busy ? undefined : onClose} backdropClose={false} className="w-[760px] flex flex-col gap-4">
         <div className="text-[11px] text-white/50">
           Seçtiğin kliplerden olay anlarının çevresi kesilir (işaret yoksa klibin sonu), aralarına geçiş, alta müzik eklenir. {chosen.size} klip seçili.
         </div>
         <div className="grid grid-cols-4 gap-2 overflow-y-auto min-h-0 pr-1" style={{ maxHeight: '38vh' }}>
           {usable.map((c) => (
-            <button key={c.id} onClick={() => toggle(c.id)} className={`relative rounded-lg overflow-hidden text-left ring-2 ${chosen.has(c.id) ? 'ring-[#c6f432]' : 'ring-transparent'}`}>
+            <button key={c.id} onClick={() => toggle(c.id)} className={`relative rounded-lg overflow-hidden text-left ring-2 ${chosen.has(c.id) ? 'ring-brand-400' : 'ring-transparent'}`}>
               <div className="aspect-video bg-white/5">{c.thumbnailUrl && <img src={c.thumbnailUrl} alt="" className="w-full h-full object-cover" />}</div>
               <div className="px-1.5 py-1 text-[10px] text-white/80 truncate bg-black/40">{c.title}</div>
-              {chosen.has(c.id) && <span className="absolute top-1 right-1 w-4 h-4 rounded bg-[#c6f432] text-black flex items-center justify-center"><Check className="w-3 h-3" /></span>}
+              {chosen.has(c.id) && <span className="absolute top-1 right-1 w-4 h-4 rounded bg-brand-400 text-black flex items-center justify-center"><Check className="w-3 h-3" /></span>}
               {c.markers?.length > 0 && <span className="absolute top-1 left-1 px-1 rounded bg-black/60 text-[9px] text-white">{c.markers.length} olay</span>}
             </button>
           ))}
@@ -182,10 +178,9 @@ export default function MontageWizard({ clips, preselected = [], onClose, onBuil
             )}
           </div>
         </div>
-        <button onClick={build} disabled={!!busy || !chosen.size} className="w-full h-10 rounded-lg bg-[#c6f432] hover:bg-[#d4ff4a] text-black font-bold text-[13px] disabled:opacity-40 flex items-center justify-center gap-2">
+        <button onClick={build} disabled={!!busy || !chosen.size} className="w-full h-10 rounded-lg bg-brand-400 hover:bg-[#d4ff4a] text-black font-bold text-[13px] disabled:opacity-40 flex items-center justify-center gap-2">
           {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> {busy}</> : 'Montajı oluştur'}
         </button>
-      </div>
-    </div>
+    </Dialog>
   );
 }

@@ -196,7 +196,7 @@ export default function RecordPanel({ ctx }) {
 
       <div className="relative">
         <div className="text-center text-[13px] font-mono text-white/80">{fmt(elapsed)} / {fmt(MAX[mode])}</div>
-        {count > 0 && <div className="absolute inset-x-0 -top-1 text-center text-[40px] font-black text-[#c6f432] leading-none drop-shadow">{count}</div>}
+        {count > 0 && <div className="absolute inset-x-0 -top-1 text-center text-[40px] font-black text-brand-400 leading-none drop-shadow">{count}</div>}
       </div>
       {mode !== 'screen' && (mode === 'mic' || camAudio) && (
         <div className="h-6 rounded-md bg-black/40 overflow-hidden relative">
@@ -240,7 +240,7 @@ export default function RecordPanel({ ctx }) {
               <div className="text-[10px] text-white/45">{fmt(list[0].start)} konumundan · {list.length} çekim</div>
               {list.map((it) => (
                 <div key={it.id} className="flex items-center gap-2 h-7">
-                  <button onClick={() => ctx.pickTake(it.id)} title="Bu çekimi kullan" className={`w-5 h-5 rounded-full flex items-center justify-center ${it.muted ? 'ring-1 ring-white/30' : 'bg-[#c6f432] text-black'}`}>{!it.muted && <Check className="w-3 h-3" />}</button>
+                  <button onClick={() => ctx.pickTake(it.id)} title="Bu çekimi kullan" className={`w-5 h-5 rounded-full flex items-center justify-center ${it.muted ? 'ring-1 ring-white/30' : 'bg-brand-400 text-black'}`}>{!it.muted && <Check className="w-3 h-3" />}</button>
                   <button onClick={() => ctx.select(it.id)} className="flex-1 text-left text-[12px] truncate">Çekim {it.take || 1} · {fmt(it.duration)}</button>
                   <button onClick={() => ctx.removeItem?.(it.id)} title="Çekimi sil" className="text-white/40 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>

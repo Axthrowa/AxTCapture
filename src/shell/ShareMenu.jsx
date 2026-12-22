@@ -81,7 +81,7 @@ export default function ShareMenu({ clip, onChanged, onNotify }) {
             })}
             className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10"
           >
-            <Send className="w-4 h-4 text-indigo-300" /> {busy === 'discord' ? 'Gönderiliyor…' : 'Discord’a gönder (webhook)'}
+            <Send className="w-4 h-4 text-brand-300" /> {busy === 'discord' ? 'Gönderiliyor…' : 'Discord’a gönder (webhook)'}
           </button>
           <div className="border-t border-white/10 pt-3 space-y-2">
             <p className="text-[11px] font-bold tracking-wide text-white/50">PAYLAŞIM BAĞLANTISI</p>

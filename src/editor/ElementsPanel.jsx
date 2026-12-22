@@ -64,7 +64,7 @@ export function KeyBox({ provider, ctx }) {
       <div className="flex gap-1.5">
         <input value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Anahtar"
           className="flex-1 min-w-0 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none" />
-        <button disabled={!v.trim()} onClick={() => ctx.updateLibrary({ [field]: v.trim() })} className="h-8 px-3 rounded-md bg-[#c6f432] text-black text-[11px] font-bold disabled:opacity-40">Kaydet</button>
+        <button disabled={!v.trim()} onClick={() => ctx.updateLibrary({ [field]: v.trim() })} className="h-8 px-3 rounded-md bg-brand-400 text-black text-[11px] font-bold disabled:opacity-40">Kaydet</button>
       </div>
     </div>
   );
@@ -298,7 +298,7 @@ function PacksTab({ ctx }) {
       {progress && busy && (
         <div className="space-y-1">
           <div className="text-[10px] text-white/50 truncate">{progress.label}</div>
-          <div className="h-1 rounded bg-white/10 overflow-hidden"><div className="h-full bg-[#c6f432]" style={{ width: `${Math.round((progress.value || 0) * 100)}%` }} /></div>
+          <div className="h-1 rounded bg-white/10 overflow-hidden"><div className="h-full bg-brand-400" style={{ width: `${Math.round((progress.value || 0) * 100)}%` }} /></div>
         </div>
       )}
       {remote.map((p) => (
@@ -310,7 +310,7 @@ function PacksTab({ ctx }) {
           </div>
           {have.has(p.id)
             ? <span className="text-[10px] text-lime-300 flex items-center gap-1"><Check className="w-3 h-3" /> İndirildi</span>
-            : <button onClick={() => install(p)} disabled={!!busy} className="h-7 px-2 rounded-md bg-[#c6f432] text-black text-[11px] font-bold flex items-center gap-1 disabled:opacity-40">{busy === p.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} İndir</button>}
+            : <button onClick={() => install(p)} disabled={!!busy} className="h-7 px-2 rounded-md bg-brand-400 text-black text-[11px] font-bold flex items-center gap-1 disabled:opacity-40">{busy === p.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} İndir</button>}
         </div>
       ))}
       <Header title={`İndirilenler · ${fmtBytes(total)}`} />

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Toggle as Switch } from '../components/ui';
 
 export const ACCENT = '#c6f432';
 
@@ -92,15 +93,7 @@ export function Toggle({ label, value, onChange }) {
   return (
     <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
       {label && <span className="text-[11px] text-white/60">{label}</span>}
-      <button
-        type="button"
-        onClick={() => onChange(!value)}
-        role="switch"
-        aria-checked={!!value}
-        className={`w-9 h-5 shrink-0 rounded-full relative transition ${value ? 'bg-[#c6f432]' : 'bg-white/15'}`}
-      >
-        <span className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${value ? 'left-[18px] bg-[#0b0b0d]' : 'left-0.5 bg-white/70'}`} />
-      </button>
+      <Switch checked={value} onChange={onChange} />
     </label>
   );
 }
@@ -164,7 +157,7 @@ export function Tile({ label, image, active, onClick, onDoubleClick, children, d
       className="group text-left min-w-0"
     >
       <div
-        className={`relative aspect-[16/9] rounded-md overflow-hidden bg-[#0d0d0f] ring-2 transition ${active ? 'ring-[#c6f432]' : 'ring-transparent group-hover:ring-white/40'}`}
+        className={`relative aspect-[16/9] rounded-md overflow-hidden bg-[#0d0d0f] ring-2 transition ${active ? 'ring-brand-400' : 'ring-transparent group-hover:ring-white/40'}`}
       >
         {image && <img src={image} alt="" className={`w-full h-full object-cover ${dim ? 'opacity-60' : ''}`} draggable={false} />}
         {children}

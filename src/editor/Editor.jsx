@@ -33,6 +33,7 @@ import { presetEffects } from './engine/vfxPresets';
 import { TRANSITIONS } from './engine/transitions';
 import { editorApi, onFileDrop, isDesktop, fileUrl } from './api';
 import { IconButton } from './ui';
+import { Toast } from '../components/ui';
 import { textItem as makeText, upgradeProject } from './model';
 import logo from '../assets/logo.png';
 
@@ -832,7 +833,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
       else if (e.key === 'End') seek(projectDuration(projectRef.current));
       else if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(600, z * 1.25));
       else if (e.key === '-') setZoom((z) => Math.max(4, z / 1.25));
-      else if (e.key === 'Escape') { if (helpOpen) setHelpOpen(false); else setSelection({ type: 'none' }); }
+      else if (e.key === 'Escape') setSelection({ type: 'none' });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -959,7 +960,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex flex-col bg-[#0e0e10] text-white select-none" style={{ fontFamily: '"Segoe UI Variable", "Segoe UI", sans-serif' }}>
+    <div className="fixed inset-0 z-[100] flex flex-col bg-page text-white select-none" style={{ fontFamily: '"Segoe UI Variable", "Segoe UI", sans-serif' }}>
       {/* Üst çubuk */}
       <header className="h-12 shrink-0 flex items-center gap-3 px-3 border-b border-white/5 relative">
         <div className="relative">
@@ -1001,14 +1002,14 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
           )}
         </div>
         <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2">
-          <select value={project.aspect} onChange={(e) => commit((p) => ({ ...p, aspect: e.target.value }))} className="h-8 rounded-md bg-[#18181b] border border-white/10 px-3 text-[12px] font-semibold outline-none">
+          <select value={project.aspect} onChange={(e) => commit((p) => ({ ...p, aspect: e.target.value }))} className="h-8 rounded-md bg-gray-900 border border-white/10 px-3 text-[12px] font-semibold outline-none">
             {Object.entries(ASPECTS).map(([k, a]) => <option key={k} value={k}>{a.label}</option>)}
           </select>
           <IconButton icon={Camera} title="Bu kareyi görüntü olarak kaydet" onClick={snapshot} />
         </div>
         <div className="flex-1" />
         <button onClick={exit} className="h-8 px-4 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold">Çıkış</button>
-        <button onClick={() => { playerRef.current?.pause(); setRenderOpen(true); }} disabled={!project.items.length} className="h-8 px-4 rounded-md bg-[#c6f432] hover:bg-[#d4ff4a] text-black text-[12px] font-bold disabled:opacity-40">Videoyu oluştur</button>
+        <button onClick={() => { playerRef.current?.pause(); setRenderOpen(true); }} disabled={!project.items.length} className="h-8 px-4 rounded-md bg-brand-400 hover:bg-[#d4ff4a] text-black text-[12px] font-bold disabled:opacity-40">Videoyu oluştur</button>
       </header>
 
       {/* Orta alan */}
@@ -1046,7 +1047,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
 
       {/* Önizleme / zaman çizelgesi ayırıcısı: sürükleyerek zaman çizelgesini büyüt */}
       <div onPointerDown={startTlResize} title="Zaman çizelgesi yüksekliği — sürükle" className="h-2 shrink-0 cursor-row-resize group flex items-center justify-center">
-        <div className="w-10 h-1 rounded-full bg-white/10 group-hover:bg-[#c6f432]/70" />
+        <div className="w-10 h-1 rounded-full bg-white/10 group-hover:bg-brand-400/70" />
       </div>
       {/* Araç çubuğu */}
       <div className="h-12 shrink-0 flex items-center gap-1 px-3 border-y border-white/5 bg-[#121214] overflow-x-auto">
@@ -1067,7 +1068,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         <IconButton icon={LogIn} title="Giriş noktası (I)" active={inOut?.a != null} onClick={() => setInOut((r) => ({ a: timeRef.current, b: r?.b != null && r.b > timeRef.current ? r.b : null }))} />
         <IconButton icon={LogOut} title="Çıkış noktası (O)" active={inOut?.b != null} onClick={() => setInOut((r) => ({ a: r?.a != null && r.a < timeRef.current ? r.a : 0, b: timeRef.current }))} />
         <IconButton icon={ArrowUpFromLine} title="Kaldır (;): giriş-çıkış aralığını hedef izlerden sil, boşluk kalsın — Çıkar ('): boşluğu da kapat" onClick={() => doLiftExtract(false)} disabled={inOut?.a == null} />
-        {inOut && <button onClick={() => setInOut(null)} title="Giriş/çıkışı temizle (Ctrl+Shift+X)" className="h-6 px-1.5 rounded bg-[#c6f432]/15 text-[10px] font-mono text-[#c6f432] hover:bg-[#c6f432]/25">{fmtTime(inOut.a ?? 0)}–{inOut.b != null ? fmtTime(inOut.b) : 'son'} ✕</button>}
+        {inOut && <button onClick={() => setInOut(null)} title="Giriş/çıkışı temizle (Ctrl+Shift+X)" className="h-6 px-1.5 rounded bg-brand-400/15 text-[10px] font-mono text-brand-400 hover:bg-brand-400/25">{fmtTime(inOut.a ?? 0)}–{inOut.b != null ? fmtTime(inOut.b) : 'son'} ✕</button>}
         <div className="flex-1 flex items-center justify-center gap-2">
           <IconButton icon={Square} title="Durdur ve başa dön" onClick={() => { playerRef.current?.pause(); seek(0); }} />
           <IconButton icon={Rewind} title="Geri oynat (J — tekrar bas: 2x, 4x, 8x)" active={playing && shuttle < 0} onClick={() => shuttleTo(-1)} />
@@ -1076,7 +1077,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
           </button>
           <IconButton icon={FastForward} title="İleri sar (L — tekrar bas: 2x, 4x, 8x · K: dur)" active={playing && shuttle > 1} onClick={() => shuttleTo(1)} />
           <div className="text-[12px] font-mono text-white/80 whitespace-nowrap text-center px-1" title="saat:dakika:saniye:kare">{timecode(time, project.fps || 60)} <span className="text-white/35">/ {timecode(duration, project.fps || 60)}</span></div>
-          {playing && shuttle !== 1 && <span className="text-[11px] font-bold text-[#c6f432] w-8">{shuttle > 0 ? '' : '◀'}{Math.abs(shuttle)}x</span>}
+          {playing && shuttle !== 1 && <span className="text-[11px] font-bold text-brand-400 w-8">{shuttle > 0 ? '' : '◀'}{Math.abs(shuttle)}x</span>}
         </div>
         <IconButton icon={Undo2} title="Geri al (Ctrl+Z)" onClick={undo} disabled={!canUndo} />
         <IconButton icon={Redo2} title="Yinele (Ctrl+Y)" onClick={redo} disabled={!canRedo} />
@@ -1114,12 +1115,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         />
       </div>
 
-      {toast && (
-        <div className="fixed bottom-6 right-6 z-[300] px-4 py-3 rounded-xl bg-[#1c1c1f] ring-1 ring-white/10 shadow-2xl text-[12px] font-semibold flex items-center gap-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#c6f432]" /> {toast}
-        </div>
-      )}
-      {helpOpen && <HotkeyHelp onClose={() => setHelpOpen(false)} />}
+      <Toast>{toast}</Toast>
       {wizard && (
         <MontageWizard
           clips={clips}
@@ -1144,6 +1140,7 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
           onDone={(clip) => onExported?.(clip)}
         />
       )}
+      {helpOpen && <HotkeyHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }

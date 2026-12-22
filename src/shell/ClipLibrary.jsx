@@ -59,10 +59,10 @@ function Filter({ icon: Icon, value, onChange, options, placeholder }) {
     <label className={`flex items-center gap-1.5 h-8 pl-2.5 pr-1 rounded-lg text-[12px] ${value ? 'bg-lime-400/15 text-lime-200' : 'bg-white/5 text-white/70'}`}>
       <Icon className="w-3.5 h-3.5" />
       <select value={value} onChange={(e) => onChange(e.target.value)} className="bg-transparent outline-none pr-1 max-w-[150px] cursor-pointer">
-        <option value="" className="bg-[#18181b]">{placeholder}</option>
+        <option value="" className="bg-gray-900">{placeholder}</option>
         {options.map((option) => {
           const [val, label] = Array.isArray(option) ? option : [option, option];
-          return <option key={val} value={val} className="bg-[#18181b]">{label}</option>;
+          return <option key={val} value={val} className="bg-gray-900">{label}</option>;
         })}
       </select>
     </label>
@@ -306,7 +306,7 @@ function TopToday({ clips, onOpen }) {
 function BulkBar({ count, total, onAll, onClear, actions }) {
   const [album, setAlbum] = useState(null);
   return (
-    <div className="sticky top-0 z-20 -mx-6 mb-4 px-6 py-2 bg-[#111113]/95 backdrop-blur border-b border-white/10 flex flex-wrap items-center gap-2">
+    <div className="sticky top-0 z-20 -mx-6 mb-4 px-6 py-2 bg-gray-950/95 backdrop-blur border-b border-white/10 flex flex-wrap items-center gap-2">
       <span className="text-[13px] font-bold text-white mr-1">{count} seçili</span>
       <button onClick={count === total ? onClear : onAll} className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-[12px] text-white/80">
         <CheckSquare className="w-3.5 h-3.5" /> {count === total ? 'Hiçbiri' : 'Tümünü seç'}

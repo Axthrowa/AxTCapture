@@ -3,7 +3,7 @@ import { Check, Eye, GraduationCap, Plus, Trash2, X } from 'lucide-react';
 import { call, formatClock } from '../../lib/desktop';
 import { releaseVideo } from '../../shell/eventMarkers';
 import { RegionPicker, addTriggers } from './ScreenTriggers';
-import { Button } from './RecorderExtras';
+import { Button } from '../../components/ui';
 
 /** Denenecek klip sayısı ve uzunluğu: her klip baştan sona çözülür. */
 const TRY_CLIPS = 12;
@@ -173,10 +173,10 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
   const right = found.length - extra.length;
   const real = samples.length + verdicts.filter((v) => v.right).length;
   const good = trial && right / Math.max(1, right + wrong.length) >= GOAL.precision && (real - missed.length) / Math.max(1, real) >= GOAL.recall;
-  const field = 'rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white';
+  const field = 'rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white';
 
   return (
-    <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 space-y-3 text-xs text-slate-300">
+    <div className="rounded-xl border border-gray-700 bg-gray-950/60 p-3 space-y-3 text-xs text-gray-300">
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Oyun" value={game} onChange={(e) => { reset(); setRegion(null); setGame(e.target.value); }} className={field}>
           {games.map((g) => <option key={g} value={g}>{g}</option>)}
@@ -186,15 +186,15 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
         </select>
         <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Klip başlığı (ör. Eleme)" className={`w-40 ${field}`} />
         <div className="flex-1" />
-        <button onClick={onClose} aria-label="Sihirbazı kapat" className="rounded-lg bg-slate-800 px-3 py-2 text-white"><X className="w-3.5 h-3.5" /></button>
+        <button onClick={onClose} aria-label="Sihirbazı kapat" className="rounded-lg bg-gray-800 px-3 py-2 text-white"><X className="w-3.5 h-3.5" /></button>
       </div>
-      <p className="max-w-2xl leading-relaxed text-slate-400">
+      <p className="max-w-2xl leading-relaxed text-gray-400">
         Klipte olayın bildirimi ekrandayken dur, bildirimin hep aynı kalan yazısını ya da simgesini sürükleyerek seç ve anı ekle.
         Ölüm listesinde kendi adını seç. Üç farklı an yeterlidir; sonraki anlarda bölge seçmene gerek yok, yeri biraz değişse de bulunur.
       </p>
 
       {!clip ? (
-        <p className="text-slate-400">Bu oyundan klip yok.</p>
+        <p className="text-gray-400">Bu oyundan klip yok.</p>
       ) : (
         <>
           <div className="flex gap-2 overflow-x-auto pb-1">
@@ -223,10 +223,10 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
           </RegionPicker>
           <div className="flex flex-wrap items-center gap-2">
             {[[-1, '−1 sn'], [-0.1, '−0,1'], [0.1, '+0,1'], [1, '+1 sn']].map(([by, name]) => (
-              <button key={name} onClick={() => seek(second + by)} className="rounded-lg bg-slate-800 px-2 py-1.5 text-white hover:bg-slate-700">{name}</button>
+              <button key={name} onClick={() => seek(second + by)} className="rounded-lg bg-gray-800 px-2 py-1.5 text-white hover:bg-gray-700">{name}</button>
             ))}
-            <input aria-label="Klipteki an" type="range" min="0" max={length || 1} step="0.05" value={second} onChange={(e) => seek(Number(e.target.value))} className="min-w-40 flex-1 accent-indigo-500" />
-            <span className="font-mono text-indigo-300">{formatClock(second)}</span>
+            <input aria-label="Klipteki an" type="range" min="0" max={length || 1} step="0.05" value={second} onChange={(e) => seek(Number(e.target.value))} className="min-w-40 flex-1 accent-brand-500" />
+            <span className="font-mono text-brand-300">{formatClock(second)}</span>
             {!busy && samples.length < MAX_SAMPLES && <Button onClick={addSample}><Plus className="w-3.5 h-3.5" /> Bu anı ekle</Button>}
           </div>
         </>
@@ -235,9 +235,9 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
       {samples.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {samples.map((s, i) => (
-            <span key={i} className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5">
+            <span key={i} className="flex items-center gap-1.5 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5">
               <button onClick={() => show(s.clip, s.second)} className="text-white hover:text-lime-300">{i + 1}. an · {formatClock(s.second)}</button>
-              <button onClick={() => removeSample(i)} aria-label={`${i + 1}. anı sil`} title={i ? 'Sil' : 'Bölge bu anda seçildi; silinirse baştan başlanır'} disabled={!!busy} className="text-slate-400 hover:text-red-400 disabled:opacity-40"><Trash2 className="w-3 h-3" /></button>
+              <button onClick={() => removeSample(i)} aria-label={`${i + 1}. anı sil`} title={i ? 'Sil' : 'Bölge bu anda seçildi; silinirse baştan başlanır'} disabled={!!busy} className="text-gray-400 hover:text-red-400 disabled:opacity-40"><Trash2 className="w-3 h-3" /></button>
             </span>
           ))}
           <div className="flex-1" />
@@ -251,36 +251,36 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
           )}
         </div>
       )}
-      {samples.length > 0 && samples.length < 3 && <p className="text-slate-500">{3 - samples.length} an daha eklersen algılama daha güvenilir olur.</p>}
+      {samples.length > 0 && samples.length < 3 && <p className="text-gray-500">{3 - samples.length} an daha eklersen algılama daha güvenilir olur.</p>}
       {message && <p className="text-amber-300">{message}</p>}
 
       {trial && (
-        <div className="space-y-2 border-t border-slate-800 pt-3">
+        <div className="space-y-2 border-t border-gray-800 pt-3">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <span>Yakalama: <b className="text-white">{percent(real - missed.length, real)}</b> (bilinen {real - missed.length}/{real} an)</span>
             <span>Doğruluk: <b className="text-white">{percent(right, right + wrong.length)}</b> ({right + wrong.length} bulgu{waiting.length ? `, ${waiting.length} tanesi kontrol bekliyor` : ''})</span>
-            <span className={good && !waiting.length ? 'text-lime-400' : 'text-slate-500'}>
+            <span className={good && !waiting.length ? 'text-lime-400' : 'text-gray-500'}>
               Hedef: doğruluk %{GOAL.precision * 100}, yakalama %{GOAL.recall * 100}{good && !waiting.length ? ' · ulaşıldı' : ''}
             </span>
             <label className="flex items-center gap-2">
               Eşik
-              <input type="range" min="50" max="98" value={Math.round(trial.trigger.threshold * 100)} onChange={(e) => judge(Number(e.target.value) / 100, verdicts)} className="w-24 accent-indigo-500" />
-              <span className="font-mono text-indigo-300">%{Math.round(trial.trigger.threshold * 100)}</span>
+              <input type="range" min="50" max="98" value={Math.round(trial.trigger.threshold * 100)} onChange={(e) => judge(Number(e.target.value) / 100, verdicts)} className="w-24 accent-brand-500" />
+              <span className="font-mono text-brand-300">%{Math.round(trial.trigger.threshold * 100)}</span>
             </label>
-            <span className="text-slate-500">{trial.clips.length} klip denendi</span>
+            <span className="text-gray-500">{trial.clips.length} klip denendi</span>
           </div>
           {[...waiting, ...wrong].map((f) => {
             const bad = wrong.includes(f);
             const say = (right) => judge(trial.trigger.threshold, [...verdicts.filter((v) => !near(v, f)), { clip: f.clip, second: f.second, right }]);
             return (
-              <div key={`${f.clip}:${f.second}`} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-1.5">
+              <div key={`${f.clip}:${f.second}`} className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-800 bg-gray-950/40 px-3 py-1.5">
                 <button onClick={() => show(f.clip, f.second + 0.5)} className="flex items-center gap-1.5 text-white hover:text-lime-300">
                   <Eye className="w-3.5 h-3.5" /> {byId(f.clip)?.title} · {formatClock(f.second)}
                 </button>
                 <div className="flex-1" />
                 {bad && <span className="text-red-300">Yanlış bulgu</span>}
-                <button onClick={() => say(true)} className="flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-white hover:bg-slate-700"><Check className="w-3 h-3" /> Doğru</button>
-                {!bad && <button onClick={() => say(false)} className="flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-white hover:bg-slate-700"><X className="w-3 h-3" /> Yanlış</button>}
+                <button onClick={() => say(true)} className="flex items-center gap-1 rounded-lg bg-gray-800 px-2 py-1 text-white hover:bg-gray-700"><Check className="w-3 h-3" /> Doğru</button>
+                {!bad && <button onClick={() => say(false)} className="flex items-center gap-1 rounded-lg bg-gray-800 px-2 py-1 text-white hover:bg-gray-700"><X className="w-3 h-3" /> Yanlış</button>}
               </div>
             );
           })}
@@ -291,7 +291,7 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
           ))}
           <div className="flex flex-wrap items-center gap-3">
             <Button tone="primary" onClick={save}>Algılayıcıyı ekle</Button>
-            <span className="text-slate-500">Klipte olup burada görünmeyen bir an varsa onu da örnek olarak ekleyip yeniden öğret.</span>
+            <span className="text-gray-500">Klipte olup burada görünmeyen bir an varsa onu da örnek olarak ekleyip yeniden öğret.</span>
           </div>
         </div>
       )}

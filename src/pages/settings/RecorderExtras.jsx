@@ -1,55 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, X, RefreshCw, FolderOpen, Camera, RotateCcw, Search, Copy } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
-
-// Ayarlar ekranıyla aynı görünümde küçük yapı taşları.
-export function Row({ title, text, children }) {
-  return (
-    <div className="flex items-start justify-between gap-6 border-b border-slate-800 py-4">
-      <div className="min-w-0">
-        <div className="text-sm font-semibold text-white">{title}</div>
-        {text && <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">{text}</p>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-export function Toggle({ checked, onChange }) {
-  return (
-    <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} className="h-5 w-5 accent-indigo-500 cursor-pointer" />
-  );
-}
-
-export function Choice({ value, onChange, options, className = '' }) {
-  return (
-    <select
-      value={String(value ?? '')}
-      onChange={(e) => onChange(e.target.value)}
-      className={`rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white ${className}`}
-    >
-      {options.map(([v, label]) => <option key={String(v)} value={String(v)}>{label}</option>)}
-    </select>
-  );
-}
-
-export function Slider({ value, onChange, min = 0, max = 200, suffix = '%', width = 'w-40' }) {
-  return (
-    <div className="flex items-center gap-3">
-      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className={`${width} accent-indigo-500`} />
-      <span className="w-14 text-right font-mono text-xs text-indigo-300">{value}{suffix}</span>
-    </div>
-  );
-}
-
-export function Button({ onClick, children, tone = 'default' }) {
-  const look = tone === 'primary' ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-slate-800 hover:bg-slate-700';
-  return (
-    <button onClick={onClick} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white ${look}`}>
-      {children}
-    </button>
-  );
-}
+import { Row, Toggle, Choice, Slider, Button } from '../../components/ui';
 
 // ---------------------------------------------------------------------------
 // Oyun başına ayarlar
@@ -140,8 +92,8 @@ export function GameProfilesPanel({ opt, setOpt }) {
   return (
     <div className="flex gap-5 py-4">
       <div className="w-56 shrink-0 space-y-2">
-        <label className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5">
-          <Search className="w-3.5 h-3.5 text-slate-500" />
+        <label className="flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5">
+          <Search className="w-3.5 h-3.5 text-gray-500" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Oyun ara" className="bg-transparent outline-none text-xs text-white w-full" />
         </label>
         <div className="max-h-[420px] overflow-y-auto space-y-0.5 pr-1">
@@ -151,7 +103,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
               <button
                 key={game}
                 onClick={() => setSelected(game)}
-                className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${current === game ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+                className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${current === game ? 'bg-brand-600 text-on-brand' : 'text-gray-300 hover:bg-gray-800'}`}
               >
                 <span className="truncate">{game}</span>
                 {has && <span className="ml-2 rounded bg-white/15 px-1 text-[9px] font-bold">ÖZEL</span>}
@@ -160,7 +112,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
           })}
         </div>
         <div className="flex gap-1.5">
-          <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Başka oyun adı" className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white" />
+          <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Başka oyun adı" className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white" />
           <button
             onClick={() => {
               const name = custom.trim();
@@ -169,7 +121,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
               setSelected(name);
               setCustom('');
             }}
-            className="rounded-lg bg-slate-800 px-2 text-white hover:bg-slate-700"
+            className="rounded-lg bg-gray-800 px-2 text-white hover:bg-gray-700"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -178,7 +130,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
 
       {current && (
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center justify-between border-b border-gray-800 pb-3">
             <h2 className="text-base font-bold text-white">{current}</h2>
             <div className="flex items-center gap-2">
               <Button onClick={applyAll}><Copy className="w-3.5 h-3.5" /> Tüm oyunlara uygula</Button>
@@ -193,7 +145,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
             <div className="flex flex-col items-end gap-1">
               <Choice value={profile.clipHotkey || ''} onChange={(v) => save({ clipHotkey: v })} options={[['', `Genel (${opt.clipHotkey || 'F8'})`], ...GAME_HOTKEYS.map((k) => [k, k])]} />
               {profile.clipHotkey && globalKeys.includes(profile.clipHotkey) && profile.clipHotkey !== opt.clipHotkey && <span className="text-[10px] text-amber-400">Bu tuş başka bir genel kısayolda kullanılıyor; o öncelikli.</span>}
-              {takenBy && <span className="text-[10px] text-slate-400">{takenBy.game} da aynı tuşu kullanıyor (her biri kendi oyununda çalışır).</span>}
+              {takenBy && <span className="text-[10px] text-gray-400">{takenBy.game} da aynı tuşu kullanıyor (her biri kendi oyununda çalışır).</span>}
             </div>
           </Row>
           <Row title="Oyun içi pano" text="Bu oyunda Alt+X panosundaki Pano sekmesi. Boş bırakırsan genel ayar geçerli.">
@@ -217,7 +169,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
             </div>
           </Row>
           <Row title="Ses kaynakları">
-            <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
+            <div className="grid grid-cols-2 gap-2 text-xs text-gray-300">
               {[['audioGame', 'Oyun'], ['audioDesktop', 'Masaüstü'], ['audioDiscord', 'Discord'], ['audioMic', 'Mikrofon']].map(([key, label]) => (
                 <label key={key} className="flex items-center justify-between gap-2">
                   {label}
@@ -228,7 +180,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
           </Row>
           <Row title="Otomatik klip" text="Bu oyunda hangi olaylar klip üretsin. Kapalıysa bu oyunda hiç otomatik klip alınmaz.">
             <div className="space-y-1.5">
-              <label className="flex items-center justify-end gap-2 text-xs text-slate-300">
+              <label className="flex items-center justify-end gap-2 text-xs text-gray-300">
                 Otomatik klip açık
                 <Toggle
                   checked={!muted}
@@ -239,10 +191,10 @@ export function GameProfilesPanel({ opt, setOpt }) {
                 />
               </label>
               {!muted && inCatalog && (
-                <p className="max-w-[260px] text-right text-[11px] text-slate-400">Bu oyunun olayları (2K, 3K, Headshot…) ve olay başına süreler: <b className="text-slate-300">Otomatik klip</b> sayfasında.</p>
+                <p className="max-w-[260px] text-right text-[11px] text-gray-400">Bu oyunun olayları (2K, 3K, Headshot…) ve olay başına süreler: <b className="text-gray-300">Otomatik klip</b> sayfasında.</p>
               )}
               {!muted && !inCatalog && events.map(({ id: kind, label }) => (
-                <label key={kind} className="flex items-center justify-end gap-2 text-xs text-slate-300">
+                <label key={kind} className="flex items-center justify-end gap-2 text-xs text-gray-300">
                   {label}
                   <Toggle checked={isOn(kind)} onChange={(on) => toggleEvent(kind, on)} />
                 </label>
@@ -250,10 +202,10 @@ export function GameProfilesPanel({ opt, setOpt }) {
             </div>
           </Row>
           <Row title="Olay öncesi / sonrası" text="Otomatik kliplerde olaydan önce ve sonra kaç saniye alınsın (0 = varsayılan).">
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <input type="number" min="0" max="120" value={profile.preRollSeconds || 0} onChange={(e) => save({ preRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+            <div className="flex items-center gap-2 text-xs text-gray-400">
+              <input type="number" min="0" max="120" value={profile.preRollSeconds || 0} onChange={(e) => save({ preRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               sn önce
-              <input type="number" min="0" max="30" value={profile.postRollSeconds || 0} onChange={(e) => save({ postRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+              <input type="number" min="0" max="30" value={profile.postRollSeconds || 0} onChange={(e) => save({ postRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               sn sonra
             </div>
           </Row>
@@ -299,7 +251,7 @@ export function AudioMixPanel({ opt, setOpt }) {
             <Row key={app.exe} title={app.exe} text="Uygulama kayıt başladığında açık olmalı.">
               <div className="flex items-center gap-2">
                 <Slider value={app.volume ?? 100} onChange={(v) => setOpt({ audioApps: list.map((a, i) => (i === index ? { ...a, volume: v } : a)) })} />
-                <button onClick={() => setOpt({ audioApps: list.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-slate-800">
+                <button onClick={() => setOpt({ audioApps: list.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -385,7 +337,7 @@ export function WebcamPanel({ opt, setOpt }) {
             </div>
           </Row>
           {(preview || error) && (
-            <div className="py-3 border-b border-slate-800">
+            <div className="py-3 border-b border-gray-800">
               {error ? <p className="text-xs text-red-400">{error}</p> : <img src={preview} alt="" className="h-36 rounded-lg" />}
             </div>
           )}
@@ -393,9 +345,9 @@ export function WebcamPanel({ opt, setOpt }) {
             <>
               <Row title="Konum ve boyut" text="Kutu, kaydedilen görüntünün içindeki konumu gösterir.">
                 <div className="flex items-start gap-4">
-                  <div className="relative w-48 aspect-video rounded-md bg-slate-800 ring-1 ring-slate-700 overflow-hidden">
+                  <div className="relative w-48 aspect-video rounded-md bg-gray-800 ring-1 ring-gray-700 overflow-hidden">
                     <div
-                      className="absolute bg-indigo-500/80"
+                      className="absolute bg-brand-500/80"
                       style={{
                         width: `${boxW}%`,
                         height: `${boxH}%`,
@@ -405,7 +357,7 @@ export function WebcamPanel({ opt, setOpt }) {
                       }}
                     />
                   </div>
-                  <div className="space-y-2 text-xs text-slate-400">
+                  <div className="space-y-2 text-xs text-gray-400">
                     <label className="flex items-center gap-2">Yatay <Slider value={x} onChange={(v) => setOpt({ webcamX: v })} max={100} width="w-28" /></label>
                     <label className="flex items-center gap-2">Dikey <Slider value={y} onChange={(v) => setOpt({ webcamY: v })} max={100} width="w-28" /></label>
                     <label className="flex items-center gap-2">Boyut <Slider value={size} onChange={(v) => setOpt({ webcamSize: v })} min={8} max={60} width="w-28" /></label>
@@ -439,15 +391,15 @@ export function StoragePanel({ opt, setOpt }) {
     <>
       <Row title="Yedek klasör (disk dolarsa)" text={`Kayıt diskinde ${opt.minFreeGb ?? 5} GB'tan az yer kalırsa klipler buraya yazılır.`}>
         <div className="flex items-center gap-2">
-          <input value={opt.fallbackDir || ''} onChange={(e) => setOpt({ fallbackDir: e.target.value })} placeholder="Ör. D:\\Klipler" className="w-56 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+          <input value={opt.fallbackDir || ''} onChange={(e) => setOpt({ fallbackDir: e.target.value })} placeholder="Ör. D:\\Klipler" className="w-56 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
           <Button onClick={async () => { const f = await pick(); if (f) setOpt({ fallbackDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
-          <input type="number" min="1" max="500" value={opt.minFreeGb ?? 5} onChange={(e) => setOpt({ minFreeGb: Number(e.target.value) })} className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
-          <span className="text-xs text-slate-400">GB</span>
+          <input type="number" min="1" max="500" value={opt.minFreeGb ?? 5} onChange={(e) => setOpt({ minFreeGb: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+          <span className="text-xs text-gray-400">GB</span>
         </div>
       </Row>
       <Row title="FFmpeg klasörü" text="Boş bırakılırsa uygulamayla gelen FFmpeg kullanılır. Kendi derlemeni (ör. x264 içeren GPL sürümü) kullanmak için ffmpeg.exe ve ffprobe.exe'nin bulunduğu klasörü seç.">
         <div className="flex items-center gap-2">
-          <input value={opt.ffmpegDir || ''} onChange={(e) => setOpt({ ffmpegDir: e.target.value })} placeholder="Paketli FFmpeg" className="w-56 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white" />
+          <input value={opt.ffmpegDir || ''} onChange={(e) => setOpt({ ffmpegDir: e.target.value })} placeholder="Paketli FFmpeg" className="w-56 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
           <Button onClick={async () => { const f = await pick(); if (f) setOpt({ ffmpegDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
         </div>
       </Row>
@@ -455,7 +407,7 @@ export function StoragePanel({ opt, setOpt }) {
         <select
           value={String(opt.compressAfterDays ?? 0)}
           onChange={(e) => setOpt({ compressAfterDays: Number(e.target.value) })}
-          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+          className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
         >
           <option value="0">Kapalı</option>
           <option value="14">14 günden eski</option>
@@ -468,12 +420,12 @@ export function StoragePanel({ opt, setOpt }) {
         <div className="flex flex-col items-end gap-2">
           {linked.map((dir) => (
             <div key={dir} className="flex items-center gap-2">
-              <span className="max-w-[260px] truncate rounded-lg bg-slate-900 px-2 py-1.5 text-xs text-slate-300" title={dir}>{dir}</span>
-              <button onClick={() => setOpt({ linkedDirs: linked.filter((d) => d !== dir) })} className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-slate-800"><X className="w-3.5 h-3.5" /></button>
+              <span className="max-w-[260px] truncate rounded-lg bg-gray-900 px-2 py-1.5 text-xs text-gray-300" title={dir}>{dir}</span>
+              <button onClick={() => setOpt({ linkedDirs: linked.filter((d) => d !== dir) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800"><X className="w-3.5 h-3.5" /></button>
             </div>
           ))}
           <div className="flex items-center gap-2">
-            {scan && <span className="text-[11px] text-slate-400">{scan}</span>}
+            {scan && <span className="text-[11px] text-gray-400">{scan}</span>}
             <Button
               onClick={async () => {
                 setScan('Taranıyor…');

@@ -84,26 +84,26 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="border-b border-slate-800/80 pb-5">
+      <div className="border-b border-gray-800/80 pb-5">
         <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
-          <Scissors className="w-6 h-6 text-indigo-400" />
+          <Scissors className="w-6 h-6 text-brand-400" />
           <span>Pro Dahili Espor Video Editörü</span>
         </h1>
-        <p className="text-sm text-slate-400 mt-1">
+        <p className="text-sm text-gray-400 mt-1">
           Harici programlara gerek kalmadan klibinizi kırpın, ağır çekim (Slow-Mo), yakınlaştırma (Zoom), yazı/meme ekleyin ve çok kanallı ses miksajı yapın.
         </p>
       </div>
 
       {/* Export Result Success Banner */}
       {exportedClip && (
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-950/60 to-slate-900 border border-indigo-500/40 flex items-center justify-between shadow-2xl">
+        <div className="p-5 rounded-2xl bg-gradient-to-r from-brand-950/60 to-gray-900 border border-brand-500/40 flex items-center justify-between shadow-2xl">
           <div className="flex items-center space-x-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30">
               <Check className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Klip Başarıyla Düzenlendi & Dışa Aktarıldı!</h3>
-              <p className="text-xs text-slate-400 font-mono">
+              <p className="text-xs text-gray-400 font-mono">
                 {exportedClip.title} • {exportedClip.duration}s • {(exportedClip.fileSize / 1024 / 1024).toFixed(1)} MB
               </p>
             </div>
@@ -112,7 +112,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
           <div className="flex items-center space-x-2">
             <button
               onClick={() => onSelectClip(exportedClip)}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition"
+              className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>Oynat</span>
@@ -120,7 +120,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
             <a
               href={exportedClip.videoUrl}
               download
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-md shadow-indigo-600/30 transition"
+              className="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-on-brand rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-md shadow-brand-600/30 transition"
             >
               <Download className="w-3.5 h-3.5" />
               <span>İndir (.mp4)</span>
@@ -134,14 +134,14 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
         {/* Left: Video Preview & Trimmer (2 cols) */}
         <div className="lg:col-span-2 space-y-4">
           {/* Select Clip Dropdown */}
-          <div className="flex items-center space-x-3 bg-slate-900/80 p-3.5 rounded-2xl border border-slate-800">
-            <Film className="w-4 h-4 text-indigo-400 shrink-0" />
+          <div className="flex items-center space-x-3 bg-gray-900/80 p-3.5 rounded-2xl border border-gray-800">
+            <Film className="w-4 h-4 text-brand-400 shrink-0" />
             <div className="flex-1">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">Düzenlenecek Klibi Seçin</label>
+              <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-0.5">Düzenlenecek Klibi Seçin</label>
               <select
                 value={selectedClip?.id || ''}
                 onChange={(e) => handleClipChange(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-medium"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-brand-500 font-medium"
               >
                 {clips.map(c => (
                   <option key={c.id} value={c.id}>
@@ -153,7 +153,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
           </div>
 
           {/* Player Container */}
-          <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl flex items-center justify-center">
+          <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-gray-800 shadow-2xl flex items-center justify-center">
             {selectedClip ? (
               <video
                 src={selectedClip.videoUrl}
@@ -162,15 +162,15 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                 playsInline
               />
             ) : (
-              <div className="text-xs text-slate-500">Klip seçilmedi</div>
+              <div className="text-xs text-gray-500">Klip seçilmedi</div>
             )}
           </div>
 
           {/* Trimmer Controls */}
-          <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+          <div className="p-5 rounded-2xl bg-gray-900/90 border border-gray-800 space-y-3">
             <div className="flex justify-between items-center text-xs">
               <span className="font-bold text-white flex items-center space-x-1.5">
-                <Scissors className="w-4 h-4 text-indigo-400" />
+                <Scissors className="w-4 h-4 text-brand-400" />
                 <span>Kırpma Zaman Aralığı (Trim Range)</span>
               </span>
               <span className="font-mono text-cyan-400 font-bold">
@@ -180,7 +180,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Başlangıç (sn)</label>
+                <label className="text-[11px] text-gray-400 block mb-1">Başlangıç (sn)</label>
                 <input
                   type="number"
                   min={0}
@@ -188,12 +188,12 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                   step={0.5}
                   value={startTime}
                   onChange={(e) => setStartTime(Number(e.target.value))}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Bitiş (sn)</label>
+                <label className="text-[11px] text-gray-400 block mb-1">Bitiş (sn)</label>
                 <input
                   type="number"
                   min={startTime}
@@ -201,7 +201,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                   step={0.5}
                   value={endTime}
                   onChange={(e) => setEndTime(Number(e.target.value))}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500"
                 />
               </div>
             </div>
@@ -211,15 +211,15 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
         {/* Right: Visual Effects & Multi-Track Audio Mixer (1 col) */}
         <div className="space-y-4">
           {/* Visual Effects Tool */}
-          <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 shadow-xl">
+          <div className="p-5 rounded-2xl bg-gray-900/90 border border-gray-800 space-y-4 shadow-xl">
             <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-              <Sparkles className="w-4 h-4 text-indigo-400" />
+              <Sparkles className="w-4 h-4 text-brand-400" />
               <span>Görsel Efektler (Visual Effects)</span>
             </h3>
 
             {/* Slow-mo Buttons */}
             <div className="space-y-1.5 text-xs">
-              <label className="text-slate-400 font-medium flex items-center space-x-1">
+              <label className="text-gray-400 font-medium flex items-center space-x-1">
                 <Clock className="w-3.5 h-3.5 text-amber-400" />
                 <span>Ağır Çekim (Slow-Mo)</span>
               </label>
@@ -234,8 +234,8 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                     onClick={() => setSpeed(s.val)}
                     className={`py-1.5 rounded-lg transition text-center ${
                       speed === s.val
-                        ? 'bg-indigo-600 text-white font-bold shadow-sm'
-                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                        ? 'bg-brand-600 text-on-brand font-bold shadow-sm'
+                        : 'bg-gray-950 text-gray-400 hover:text-white border border-gray-800'
                     }`}
                   >
                     {s.label}
@@ -246,7 +246,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
 
             {/* Zoom / Punch-in */}
             <div className="space-y-1.5 text-xs">
-              <label className="text-slate-400 font-medium flex items-center space-x-1">
+              <label className="text-gray-400 font-medium flex items-center space-x-1">
                 <ZoomIn className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Crosshair Yakınlaştırma (Digital Zoom)</span>
               </label>
@@ -262,7 +262,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                     className={`py-1.5 rounded-lg transition text-center ${
                       zoom === z.val
                         ? 'bg-cyan-600 text-white font-bold shadow-sm'
-                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                        : 'bg-gray-950 text-gray-400 hover:text-white border border-gray-800'
                     }`}
                   >
                     {z.label}
@@ -273,7 +273,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
 
             {/* Text / Meme Caption */}
             <div className="space-y-1.5 text-xs">
-              <label className="text-slate-400 font-medium flex items-center space-x-1">
+              <label className="text-gray-400 font-medium flex items-center space-x-1">
                 <Type className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Meme & Metin Başlığı (Caption)</span>
               </label>
@@ -282,13 +282,13 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                 placeholder="Örn: NO SCOPE INSANE FLICK!"
                 value={textOverlay}
                 onChange={(e) => setTextOverlay(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-bold"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-500 font-bold"
               />
             </div>
           </div>
 
           {/* Multi-Track Audio Mixer */}
-          <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 shadow-xl">
+          <div className="p-5 rounded-2xl bg-gray-900/90 border border-gray-800 space-y-4 shadow-xl">
             <h3 className="text-sm font-bold text-white flex items-center space-x-2">
               <Volume2 className="w-4 h-4 text-cyan-400" />
               <span>Çok Kanallı Ses Mikseri (Multi-Track)</span>
@@ -297,10 +297,10 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
             {/* Game Sound */}
             <div className="space-y-1 text-xs">
               <div className="flex justify-between items-center">
-                <span className="text-slate-300 font-medium">Oyun Sesi (Game Sound)</span>
+                <span className="text-gray-300 font-medium">Oyun Sesi (Game Sound)</span>
                 <button
                   onClick={() => setGameMuted(!gameMuted)}
-                  className={`p-1 rounded ${gameMuted ? 'text-red-400' : 'text-slate-400 hover:text-white'}`}
+                  className={`p-1 rounded ${gameMuted ? 'text-red-400' : 'text-gray-400 hover:text-white'}`}
                 >
                   {gameMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
@@ -311,17 +311,17 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                 max={150}
                 value={gameMuted ? 0 : gameVol}
                 onChange={(e) => setGameVol(Number(e.target.value))}
-                className="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                className="w-full h-1.5 bg-gray-950 rounded-lg appearance-none cursor-pointer accent-brand-500"
               />
             </div>
 
             {/* Microphone */}
             <div className="space-y-1 text-xs">
               <div className="flex justify-between items-center">
-                <span className="text-slate-300 font-medium">Mikrofon (Voice)</span>
+                <span className="text-gray-300 font-medium">Mikrofon (Voice)</span>
                 <button
                   onClick={() => setMicMuted(!micMuted)}
-                  className={`p-1 rounded ${micMuted ? 'text-red-400' : 'text-slate-400 hover:text-white'}`}
+                  className={`p-1 rounded ${micMuted ? 'text-red-400' : 'text-gray-400 hover:text-white'}`}
                 >
                   {micMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
@@ -332,17 +332,17 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                 max={150}
                 value={micMuted ? 0 : micVol}
                 onChange={(e) => setMicVol(Number(e.target.value))}
-                className="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                className="w-full h-1.5 bg-gray-950 rounded-lg appearance-none cursor-pointer accent-cyan-500"
               />
             </div>
 
             {/* Discord */}
             <div className="space-y-1 text-xs">
               <div className="flex justify-between items-center">
-                <span className="text-slate-300 font-medium">Discord / Sesli Sohbet</span>
+                <span className="text-gray-300 font-medium">Discord / Sesli Sohbet</span>
                 <button
                   onClick={() => setDiscordMuted(!discordMuted)}
-                  className={`p-1 rounded ${discordMuted ? 'text-red-400' : 'text-slate-400 hover:text-white'}`}
+                  className={`p-1 rounded ${discordMuted ? 'text-red-400' : 'text-gray-400 hover:text-white'}`}
                 >
                   {discordMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
@@ -353,7 +353,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                 max={150}
                 value={discordMuted ? 0 : discordVol}
                 onChange={(e) => setDiscordVol(Number(e.target.value))}
-                className="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                className="w-full h-1.5 bg-gray-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
               />
             </div>
           </div>
@@ -368,7 +368,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
           <button
             onClick={handleExport}
             disabled={isRendering || !selectedClip}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center space-x-2 shadow-xl shadow-indigo-600/25 transition active:scale-95"
+            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-brand-600 via-brand-500 to-cyan-500 hover:from-brand-500 hover:to-cyan-400 disabled:opacity-40 text-on-brand font-bold text-xs flex items-center justify-center space-x-2 shadow-xl shadow-brand-600/25 transition active:scale-95"
           >
             <Sparkles className={`w-4 h-4 ${isRendering ? 'animate-spin' : ''}`} />
             <span>{isRendering ? 'NVENC ile Donanım Render Ediliyor...' : 'Klibi Düzenle & Dışa Aktar'}</span>

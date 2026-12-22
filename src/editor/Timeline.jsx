@@ -38,7 +38,7 @@ export function ToolPalette({ tool, setTool }) {
         const on = tool === t.id;
         return (
           <button key={t.id} onClick={() => setTool(t.id)} title={`${t.label} (${t.key.toUpperCase()}) — ${t.hint}`}
-            className={`w-7 h-7 rounded-md flex items-center justify-center transition ${on ? 'bg-[#c6f432] text-black' : 'text-white/55 hover:text-white hover:bg-white/10'}`}>
+            className={`w-7 h-7 rounded-md flex items-center justify-center transition ${on ? 'bg-brand-400 text-black' : 'text-white/55 hover:text-white hover:bg-white/10'}`}>
             <Icon className="w-3.5 h-3.5" />
           </button>
         );
@@ -152,10 +152,10 @@ function AudioEnvelope({ item, zoom, height, onEnvelope }) {
     <>
       <div onPointerDown={drag('vol')} title={`Ses seviyesi %${Math.round(vol * 100)} — yukarı/aşağı sürükle`}
         className="absolute h-2 -mt-1 cursor-ns-resize group/vol" style={{ top: y, left: fi, right: fo }}>
-        <div className="h-px mt-1 bg-[#c6f432] group-hover/vol:h-0.5" />
+        <div className="h-px mt-1 bg-brand-400 group-hover/vol:h-0.5" />
       </div>
-      <div onPointerDown={drag('in')} title="Yavaşça aç — sürükle" className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-[#c6f432] ring-1 ring-black/60 cursor-ew-resize" style={{ left: Math.max(5, fi), top: y }} />
-      <div onPointerDown={drag('out')} title="Yavaşça kapat — sürükle" className="absolute w-2.5 h-2.5 -mr-[5px] -mt-[5px] rounded-full bg-[#c6f432] ring-1 ring-black/60 cursor-ew-resize" style={{ right: Math.max(5, fo), top: y }} />
+      <div onPointerDown={drag('in')} title="Yavaşça aç — sürükle" className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-brand-400 ring-1 ring-black/60 cursor-ew-resize" style={{ left: Math.max(5, fi), top: y }} />
+      <div onPointerDown={drag('out')} title="Yavaşça kapat — sürükle" className="absolute w-2.5 h-2.5 -mr-[5px] -mt-[5px] rounded-full bg-brand-400 ring-1 ring-black/60 cursor-ew-resize" style={{ right: Math.max(5, fo), top: y }} />
     </>
   );
 }
@@ -199,7 +199,7 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
         {item.duck > 0 && <span className="text-[9px] px-1 rounded bg-black/40 text-white shrink-0">kısma</span>}
         {item.freeze && <span className="text-[9px] px-1 rounded bg-black/40 text-white shrink-0">❄</span>}
         {item.linkGroup && <Link2 className="w-3 h-3 text-white/70 shrink-0" title="Bağlı" />}
-        {item.bundleId && <span className="text-[9px] font-black text-[#c6f432] shrink-0" title="Grup">G</span>}
+        {item.bundleId && <span className="text-[9px] font-black text-brand-400 shrink-0" title="Grup">G</span>}
         {item.muted && !item.audioSplit && <VolumeX className="w-3 h-3 text-white/80 shrink-0" />}
       </div>
       {item.fadeIn > 0 && <div className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-black/50 to-transparent pointer-events-none" style={{ width: item.fadeIn * zoom }} />}
@@ -214,7 +214,7 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
       {(item.beats || []).map((b) => {
         const local = (b - (item.in || 0)) / (item.speed || 1);
         if (local < 0 || local > item.duration) return null;
-        return <span key={`b${b}`} className="absolute top-0 bottom-0 w-px bg-[#c6f432]/70 pointer-events-none" style={{ left: local * zoom }} />;
+        return <span key={`b${b}`} className="absolute top-0 bottom-0 w-px bg-brand-400/70 pointer-events-none" style={{ left: local * zoom }} />;
       })}
       {allKeyframeTimes(item).map((t) => (
         <span key={t} title="Anahtar kare" className="absolute bottom-0.5 w-2 h-2 -ml-1 rotate-45 bg-amber-300 ring-1 ring-black/60 pointer-events-none" style={{ left: t * zoom }} />
@@ -239,7 +239,7 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
         <button
           title="Geçiş"
           onPointerDown={(e) => { e.stopPropagation(); onSelectTransition(item.id, 'in'); }}
-          className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 rotate-45 rounded-sm ${transitionSelected === 'in' ? 'bg-[#c6f432]' : 'bg-white'} shadow`}
+          className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 rotate-45 rounded-sm ${transitionSelected === 'in' ? 'bg-brand-400' : 'bg-white'} shadow`}
           style={{ left: -2 }}
         />
       )}
@@ -247,7 +247,7 @@ function TimelineItem({ item, zoom, height, selected, linked, onPointerDown, sho
         <button
           title="Klip sonu geçişi"
           onPointerDown={(e) => { e.stopPropagation(); onSelectTransition(item.id, 'out'); }}
-          className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 rotate-45 rounded-sm ${transitionSelected === 'out' ? 'bg-[#c6f432]' : 'bg-white'} shadow`}
+          className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 rotate-45 rounded-sm ${transitionSelected === 'out' ? 'bg-brand-400' : 'bg-white'} shadow`}
           style={{ right: -2 }}
         />
       )}
@@ -273,7 +273,7 @@ function Ruler({ zoom, duration, width, onSeekStart, markers = [], events = [], 
   return (
     <div className="sticky top-0 z-20 bg-[#141416] cursor-pointer" style={{ height: RULER_H, width: total * zoom + 200 }} onPointerDown={onSeekStart}>
       {inOut && inOut.a != null && (
-        <div className="absolute bottom-0 h-2 bg-[#c6f432]/45 border-x-2 border-[#c6f432] pointer-events-none" title="Giriş / çıkış aralığı" style={{ left: inOut.a * zoom, width: Math.max(2, ((inOut.b ?? duration) - inOut.a) * zoom) }} />
+        <div className="absolute bottom-0 h-2 bg-brand-400/45 border-x-2 border-brand-400 pointer-events-none" title="Giriş / çıkış aralığı" style={{ left: inOut.a * zoom, width: Math.max(2, ((inOut.b ?? duration) - inOut.a) * zoom) }} />
       )}
       {ticks}
       {events.map((ev, i) => {
@@ -296,7 +296,7 @@ function Ruler({ zoom, duration, width, onSeekStart, markers = [], events = [], 
           title={`İşaretçi · ${fmtTime(m.t)} — sağ tık: kaldır`}
           onPointerDown={(e) => { e.stopPropagation(); if (e.button === 0) onJump(m.t); }}
           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMarkerRemove(m.id); }}
-          className="absolute top-0 -ml-[5px] w-[10px] h-3 bg-[#c6f432] [clip-path:polygon(0_0,100%_0,100%_65%,50%_100%,0_65%)]"
+          className="absolute top-0 -ml-[5px] w-[10px] h-3 bg-brand-400 [clip-path:polygon(0_0,100%_0,100%_65%,50%_100%,0_65%)]"
           style={{ left: m.t * zoom }}
         />
       ))}
@@ -837,7 +837,7 @@ export default function Timeline({
           <div className="flex flex-wrap gap-1">
             {SPEEDS.map((v) => (
               <button key={v} disabled={!timed.length} onClick={runMenu(() => commit((p) => timed.reduce((acc, it) => setSpeed(acc, it.id, v), p)))}
-                className={`h-6 px-1.5 rounded text-[11px] font-semibold disabled:opacity-35 ${timed.length && timed.every((i) => (i.speed || 1) === v) ? 'bg-[#c6f432] text-black' : 'bg-white/10 text-white/80 hover:bg-white/20'}`}>{v}x</button>
+                className={`h-6 px-1.5 rounded text-[11px] font-semibold disabled:opacity-35 ${timed.length && timed.every((i) => (i.speed || 1) === v) ? 'bg-brand-400 text-black' : 'bg-white/10 text-white/80 hover:bg-white/20'}`}>{v}x</button>
             ))}
           </div>
         </div>
@@ -858,7 +858,7 @@ export default function Timeline({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex bg-[#111113]">
+    <div className="flex-1 min-h-0 flex bg-gray-950">
       {setTool && <ToolPalette tool={tool} setTool={setTool} />}
       <div
         ref={scrollRef}
@@ -870,7 +870,7 @@ export default function Timeline({
         <div className="relative" style={{ width: contentW + HEAD_W, minHeight: '100%' }}>
           <div className="flex sticky top-0 z-30">
             <div className="sticky left-0 z-30 bg-[#141416] shrink-0 flex items-center px-2 border-r border-b border-white/5" style={{ width: HEAD_W, height: RULER_H }}>
-              <span className="font-mono text-[12px] font-bold text-[#c6f432] tracking-tight" title="Oynatma kafası (saat:dakika:saniye:kare)">{timecode(time, fps)}</span>
+              <span className="font-mono text-[12px] font-bold text-brand-400 tracking-tight" title="Oynatma kafası (saat:dakika:saniye:kare)">{timecode(time, fps)}</span>
             </div>
             <Ruler
               zoom={zoom}
@@ -900,7 +900,7 @@ export default function Timeline({
                         <input autoFocus defaultValue={track.name} onPointerDown={(e) => e.stopPropagation()}
                           onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null); }}
                           onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v && v !== track.name) patchTrack(track.id, { name: v }); setRenaming(null); }}
-                          className="min-w-0 flex-1 h-5 rounded bg-black/50 px-1 text-[11px] text-white outline-none ring-1 ring-[#c6f432]" />
+                          className="min-w-0 flex-1 h-5 rounded bg-black/50 px-1 text-[11px] text-white outline-none ring-1 ring-brand-400" />
                       ) : (
                         <span onDoubleClick={() => setRenaming(track.id)} title={`${track.name} — çift tıkla: yeniden adlandır · sağ tık: iz menüsü`} className="text-[11px] font-semibold truncate cursor-text">{track.name}</span>
                       )}
@@ -915,13 +915,13 @@ export default function Timeline({
                         {track.muted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
                       </button>
                       {track.kind === 'audio' && (
-                        <button title="Solo: yalnızca bu izi dinle" onClick={() => toggleTrack(track, 'solo')} className={`w-4 h-4 rounded-[3px] text-[9px] font-black leading-none flex items-center justify-center ${track.solo ? 'bg-[#c6f432] text-black' : 'text-white/50 hover:text-white ring-1 ring-white/30'}`}>S</button>
+                        <button title="Solo: yalnızca bu izi dinle" onClick={() => toggleTrack(track, 'solo')} className={`w-4 h-4 rounded-[3px] text-[9px] font-black leading-none flex items-center justify-center ${track.solo ? 'bg-brand-400 text-black' : 'text-white/50 hover:text-white ring-1 ring-white/30'}`}>S</button>
                       )}
                       <button title={track.locked ? 'Kilidi aç' : 'Kilitle'} onClick={() => toggleTrack(track, 'locked')} className="text-white/50 hover:text-white">
                         {track.locked ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Unlock className="w-3.5 h-3.5" />}
                       </button>
                     </div>
-                    <div onPointerDown={(e) => startResize(e, track)} title="İz yüksekliği — sürükle" className="absolute left-0 right-0 -bottom-[3px] h-[6px] cursor-row-resize z-10 hover:bg-[#c6f432]/40" />
+                    <div onPointerDown={(e) => startResize(e, track)} title="İz yüksekliği — sürükle" className="absolute left-0 right-0 -bottom-[3px] h-[6px] cursor-row-resize z-10 hover:bg-brand-400/40" />
                   </div>
                 );
               })}
@@ -937,7 +937,7 @@ export default function Timeline({
               onPointerLeave={() => setHoverT(null)}
             >
               {inOut?.a != null && (
-                <div className="absolute top-0 bottom-0 bg-[#c6f432]/[0.06] border-x border-[#c6f432]/40 pointer-events-none" style={{ left: inOut.a * zoom, width: Math.max(1, ((inOut.b ?? duration) - inOut.a) * zoom) }} />
+                <div className="absolute top-0 bottom-0 bg-brand-400/[0.06] border-x border-brand-400/40 pointer-events-none" style={{ left: inOut.a * zoom, width: Math.max(1, ((inOut.b ?? duration) - inOut.a) * zoom) }} />
               )}
               {rows.map(({ track, y, h }) => (
                 <div key={track.id} className={`absolute left-0 right-0 border-b border-white/[0.06] ${track.kind === 'audio' ? 'bg-white/[0.012]' : ''} ${track.hidden ? 'opacity-40' : ''}`} style={{ top: y, height: h }}>
@@ -967,22 +967,22 @@ export default function Timeline({
                 </div>
               ))}
               {gapRow && (
-                <div title="Boşluk — Delete ile kapat" className="absolute pointer-events-none rounded-sm bg-[#c6f432]/15 ring-1 ring-[#c6f432]" style={{ left: selection.start * zoom, width: (selection.end - selection.start) * zoom, top: gapRow.y + 3, height: gapRow.h - 6 }} />
+                <div title="Boşluk — Delete ile kapat" className="absolute pointer-events-none rounded-sm bg-brand-400/15 ring-1 ring-brand-400" style={{ left: selection.start * zoom, width: (selection.end - selection.start) * zoom, top: gapRow.y + 3, height: gapRow.h - 6 }} />
               )}
               <div className="absolute left-0 right-0 flex items-center gap-1 px-2 text-[10px] text-white/25" style={{ top: totalH + 8 }}>
                 <Plus className="w-3 h-3" /> Yeni iz için öğeyi buraya bırak
               </div>
               {marquee && (
-                <div className="absolute pointer-events-none z-30 border border-[#c6f432] bg-[#c6f432]/10 rounded-sm" style={{ left: marquee.ta * zoom, top: marquee.ya, width: Math.max(1, (marquee.tb - marquee.ta) * zoom), height: Math.max(1, marquee.yb - marquee.ya) }} />
+                <div className="absolute pointer-events-none z-30 border border-brand-400 bg-brand-400/10 rounded-sm" style={{ left: marquee.ta * zoom, top: marquee.ya, width: Math.max(1, (marquee.tb - marquee.ta) * zoom), height: Math.max(1, marquee.yb - marquee.ya) }} />
               )}
               {(project.markers || []).map((m) => (
-                <div key={`ml${m.id}`} className="absolute top-0 bottom-0 w-px bg-[#c6f432]/35 pointer-events-none" style={{ left: m.t * zoom }} />
+                <div key={`ml${m.id}`} className="absolute top-0 bottom-0 w-px bg-brand-400/35 pointer-events-none" style={{ left: m.t * zoom }} />
               ))}
               {tool === 'razor' && hoverT != null && (
                 <div className="absolute top-0 w-px bg-red-400 pointer-events-none z-30" style={{ left: hoverT * zoom, height: totalH }} />
               )}
               {dropHint && (
-                <div className="absolute pointer-events-none border-2 border-dashed border-[#c6f432] rounded-md" style={{ left: dropHint.t * zoom, top: dropHint.y + 2, width: 80, height: dropHint.h - 4 }} />
+                <div className="absolute pointer-events-none border-2 border-dashed border-brand-400 rounded-md" style={{ left: dropHint.t * zoom, top: dropHint.y + 2, width: 80, height: dropHint.h - 4 }} />
               )}
             </div>
           </div>

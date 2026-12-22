@@ -27,7 +27,7 @@ function EventBar({ marks = [], duration = 0 }) {
   const span = Math.max(duration || 0, ...marks.map((m) => Number(m.seconds) || 0), 1);
   if (!marks.length) return null;
   return (
-    <div className="relative h-8 rounded-lg bg-slate-950 border border-slate-800">
+    <div className="relative h-8 rounded-lg bg-gray-950 border border-gray-800">
       {marks.map((m, i) => {
         const marker = { kind: m.kind || 'bookmark', label: m.label };
         const left = Math.min(98, Math.max(2, ((Number(m.seconds) || 0) / span) * 100));
@@ -200,13 +200,13 @@ export default function FullSessionView({ activeGame }) {
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/80 pb-5">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-800/80 pb-5">
         <div>
           <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
-            <Disc className={`w-6 h-6 ${sessionStatus.isRecording ? 'text-red-500 animate-pulse' : 'text-indigo-400'}`} />
+            <Disc className={`w-6 h-6 ${sessionStatus.isRecording ? 'text-red-500 animate-pulse' : 'text-brand-400'}`} />
             <span>Tam Oturum & Maç Kaydı (Longplay)</span>
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-gray-400 mt-1">
             Kısa kliplerin ötesinde; tüm maçı veya yayın oturumunuzu kesintisiz kaydedin, anında silin veya yönetin.
           </p>
         </div>
@@ -215,8 +215,8 @@ export default function FullSessionView({ activeGame }) {
           onClick={() => setShowConfig(!showConfig)}
           className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition border ${
             showConfig 
-              ? 'bg-indigo-600 text-white border-indigo-500' 
-              : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+              ? 'bg-brand-600 text-on-brand border-brand-500' 
+              : 'bg-gray-900 text-gray-300 border-gray-800 hover:border-gray-700'
           }`}
         >
           <Sliders className="w-4 h-4" />
@@ -226,10 +226,10 @@ export default function FullSessionView({ activeGame }) {
 
       {/* Quality Settings Panel */}
       {showConfig && (
-        <div className="p-6 rounded-2xl bg-slate-900/95 border border-indigo-500/40 shadow-2xl space-y-4 animate-in fade-in">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="p-6 rounded-2xl bg-gray-900/95 border border-brand-500/40 shadow-2xl space-y-4 animate-in fade-in">
+          <div className="flex items-center justify-between border-b border-gray-800 pb-3">
             <div className="flex items-center space-x-2 text-white font-bold text-sm">
-              <Settings className="w-4 h-4 text-indigo-400" />
+              <Settings className="w-4 h-4 text-brand-400" />
               <span>Oturum Kayıt Parametreleri (FPS, Çözünürlük, Bit Hızı & Kodlayıcı)</span>
             </div>
             <span className="text-[11px] font-mono text-cyan-400 bg-cyan-950/40 px-2.5 py-1 rounded-full border border-cyan-800/40">
@@ -240,12 +240,12 @@ export default function FullSessionView({ activeGame }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {/* Resolution */}
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Çözünürlük</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Çözünürlük</label>
               <select
                 value={resolution}
                 onChange={(e) => setResolution(e.target.value)}
                 disabled={sessionStatus.isRecording}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
               >
                 <option value="2560x1440">2560x1440 (2K QHD - Yerel)</option>
                 <option value="3840x2160">3840x2160 (4K UHD)</option>
@@ -256,12 +256,12 @@ export default function FullSessionView({ activeGame }) {
 
             {/* FPS */}
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Kare Hızı (FPS)</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Kare Hızı (FPS)</label>
               <select
                 value={fps}
                 onChange={(e) => setFps(Number(e.target.value))}
                 disabled={sessionStatus.isRecording}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
               >
                 <option value={60}>60 FPS (Akıcı Espor Standardı)</option>
                 <option value={120}>120 FPS (Yüksek Yenileme Hızı)</option>
@@ -273,12 +273,12 @@ export default function FullSessionView({ activeGame }) {
 
             {/* Bitrate */}
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Bit Hızı (Bitrate)</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Bit Hızı (Bitrate)</label>
               <select
                 value={bitrate}
                 onChange={(e) => setBitrate(e.target.value)}
                 disabled={sessionStatus.isRecording}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
               >
                 <option value="15M">15 Mbps (Dengeli / Web)</option>
                 <option value="30M">30 Mbps (Yüksek Kalite - Önerilen)</option>
@@ -289,12 +289,12 @@ export default function FullSessionView({ activeGame }) {
 
             {/* Encoder */}
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Donanım Kodlayıcı</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Donanım Kodlayıcı</label>
               <select
                 value={encoder}
                 onChange={(e) => setEncoder(e.target.value)}
                 disabled={sessionStatus.isRecording}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
               >
                 <option value="av1_nvenc">AV1 NVENC (En Yüksek Kalite / RTX)</option>
                 <option value="hevc_nvenc">HEVC / H.265 NVENC</option>
@@ -304,12 +304,12 @@ export default function FullSessionView({ activeGame }) {
 
             {/* Quality CQ */}
             <div>
-              <label className="text-[11px] font-bold text-slate-400 uppercase block mb-1.5">Kalite (CQ Puanı)</label>
+              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Kalite (CQ Puanı)</label>
               <select
                 value={cq}
                 onChange={(e) => setCq(Number(e.target.value))}
                 disabled={sessionStatus.isRecording}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
               >
                 <option value={18}>CQ 18 (Kusursuz / Ultra Net)</option>
                 <option value={20}>CQ 20 (Çok Yüksek Kalite)</option>
@@ -323,35 +323,35 @@ export default function FullSessionView({ activeGame }) {
       )}
 
       {/* Live Recording Control Console */}
-      <div className="p-6 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950/30 to-slate-900 border border-slate-800 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-gray-900 via-brand-950/30 to-gray-900 border border-gray-800 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="flex items-center space-x-4">
           <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border shadow-xl ${
             sessionStatus.isRecording 
               ? 'bg-red-500/20 text-red-400 border-red-500/40 ring-4 ring-red-500/20 animate-pulse' 
-              : 'bg-slate-800 text-slate-400 border-slate-700'
+              : 'bg-gray-800 text-gray-400 border-gray-700'
           }`}>
             <Disc className="w-8 h-8" />
           </div>
 
           <div>
             <div className="flex items-center space-x-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${sessionStatus.isRecording ? 'bg-red-500 animate-ping' : 'bg-slate-600'}`} />
-              <span className="text-xs font-mono uppercase font-bold text-slate-400">
+              <span className={`w-2.5 h-2.5 rounded-full ${sessionStatus.isRecording ? 'bg-red-500 animate-ping' : 'bg-gray-600'}`} />
+              <span className="text-xs font-mono uppercase font-bold text-gray-400">
                 {sessionStatus.isRecording ? 'CANLI TAM OTURUM KAYDI' : 'KAYIT BEKLEMEDE'}
               </span>
             </div>
             <div className="text-3xl font-extrabold text-white font-mono mt-0.5 tracking-tight">
               {formatTimer(elapsed)}
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-1">
-              <span>Oyun: <strong className="text-slate-200">{activeGame || 'Tüm Ekran'}</strong></span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 mt-1">
+              <span>Oyun: <strong className="text-gray-200">{activeGame || 'Tüm Ekran'}</strong></span>
               <span>•</span>
               <span className="flex items-center space-x-1 text-cyan-400 font-medium">
                 <Monitor className="w-3.5 h-3.5" />
                 <span>{activeMonitor?.name || 'Monitör 1 (Birincil Oyun Ekranı)'}</span>
               </span>
               <span>•</span>
-              <span className="text-indigo-400 font-mono font-semibold">
+              <span className="text-brand-400 font-mono font-semibold">
                 {resolution} @ {fps} FPS • {bitrate}
               </span>
             </div>
@@ -377,7 +377,7 @@ export default function FullSessionView({ activeGame }) {
             className={`px-6 py-3 rounded-xl font-bold text-xs flex items-center space-x-2 shadow-xl transition active:scale-95 ${
               sessionStatus.isRecording
                 ? 'bg-red-600 hover:bg-red-500 text-white shadow-red-600/30'
-                : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/30'
+                : 'bg-brand-600 hover:bg-brand-500 text-on-brand shadow-brand-600/30'
             }`}
           >
             {sessionStatus.isRecording ? (
@@ -389,7 +389,7 @@ export default function FullSessionView({ activeGame }) {
               <>
                 <Disc className="w-4 h-4" />
                 <span>Tam Oturum Kaydını Başlat</span>
-                <kbd className="ml-1 px-1.5 py-0.5 bg-black/40 rounded text-[10px] font-mono text-indigo-200 border border-white/10">F9</kbd>
+                <kbd className="ml-1 px-1.5 py-0.5 bg-black/40 rounded text-[10px] font-mono text-brand-200 border border-white/10">F9</kbd>
               </>
             )}
           </button>
@@ -398,7 +398,7 @@ export default function FullSessionView({ activeGame }) {
 
       {/* Active Bookmarks List */}
       {sessionStatus.isRecording && sessionStatus.bookmarks?.length > 0 && (
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+        <div className="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-2">
           <h3 className="text-xs font-bold text-amber-400 flex items-center space-x-1.5">
             <Bookmark className="w-3.5 h-3.5" />
             <span>Bu Oturumda Bırakılan İşaretçiler ({sessionStatus.bookmarks.length})</span>
@@ -406,7 +406,7 @@ export default function FullSessionView({ activeGame }) {
           <EventBar marks={sessionStatus.bookmarks} duration={elapsed || sessionStatus.durationSeconds} />
           <div className="flex flex-wrap gap-2">
             {sessionStatus.bookmarks.map((bm, i) => (
-              <span key={i} className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-300">
+              <span key={i} className="px-2.5 py-1 rounded-lg bg-gray-800 border border-gray-700 text-[11px] font-mono text-gray-300">
                 <MarkerIcon marker={{ kind: bm.kind || 'bookmark', label: bm.label }} size={14} className="mr-1" />
                 {bm.label}
               </span>
@@ -419,16 +419,16 @@ export default function FullSessionView({ activeGame }) {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-white tracking-tight flex items-center space-x-2">
-            <Layers className="w-4 h-4 text-indigo-400" />
+            <Layers className="w-4 h-4 text-brand-400" />
             <span>Kaydedilen Oturumlar & Maçlar ({sessions.length})</span>
           </h2>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-gray-500">
             Disk üzerindeki tam oturum videolarınızı buradan izleyebilir, indirebilir veya silebilirsiniz.
           </span>
         </div>
 
         {sessions.length === 0 ? (
-          <div className="text-center py-16 bg-slate-900/40 rounded-2xl border border-dashed border-slate-800 text-xs text-slate-500">
+          <div className="text-center py-16 bg-gray-900/40 rounded-2xl border border-dashed border-gray-800 text-xs text-gray-500">
             Henüz kayıtlı tam oturum bulunmuyor. F9 tuşuna basarak veya yukarıdaki butona tıklayarak dilediğiniz zaman başlatabilirsiniz.
           </div>
         ) : (
@@ -436,17 +436,17 @@ export default function FullSessionView({ activeGame }) {
             {sessions.map((sess) => (
               <div
                 key={sess.id}
-                className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:border-slate-700 transition"
+                className="p-4 rounded-2xl bg-gray-900/80 border border-gray-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:border-gray-700 transition"
               >
                 <div>
                   <div className="flex items-center space-x-2">
-                    <Film className="w-4 h-4 text-indigo-400" />
+                    <Film className="w-4 h-4 text-brand-400" />
                     <h3 className="text-sm font-bold text-white">{sess.title}</h3>
                   </div>
                   
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-1.5 font-mono">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 mt-1.5 font-mono">
                     <span className="flex items-center space-x-1">
-                      <Clock className="w-3 h-3 text-slate-500" />
+                      <Clock className="w-3 h-3 text-gray-500" />
                       <span>{formatTimer(sess.duration)}</span>
                     </span>
                     <span>•</span>
@@ -455,13 +455,13 @@ export default function FullSessionView({ activeGame }) {
                       <span>{(sess.fileSize / 1024 / 1024).toFixed(1)} MB</span>
                     </span>
                     <span>•</span>
-                    <span className="text-slate-300">
+                    <span className="text-gray-300">
                       {sess.resolution || '2560x1440'} @ {sess.fps || 60} FPS
                     </span>
                     {sess.bitrate && (
                       <>
                         <span>•</span>
-                        <span className="text-indigo-400 font-semibold">{sess.bitrate}</span>
+                        <span className="text-brand-400 font-semibold">{sess.bitrate}</span>
                       </>
                     )}
                     {sess.bookmarks?.length > 0 && (
@@ -482,7 +482,7 @@ export default function FullSessionView({ activeGame }) {
                     onClick={() => splitSession(sess.id)}
                     disabled={splitting === sess.id}
                     title="Kaydı, süresi içinde oynanan maçlara göre ayrı kliplere böler (asıl kayıt kalır). Maç verisi olan oyunlarda çalışır."
-                    className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center space-x-1.5 transition disabled:opacity-50"
+                    className="px-3.5 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-semibold flex items-center space-x-1.5 transition disabled:opacity-50"
                   >
                     <Scissors className="w-3.5 h-3.5" />
                     <span>{splitting === sess.id ? 'Bölünüyor…' : 'Maçlara böl'}</span>
@@ -490,7 +490,7 @@ export default function FullSessionView({ activeGame }) {
                   <a
                     href={sess.videoUrl}
                     download
-                    className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center space-x-1.5 transition"
+                    className="px-3.5 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-semibold flex items-center space-x-1.5 transition"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>İndir</span>
@@ -507,7 +507,7 @@ export default function FullSessionView({ activeGame }) {
                       </button>
                       <button
                         onClick={() => setConfirmDeleteId(null)}
-                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] transition"
+                        className="px-2 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 text-[11px] transition"
                       >
                         İptal
                       </button>
@@ -515,7 +515,7 @@ export default function FullSessionView({ activeGame }) {
                   ) : (
                     <button
                       onClick={() => setConfirmDeleteId(sess.id)}
-                      className="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-transparent hover:border-red-500/30 text-xs font-semibold flex items-center space-x-1.5 transition"
+                      className="px-3 py-1.5 rounded-xl bg-gray-800/80 hover:bg-red-500/20 text-gray-400 hover:text-red-400 border border-transparent hover:border-red-500/30 text-xs font-semibold flex items-center space-x-1.5 transition"
                       title="Bu oturum kaydını diskten kalıcı olarak sil"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

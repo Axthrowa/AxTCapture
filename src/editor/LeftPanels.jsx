@@ -276,7 +276,7 @@ export function AnimTile({ anim, onClick, active, draggable, onDragStart, slot }
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
   return (
     <button onClick={onClick} onMouseEnter={run} onMouseLeave={stop} draggable={draggable} onDragStart={onDragStart} className="group text-left min-w-0">
-      <div className={`relative aspect-[16/9] rounded-md overflow-hidden bg-[#0d0d0f] ring-2 ${active ? 'ring-[#c6f432]' : 'ring-transparent group-hover:ring-white/40'}`}>
+      <div className={`relative aspect-[16/9] rounded-md overflow-hidden bg-[#0d0d0f] ring-2 ${active ? 'ring-brand-400' : 'ring-transparent group-hover:ring-white/40'}`}>
         <div ref={ref} className="absolute inset-[18%] rounded bg-gradient-to-br from-sky-400 to-emerald-400 flex items-center justify-center text-[10px] font-black text-black">AxT</div>
       </div>
       <div className="mt-1 text-[11px] text-white/85 truncate">{anim.name}</div>
@@ -361,7 +361,7 @@ function SoundRow({ name, duration, playing, onPlay, onAdd, dragPayload, icon })
       </button>
       <div className="flex-1 min-w-0 text-[12px] font-semibold truncate">{name}</div>
       <span className="text-[11px] text-white/50 font-mono">{fmtDur(duration)}</span>
-      <button onClick={onAdd} title="Zaman çizelgesine ekle" className="w-6 h-6 rounded bg-white/10 hover:bg-[#c6f432] hover:text-black opacity-0 group-hover:opacity-100 flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
+      <button onClick={onAdd} title="Zaman çizelgesine ekle" className="w-6 h-6 rounded bg-white/10 hover:bg-brand-400 hover:text-black opacity-0 group-hover:opacity-100 flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
     </div>
   );
 }
@@ -492,7 +492,7 @@ function TemplatesPanel({ ctx }) {
           <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Şablon adı"
             className="flex-1 min-w-0 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
           <button onClick={() => { ctx.saveTemplate(name.trim()); setName(''); }} disabled={!ctx.selectedCount}
-            className="h-8 px-2.5 rounded-md bg-[#c6f432] text-black text-[11px] font-bold disabled:opacity-40">Kaydet</button>
+            className="h-8 px-2.5 rounded-md bg-brand-400 text-black text-[11px] font-bold disabled:opacity-40">Kaydet</button>
         </div>
         <div className="text-[10px] text-white/40">Zaman çizelgesinde öğeleri seç (Ctrl ile çoklu), sonra kaydet. Efektler, metinler, sesler ve ayarlarıyla saklanır.</div>
         {ctx.userTemplates.length === 0 && <Empty>Henüz kayıtlı şablon yok.</Empty>}
@@ -514,7 +514,7 @@ function TemplatesPanel({ ctx }) {
 export default function LeftPanel({ tab, ctx, onClose }) {
   const def = LEFT_TABS.find((t) => t.id === tab);
   return (
-    <div className="w-[260px] shrink-0 bg-[#18181b] rounded-xl flex flex-col min-h-0 overflow-hidden">
+    <div className="w-[260px] shrink-0 bg-gray-900 rounded-xl flex flex-col min-h-0 overflow-hidden">
       {tab !== 'audio' && <PanelHeader title={def?.label} onClose={onClose} />}
       {tab === 'audio' && <PanelHeader title="Ses" onClose={onClose} />}
       {tab === 'library' && <LibraryPanel ctx={ctx} />}

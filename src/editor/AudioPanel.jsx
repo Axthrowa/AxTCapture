@@ -50,11 +50,11 @@ function Row({ title, sub, duration, playing, onPlay, onAdd, dragPayload, wave, 
       </div>
       <span className="text-[10px] text-white/50 font-mono w-8 text-right">{fmt(duration)}</span>
       {onFav && (
-        <button onClick={onFav} title={fav ? 'Favorilerden çıkar' : 'Favorilere ekle'} className={`w-5 h-5 flex items-center justify-center ${fav ? 'text-[#c6f432]' : 'text-white/40 opacity-0 group-hover:opacity-100'}`}>
+        <button onClick={onFav} title={fav ? 'Favorilerden çıkar' : 'Favorilere ekle'} className={`w-5 h-5 flex items-center justify-center ${fav ? 'text-brand-400' : 'text-white/40 opacity-0 group-hover:opacity-100'}`}>
           <Star className="w-3 h-3" fill={fav ? 'currentColor' : 'none'} />
         </button>
       )}
-      <button onClick={onAdd} disabled={busy} title="Zaman çizelgesine ekle" className="w-6 h-6 rounded bg-white/10 hover:bg-[#c6f432] hover:text-black opacity-0 group-hover:opacity-100 flex items-center justify-center disabled:opacity-100">
+      <button onClick={onAdd} disabled={busy} title="Zaman çizelgesine ekle" className="w-6 h-6 rounded bg-white/10 hover:bg-brand-400 hover:text-black opacity-0 group-hover:opacity-100 flex items-center justify-center disabled:opacity-100">
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
       </button>
     </div>

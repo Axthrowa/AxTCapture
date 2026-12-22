@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Crosshair, FlaskConical, GraduationCap, X } from 'lucide-react';
 import { call, fileUrl } from '../../lib/desktop';
-import { Button, EVENT_LABELS } from './RecorderExtras';
+import { Button } from '../../components/ui';
+import { EVENT_LABELS } from './RecorderExtras';
 import TeachFromClip from './TeachFromClip';
 
 const EVENT_CHOICES = ['kill', 'knock', 'headshot', 'ace', 'clutch', 'death', 'assist', 'goal', 'save', 'demolish'];
@@ -40,7 +41,7 @@ export function RegionPicker({ src, region, onChange, children }) {
         onChange([Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)]);
       }}
       onPointerUp={() => (start.current = null)}
-      className={`relative select-none ${onChange ? 'cursor-crosshair' : ''} rounded-lg overflow-hidden ring-1 ring-slate-700`}
+      className={`relative select-none ${onChange ? 'cursor-crosshair' : ''} rounded-lg overflow-hidden ring-1 ring-gray-700`}
     >
       {children || <img src={src} alt="" draggable={false} className="block w-full" />}
       {region && region[2] > 0 && (
@@ -148,11 +149,11 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   };
 
   return (
-    <div ref={box} className="border-b border-slate-800 py-4 space-y-3">
+    <div ref={box} className="border-b border-gray-800 py-4 space-y-3">
       <div className="flex items-start justify-between gap-6">
         <div>
           <div className="text-sm font-semibold text-white">Ekrandan algılama</div>
-          <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-gray-400">
             Battlefield 6, Fortnite, VALORANT gibi resmi verisi olmayan oyunlarda: olayın bildirimini kendi klibinde ya da bir ekran görüntüsünde göster.
             Kayıt sırasında aynı bölge saniyede bir kontrol edilir; benzerlik eşiği geçince otomatik klip alınır. Oyun belleğine dokunulmaz.
           </p>
@@ -187,9 +188,9 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
       )}
 
       {draft && (
-        <div className="rounded-xl border border-slate-700 bg-slate-950/60 p-3 space-y-3">
+        <div className="rounded-xl border border-gray-700 bg-gray-950/60 p-3 space-y-3">
           {shots.length === 0 ? (
-            <p className="text-xs text-slate-400">Önce oyunda öldürme bildirimi ekrandayken ekran görüntüsü al (F7), sonra buraya dön.</p>
+            <p className="text-xs text-gray-400">Önce oyunda öldürme bildirimi ekrandayken ekran görüntüsü al (F7), sonra buraya dön.</p>
           ) : (
             <>
               <div className="flex gap-2 overflow-x-auto pb-1">
@@ -200,23 +201,23 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
                 ))}
               </div>
               {draft.shot && <RegionPicker src={draft.shot.thumbnailUrl || fileUrl(draft.shot.path)} region={draft.region} onChange={(region) => setDraft({ ...draft, region })} />}
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                <select value={draft.game} onChange={(e) => setDraft({ ...draft, game: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300">
+                <select value={draft.game} onChange={(e) => setDraft({ ...draft, game: e.target.value })} className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white">
                   <option value="">Oyun</option>
                   {games.map((g) => <option key={g} value={g}>{g}</option>)}
                 </select>
-                <select value={draft.event} onChange={(e) => setDraft({ ...draft, event: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white">
+                <select value={draft.event} onChange={(e) => setDraft({ ...draft, event: e.target.value })} className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white">
                   {choicesFor(draft.game).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
-                <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Klip başlığı (ör. Eleme)" className="w-40 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white" />
+                <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Klip başlığı (ör. Eleme)" className="w-40 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white" />
                 <label className="flex items-center gap-2">
                   Eşik
-                  <input type="range" min="50" max="98" value={Math.round(draft.threshold * 100)} onChange={(e) => setDraft({ ...draft, threshold: Number(e.target.value) / 100 })} className="w-24 accent-indigo-500" />
-                  <span className="font-mono text-indigo-300">%{Math.round(draft.threshold * 100)}</span>
+                  <input type="range" min="50" max="98" value={Math.round(draft.threshold * 100)} onChange={(e) => setDraft({ ...draft, threshold: Number(e.target.value) / 100 })} className="w-24 accent-brand-500" />
+                  <span className="font-mono text-brand-300">%{Math.round(draft.threshold * 100)}</span>
                 </label>
                 <div className="flex-1" />
-                <button onClick={() => setDraft(null)} className="rounded-lg bg-slate-800 px-3 py-2 text-white"><X className="w-3.5 h-3.5" /></button>
-                <button onClick={save} disabled={busy} className="rounded-lg bg-indigo-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
+                <button onClick={() => setDraft(null)} className="rounded-lg bg-gray-800 px-3 py-2 text-white"><X className="w-3.5 h-3.5" /></button>
+                <button onClick={save} disabled={busy} className="rounded-lg bg-brand-600 px-3 py-2 font-semibold text-on-brand disabled:opacity-50">
                   {busy ? 'Kaydediliyor…' : 'Algılayıcıyı ekle'}
                 </button>
               </div>
@@ -226,31 +227,31 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
       )}
 
       {triggers.map((t) => (
-        <div key={t.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-300">
+        <div key={t.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-800 bg-gray-950/40 px-3 py-2 text-xs text-gray-300">
           <Crosshair className="w-4 h-4 text-lime-400" />
           <img src={fileUrl(t.template)} alt="" className="h-6 max-w-[120px] rounded object-contain bg-black" />
           <span className="font-semibold text-white">{t.label}</span>
-          <span className="text-slate-500">{t.game} · {labelFor(t.game, t.event)}</span>
+          <span className="text-gray-500">{t.game} · {labelFor(t.game, t.event)}</span>
           <div className="flex-1" />
           <label className="flex items-center gap-1.5">
             Eşik
-            <input type="range" min="50" max="98" value={Math.round((t.threshold ?? 0.75) * 100)} onChange={(e) => update(t.id, { threshold: Number(e.target.value) / 100 })} className="w-20 accent-indigo-500" />
-            <span className="font-mono text-indigo-300 w-8">%{Math.round((t.threshold ?? 0.75) * 100)}</span>
+            <input type="range" min="50" max="98" value={Math.round((t.threshold ?? 0.75) * 100)} onChange={(e) => update(t.id, { threshold: Number(e.target.value) / 100 })} className="w-20 accent-brand-500" />
+            <span className="font-mono text-brand-300 w-8">%{Math.round((t.threshold ?? 0.75) * 100)}</span>
           </label>
           <select
             value={testing[`${t.id}:shot`] || shots[0]?.id || ''}
             onChange={(e) => setTesting((x) => ({ ...x, [`${t.id}:shot`]: e.target.value }))}
-            className="max-w-[140px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+            className="max-w-[140px] rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-white"
             title="Denenecek ekran görüntüsü"
           >
             {shots.slice(0, 30).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
           </select>
-          <button onClick={() => test(t)} className="flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1.5 text-white hover:bg-slate-700">
+          <button onClick={() => test(t)} className="flex items-center gap-1 rounded-lg bg-gray-800 px-2 py-1.5 text-white hover:bg-gray-700">
             <FlaskConical className="w-3.5 h-3.5" /> Dene
           </button>
-          {testing[t.id] && <span className="text-[11px] text-slate-400">{testing[t.id]}</span>}
-          <input type="checkbox" checked={t.enabled !== false} onChange={(e) => update(t.id, { enabled: e.target.checked })} className="h-4 w-4 accent-indigo-500" title="Açık" />
-          <button onClick={() => setOpt({ screenTriggers: triggers.filter((x) => x.id !== t.id) })} className="p-1 text-slate-400 hover:text-red-400">
+          {testing[t.id] && <span className="text-[11px] text-gray-400">{testing[t.id]}</span>}
+          <input type="checkbox" checked={t.enabled !== false} onChange={(e) => update(t.id, { enabled: e.target.checked })} className="h-4 w-4 accent-brand-500" title="Açık" />
+          <button onClick={() => setOpt({ screenTriggers: triggers.filter((x) => x.id !== t.id) })} className="p-1 text-gray-400 hover:text-red-400">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>

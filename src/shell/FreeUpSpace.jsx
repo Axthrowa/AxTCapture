@@ -1,8 +1,9 @@
 // FAZ K9 · "Yer aç" penceresi (Medal: Free-up Space): depolama analizi, depolama sınırı, editör dosyalarını temizle.
 import React, { useEffect, useState } from 'react';
-import { X, HardDrive, Trash2, FolderOpen, Loader2, Check, Minimize2, Pause } from 'lucide-react';
+import { HardDrive, Trash2, FolderOpen, Loader2, Check, Minimize2, Pause } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { desktop, formatBytes } from '../lib/desktop';
+import { Dialog } from '../components/ui';
 
 const LIMITS = [['off', 'Yok'], ...[1, 5, 10, 25, 50, 100, 250, 500].map((v) => [String(v), `${v} GB`])];
 
@@ -47,9 +48,6 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
   const running = prog?.running || cinfo?.running;
   useEffect(() => {
     load();
-    const onKey = (e) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const purgeable = a ? a.purgeable + (drafts ? a.purgeableDrafts : 0) : 0;
@@ -81,24 +79,13 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[160] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="w-[620px] max-w-full max-h-[92vh] overflow-y-auto rounded-2xl bg-[#18181b] ring-1 ring-white/10 p-6 text-white">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="text-[18px] font-bold flex items-center gap-2"><HardDrive className="w-5 h-5 text-[#c6f432]" /> Yer aç</div>
-            <div className="mt-1 text-[12px] text-white/55">
-              {a ? (
-                <>Kullanılan: <b className="text-white">{formatBytes(a.usedBytes)}</b>{limitBytes ? ` / ${formatBytes(limitBytes)}` : ' · sınır yok'} <span className="mx-1.5 text-white/25">|</span> Boş: <b className="text-white">{formatBytes(a.freeBytes)}</b>{a.drive ? ` (${a.drive}\\)` : ''}</>
-              ) : 'Hesaplanıyor…'}
-            </div>
-          </div>
-          <button onClick={onClose} className="text-white/50 hover:text-white"><X className="w-5 h-5" /></button>
-        </div>
-
+    <Dialog title="Yer aç" icon={HardDrive} onClose={onClose} className="w-[620px]" subtitle={a ? (
+      <>Kullanılan: <b className="text-white">{formatBytes(a.usedBytes)}</b>{limitBytes ? ` / ${formatBytes(limitBytes)}` : ' · sınır yok'} <span className="mx-1.5 text-white/25">|</span> Boş: <b className="text-white">{formatBytes(a.freeBytes)}</b>{a.drive ? ` (${a.drive}\\)` : ''}</>
+    ) : 'Hesaplanıyor…'}>
         <div className="mt-5">
           <div className="flex items-center justify-between text-[13px] font-bold">
             Depolama analizi
-            <button onClick={() => { onLibrary?.(); onClose(); }} className="text-[12px] font-semibold text-[#c6f432] hover:underline flex items-center gap-1"><FolderOpen className="w-3.5 h-3.5" /> Kütüphaneye git</button>
+            <button onClick={() => { onLibrary?.(); onClose(); }} className="text-[12px] font-semibold text-brand-400 hover:underline flex items-center gap-1"><FolderOpen className="w-3.5 h-3.5" /> Kütüphaneye git</button>
           </div>
           <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-white/10">
             {a && PARTS.map((p) => (
@@ -130,7 +117,7 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
         </div>
 
         <div className="mt-4 border-t border-white/10 pt-4">
-          <div className="text-[13px] font-bold flex items-center gap-2"><Minimize2 className="w-4 h-4 text-[#c6f432]" /> Videoları sıkıştır (kalite korunur)</div>
+          <div className="text-[13px] font-bold flex items-center gap-2"><Minimize2 className="w-4 h-4 text-brand-400" /> Videoları sıkıştır (kalite korunur)</div>
           <div className="text-[11px] text-white/45">Klipler sabit kalite modunda AV1/HEVC ile yeniden kodlanır; görüntü aynı kalır, dosyalar genelde %40–70 küçülür. Zaten verimli olan ya da %15'ten az kazandıracak dosyalara dokunulmaz; yeni dosya doğrulanmadan eskisi değiştirilmez. Oyun açıkken bekler.</div>
           <div className="mt-3 flex items-center justify-between gap-3">
             <span className="text-[12px] text-white/60">
@@ -145,11 +132,11 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
             {running ? (
               <button onClick={() => desktop.compressStop()} className="h-9 px-4 rounded-md bg-white/10 text-[12px] font-semibold flex items-center gap-1.5"><Pause className="w-3.5 h-3.5" /> Durdur</button>
             ) : (
-              <button disabled={!cinfo?.count} onClick={() => desktop.compressStart().then(() => setProg({ running: true, done: 0, total: cinfo.count, saved: 0 })).catch((e) => notify?.(String(e)))} className="h-9 px-4 rounded-md bg-[#c6f432] text-black text-[12px] font-bold disabled:opacity-40 flex items-center gap-1.5"><Minimize2 className="w-3.5 h-3.5" /> Sıkıştırmayı başlat</button>
+              <button disabled={!cinfo?.count} onClick={() => desktop.compressStart().then(() => setProg({ running: true, done: 0, total: cinfo.count, saved: 0 })).catch((e) => notify?.(String(e)))} className="h-9 px-4 rounded-md bg-brand-400 text-black text-[12px] font-bold disabled:opacity-40 flex items-center gap-1.5"><Minimize2 className="w-3.5 h-3.5" /> Sıkıştırmayı başlat</button>
             )}
           </div>
           {running && prog?.total > 0 && (
-            <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-[#c6f432] transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
+            <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-brand-400 transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
           )}
         </div>
 
@@ -157,13 +144,13 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
           <div className="text-[13px] font-bold">Dosyaları temizle</div>
           <div className="text-[11px] text-white/45">Önizleme önbelleği (proxy, dalga formu, film şeridi), yarım kalan dışa aktarmalar ve geçici dosyalar silinir; gerektiğinde yeniden oluşturulur. Kliplere dokunulmaz.</div>
           <label className="mt-2 flex items-center gap-2 text-[12px] text-white/80 cursor-pointer">
-            <input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} className="accent-[#c6f432]" />
+            <input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} className="accent-brand-400" />
             Kaydedilmemiş düzenlemeleri de sil (taslaklar + editöre içe aktarılan medya{a ? ` · ${formatBytes(a.purgeableDrafts)}` : ''})
           </label>
           <div className="mt-3 flex items-center justify-between">
             <span className="text-[12px] text-white/60">Bu işlem <b className="text-white">{formatBytes(purgeable)}</b> boşaltacak.</span>
             {!confirm ? (
-              <button disabled={!a || purgeable <= 0} onClick={() => setConfirm(true)} className="h-9 px-4 rounded-md bg-[#c6f432] text-black text-[12px] font-bold disabled:opacity-40 flex items-center gap-1.5"><Trash2 className="w-3.5 h-3.5" /> Dosyaları temizle</button>
+              <button disabled={!a || purgeable <= 0} onClick={() => setConfirm(true)} className="h-9 px-4 rounded-md bg-brand-400 text-black text-[12px] font-bold disabled:opacity-40 flex items-center gap-1.5"><Trash2 className="w-3.5 h-3.5" /> Dosyaları temizle</button>
             ) : (
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-amber-300">{drafts ? 'Taslaklar geri alınamaz.' : 'Emin misin?'}</span>
@@ -175,7 +162,6 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
