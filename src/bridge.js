@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { onEvent } from "./lib/events";
 
 const tauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -545,19 +545,19 @@ if (tauri()) {
       onopen: null,
       onmessage: null,
       onclose: null,
-      close() { this.readyState = 3; },
+      close() {
+        this.readyState = 3;
+        offs.forEach((off) => off());
+      },
       send() {},
     };
     setTimeout(() => socket.onopen?.(), 0);
-    listen("clip-saved", (event) => {
-      socket.onmessage?.({ data: JSON.stringify({ type: "clip:saved", payload: mapClip(event.payload) }) });
-    });
-    listen("library-changed", () => {
-      socket.onmessage?.({ data: JSON.stringify({ type: "library:changed" }) });
-    });
-    listen("notice", (event) => {
-      socket.onmessage?.({ data: JSON.stringify({ type: "notice", message: String(event.payload || "") }) });
-    });
+    const send = (data) => socket.onmessage?.({ data: JSON.stringify(data) });
+    const offs = [
+      onEvent("clip-saved", (event) => send({ type: "clip:saved", payload: mapClip(event.payload) })),
+      onEvent("library-changed", () => send({ type: "library:changed" })),
+      onEvent("notice", (event) => send({ type: "notice", message: String(event.payload || "") })),
+    ];
     return socket;
   };
 }

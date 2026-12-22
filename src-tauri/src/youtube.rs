@@ -50,20 +50,16 @@ pub fn enqueue(settings: &UserSettings, path: &str, title: &str) {
         if token.is_empty() {
             return;
         }
-        let file = match std::fs::read(&path) {
-            Ok(file) => file,
-            Err(_) => return,
-        };
+        let Ok(client) = crate::share::upload_client() else { return };
+        let Ok(part) = crate::share::video_part(std::path::Path::new(&path)) else { return };
         let meta = serde_json::json!({
             "snippet": { "title": title, "description": "AxT Capture" },
             "status": { "privacyStatus": privacy }
         });
-        let part = reqwest::blocking::multipart::Part::bytes(file).file_name("clip.mp4").mime_str("video/mp4").ok();
-        let Some(part) = part else { return };
         let form = reqwest::blocking::multipart::Form::new()
             .text("snippet", meta.to_string())
             .part("file", part);
-        let ok = reqwest::blocking::Client::new()
+        let ok = client
             .post("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status")
             .bearer_auth(token)
             .multipart(form)

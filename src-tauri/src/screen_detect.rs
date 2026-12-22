@@ -5,6 +5,7 @@
 //! indirilir ve şablonla normalize çapraz korelasyon (NCC) ile karşılaştırılır. Küçük kaymalar için
 //! bölge biraz genişletilip şablon içinde kaydırılır. Oyun belleğine/sürecine dokunulmaz.
 
+use crate::tool::{LONG, QUICK, Tool};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -42,7 +43,7 @@ pub fn make_template(image: &Path, region_frac: [f32; 4], out: &Path) -> Result<
         .args(["-vf", &crop_expr(region(&fake)), "-frames:v", "1", "-update", "1"])
         .arg(out)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(QUICK)
         .map_err(|e| e.to_string())?;
     if status.success() && out.exists() {
         Ok(())
@@ -63,7 +64,7 @@ fn decode_gray(input: &Path, filter: &str, keyframes: bool) -> Result<Vec<u8>, S
         .args(["-map", "0:v:0", "-vf", filter, "-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output()
+        .tool_output(LONG)
         .map_err(|e| e.to_string())?;
     if out.stdout.is_empty() {
         return Err("Kare çözülemedi.".into());

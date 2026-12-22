@@ -8,6 +8,7 @@
 //! mesaj satırı = ortalanmış, gölgeli beyaz yazı yoğunluğu; sayaç = ortalanmış kırmızı yazı.
 //! Asist, aynı sayaç yerinde kırmızı sayı yerine mavi "ASSIST" yazısıdır.
 
+use crate::tool::{LONG, Tool};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Instant;
@@ -219,7 +220,7 @@ fn decode(input: &Path, keyframes: bool, fps: Option<u32>) -> Result<Vec<u8>, St
         .args(["-map", "0:v:0", "-vf", &filter, "-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output()
+        .tool_output(LONG)
         .map_err(|e| e.to_string())?;
     Ok(out.stdout)
 }

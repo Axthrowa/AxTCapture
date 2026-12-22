@@ -1,5 +1,6 @@
 //! Kütüphane işlemleri: paylaşım, dışa aktarma, kırpma, silme, puanlama, sıkıştırma, düzenleme.
 
+use crate::tool::{LONG, QUICK, Tool};
 use super::*;
 
 /// Tam denetimler arası en uzun süre (klasör değişme zamanını güncellemeyen disklerde de yakalansın).
@@ -293,7 +294,7 @@ impl Engine {
             "copy",
             &output.to_string_lossy(),
         ])
-        .status()
+        .tool_status(LONG)
         .map_err(|e| e.to_string())?;
         if !status.success() || !output.exists() {
             return Err("ffmpeg kırpma başarısız.".into());
@@ -342,12 +343,13 @@ impl Engine {
     }
 
     pub fn delete_clip(&self, id: &str) -> Result<(), String> {
-        let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(index) = clips.iter().position(|c| c.id == id) {
+        let root = self.output_root();
+        let clip = {
+            let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(index) = clips.iter().position(|c| c.id == id) else { return Ok(()) };
             let clip = clips.remove(index);
             if clip.external {
                 // Bağlı klasördeki dosyaya dokunma; yeniden taramada geri gelmesin diye yoksay listesine ekle.
-                let root = self.output_root();
                 let mut ignored = load_ignored(&root);
                 if !ignored.contains(&clip.path) {
                     ignored.push(clip.path.clone());
@@ -358,29 +360,34 @@ impl Engine {
                 save_clips(&root, &clips);
                 return Ok(());
             }
-            let (recycle, trash_days) = {
-                let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-                (s.use_recycle_bin, s.trash_days)
-            };
-            // FAZ M4 · Son Silinenler: dosya önce çöp klasörüne gider.
-            if trash_days > 0 && self.move_to_trash(&clip) {
-                save_clips(&self.output_root(), &clips);
-                return Ok(());
-            }
-            self.drop_share(&clip);
-            if recycle {
-                let path = clip.path.clone();
-                thread::spawn(move || send_to_recycle_bin(&path));
-            } else {
-                let _ = fs::remove_file(&clip.path);
-            }
-            if clip.kind != "screenshot" && !clip.thumbnail_path.is_empty() {
-                let _ = fs::remove_file(&clip.thumbnail_path);
-            }
-            let _ = fs::remove_file(PathBuf::from(&clip.path).with_extension("reel.jpg"));
-            save_clips(&self.output_root(), &clips);
-        }
+            clip
+        };
+        // Dosya işleri kilit dışında: başka diske taşımak dakikalar sürebilir.
+        self.remove_files(&clip);
+        save_clips(&root, &self.clips.lock().unwrap_or_else(|e| e.into_inner()));
         Ok(())
+    }
+
+    fn remove_files(&self, clip: &Clip) {
+        let (recycle, trash_days) = {
+            let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            (s.use_recycle_bin, s.trash_days)
+        };
+        // FAZ M4 · Son Silinenler: dosya önce çöp klasörüne gider.
+        if trash_days > 0 && self.move_to_trash(clip) {
+            return;
+        }
+        self.drop_share(clip);
+        if recycle {
+            let path = clip.path.clone();
+            thread::spawn(move || send_to_recycle_bin(&path));
+        } else {
+            let _ = fs::remove_file(&clip.path);
+        }
+        if clip.kind != "screenshot" && !clip.thumbnail_path.is_empty() {
+            let _ = fs::remove_file(&clip.thumbnail_path);
+        }
+        let _ = fs::remove_file(PathBuf::from(&clip.path).with_extension("reel.jpg"));
     }
 
     pub fn set_coach_note(&self, id: &str, note: String) -> Result<(), String> {
@@ -680,7 +687,7 @@ impl Engine {
                 .arg(&path)
                 .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", "-update", "1"])
                 .arg(&thumb)
-                .status()
+                .tool_status(QUICK)
                 .map(|s| s.success())
                 .unwrap_or(false);
             let created: chrono::DateTime<Local> = meta.modified().map(chrono::DateTime::from).unwrap_or_else(|_| Local::now());

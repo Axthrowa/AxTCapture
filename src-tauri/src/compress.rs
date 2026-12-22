@@ -1,6 +1,7 @@
 //! Depolama sıkıştırma: eski klipler gece AV1/HEVC ile yeniden kodlanır (yaklaşık %50 yer kazanımı).
 //! Dosya yalnızca yeni kayıt doğrulanırsa (süre aynı, boyut küçük) değiştirilir.
 
+use crate::tool::{LONG, QUICK, Tool};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -12,7 +13,7 @@ pub fn pick_encoder() -> (&'static str, &'static [&'static str]) {
     let list = hidden("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     if list.contains("av1_nvenc") {
@@ -42,7 +43,7 @@ pub fn probe_video(path: &Path) -> Option<VideoInfo> {
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height,avg_frame_rate", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .ok()?;
     let line = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
     let parts: Vec<&str> = line.split(',').collect();
@@ -90,7 +91,7 @@ pub fn recompress(path: &Path) -> Result<u64, String> {
         .args(["-movflags", "+faststart"])
         .arg(&temp)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(LONG)
         .map_err(|e| e.to_string())?;
     let verified = status.success()
         && match (probe_duration(path), probe_duration(&temp)) {

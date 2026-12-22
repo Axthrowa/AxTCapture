@@ -16,6 +16,9 @@ pub struct TrashEntry {
     pub bytes: u64,
 }
 
+/// trash.json okuma–yazma sırası: silme, geri yükleme ve temizlik farklı iş parçacıklarından gelir.
+static TRASH: Mutex<()> = Mutex::new(());
+
 fn trash_dir(root: &Path) -> PathBuf {
     root.join("trash")
 }
@@ -30,6 +33,14 @@ pub(super) fn load_trash(root: &Path) -> Vec<TrashEntry> {
 
 fn save_trash(root: &Path, list: &[TrashEntry]) {
     let _ = fs_atomic::write_json(&trash_file(root), list);
+}
+
+/// Dosyası taşınan ya da silinen kayıtları düşürür. Liste yeniden okunur: bu sırada yeni klip silinmiş olabilir.
+fn drop_entries(root: &Path, ids: &[String]) {
+    let _trash = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = load_trash(root);
+    list.retain(|e| !ids.contains(&e.clip.id));
+    save_trash(root, &list);
 }
 
 /// Aynı adlı dosya varsa "-1", "-2" … ekler.
@@ -98,6 +109,7 @@ impl Engine {
             }
         }
         let _ = fs::remove_file(src.with_extension("reel.jpg"));
+        let _trash = TRASH.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = load_trash(&root);
         list.insert(
             0,
@@ -114,12 +126,9 @@ impl Engine {
     /// Geri yükler (klip favori olarak döner). Geri yüklenen klip sayısını döner.
     pub fn trash_restore(&self, ids: &[String]) -> Result<Vec<Clip>, String> {
         let root = self.output_root();
-        let mut list = load_trash(&root);
         let mut restored = Vec::new();
-        let mut keep = Vec::new();
-        for entry in list.drain(..) {
+        for entry in load_trash(&root) {
             if !ids.contains(&entry.clip.id) {
-                keep.push(entry);
                 continue;
             }
             let original = PathBuf::from(&entry.clip.path);
@@ -128,7 +137,6 @@ impl Engine {
             let name = original.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("{}.mp4", entry.clip.id));
             let target = free_name(&dir, &name);
             if !move_file(Path::new(&entry.file), &target) {
-                keep.push(entry);
                 continue;
             }
             let mut clip = entry.clip.clone();
@@ -144,8 +152,8 @@ impl Engine {
             clip.favorite = true; // Outplayed gibi: geri yüklenen klip otomatik temizlikten korunur
             restored.push(clip);
         }
-        save_trash(&root, &keep);
         if !restored.is_empty() {
+            drop_entries(&root, &restored.iter().map(|c| c.id.clone()).collect::<Vec<_>>());
             let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
             for c in &restored {
                 clips.retain(|x| x.id != c.id);
@@ -161,10 +169,9 @@ impl Engine {
     pub fn trash_purge(&self, ids: &[String]) -> u64 {
         let root = self.output_root();
         let recycle = self.settings.lock().unwrap_or_else(|e| e.into_inner()).use_recycle_bin;
-        let list = load_trash(&root);
-        let (gone, keep): (Vec<_>, Vec<_>) = list.into_iter().partition(|e| ids.is_empty() || ids.contains(&e.clip.id));
+        let gone: Vec<TrashEntry> = load_trash(&root).into_iter().filter(|e| ids.is_empty() || ids.contains(&e.clip.id)).collect();
         let mut freed = 0;
-        for e in gone {
+        for e in &gone {
             freed += e.bytes;
             self.drop_share(&e.clip);
             if recycle {
@@ -176,7 +183,7 @@ impl Engine {
                 let _ = fs::remove_file(&e.thumb);
             }
         }
-        save_trash(&root, &keep);
+        drop_entries(&root, &gone.into_iter().map(|e| e.clip.id).collect::<Vec<_>>());
         freed
     }
 
@@ -207,6 +214,61 @@ mod tests {
         let list = vec![e("2026-10-10T12:00:00+03:00"), e("2026-10-07T11:00:00+03:00"), e("bozuk")];
         assert_eq!(expired(&list, 3, now), vec![1, 2]);
         assert_eq!(expired(&list, 0, now), vec![0, 1, 2]);
+    }
+
+    fn engine_with(clips: usize) -> (PathBuf, Engine) {
+        let root = std::env::temp_dir().join(format!("axt-trash-{}", new_id()));
+        let engine = Engine::for_test(UserSettings {
+            output_dir: root.to_string_lossy().to_string(),
+            trash_days: 3,
+            use_recycle_bin: false,
+            ..Default::default()
+        });
+        for i in 0..clips {
+            let path = root.join("clips").join(format!("{i}.mp4"));
+            fs::write(&path, b"x").unwrap();
+            engine.clips.lock().unwrap().push(Clip { id: i.to_string(), path: path.to_string_lossy().to_string(), ..Default::default() });
+        }
+        (root, engine)
+    }
+
+    /// Başka diske taşıma dakikalar sürebilir; o sırada kütüphane kilitli kalırsa pencere donar.
+    #[test]
+    fn library_stays_usable_while_a_clip_moves_to_trash() {
+        let (root, engine) = engine_with(2);
+        let hold = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+        thread::scope(|s| {
+            let job = s.spawn(|| engine.delete_clip("0"));
+            let moved = root.join("trash").join("0.mp4");
+            let started = Instant::now();
+            while !moved.exists() && started.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let free = engine.clips.try_lock().is_ok();
+            drop(hold);
+            job.join().unwrap().unwrap();
+            assert!(free, "silme sürerken kütüphane kilitli");
+        });
+        assert_eq!(engine.trash_list().len(), 1);
+        assert_eq!(load_clips(&root).iter().map(|c| c.id.clone()).collect::<Vec<_>>(), ["1"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Süresi dolanlar temizlenirken silinen klibin kaydı kaybolmamalı; yoksa dosya çöpte sahipsiz kalır.
+    #[test]
+    fn purge_keeps_entries_added_meanwhile() {
+        let (root, engine) = engine_with(60);
+        for i in 0..30 {
+            engine.delete_clip(&i.to_string()).unwrap();
+        }
+        thread::scope(|s| {
+            s.spawn(|| (0..30).for_each(|i| { engine.trash_purge(&[i.to_string()]); }));
+            s.spawn(|| (30..60).for_each(|i| engine.delete_clip(&i.to_string()).unwrap()));
+        });
+        let mut left: Vec<usize> = engine.trash_list().iter().map(|e| e.clip.id.parse().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, (30..60).collect::<Vec<_>>());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -35,6 +35,7 @@ mod pubg_replay;
 mod share;
 mod stats;
 mod telemetry;
+mod tool;
 mod toast;
 mod voice;
 mod warthunder;
@@ -381,13 +382,17 @@ async fn take_screenshot(app: tauri::AppHandle) -> Result<Clip, String> {
 }
 
 #[tauri::command]
-fn trim_clip(state: State<Engine>, id: String, start: f64, end: f64) -> Result<Clip, String> {
-    state.trim(id, start, end)
+async fn trim_clip(app: tauri::AppHandle, id: String, start: f64, end: f64) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().trim(id, start, end))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn delete_clip(state: State<Engine>, id: String) -> Result<(), String> {
-    state.delete_clip(&id)
+async fn delete_clip(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().delete_clip(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -489,8 +494,8 @@ fn open_folder(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn test_microphone() -> Result<(), String> {
-    audio_mix::mic_test()
+async fn test_microphone() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(audio_mix::mic_test).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -715,9 +720,9 @@ async fn refresh_share_link(app: tauri::AppHandle, id: String) -> Result<Clip, S
 }
 
 #[tauri::command]
-fn copy_clip_file(path: String) -> Result<(), String> {
+async fn copy_clip_file(path: String) -> Result<(), String> {
     asset_scope::ensure_in_roots(&path)?;
-    cloud::copy_file_to_clipboard(&path)
+    tauri::async_runtime::spawn_blocking(move || cloud::copy_file_to_clipboard(&path)).await.map_err(|e| e.to_string())?
 }
 
 /// Gizli anahtar kaydı: paylaşım (S3/HTTP), Discord webhook, NIM ve Steam anahtarı. Boş değer siler.

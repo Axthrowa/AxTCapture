@@ -1,6 +1,6 @@
 // Editörün masaüstü (Rust) komutları.
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { onEvent } from '../lib/events';
 
 export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -57,21 +57,15 @@ export const editorApi = {
 
 export function onProgress(handler) {
   if (!isDesktop()) return () => {};
-  let off = () => {};
-  listen('editor-progress', (e) => handler(e.payload)).then((fn) => { off = fn; });
-  return () => off();
+  return onEvent('editor-progress', (e) => handler(e.payload));
 }
 
 export function onAssetProgress(handler) {
   if (!isDesktop()) return () => {};
-  let off = () => {};
-  listen('assets-progress', (e) => handler(e.payload)).then((fn) => { off = fn; });
-  return () => off();
+  return onEvent('assets-progress', (e) => handler(e.payload));
 }
 
 export function onFileDrop(handler) {
   if (!isDesktop()) return () => {};
-  let off = () => {};
-  listen('tauri://drag-drop', (e) => handler(e.payload)).then((fn) => { off = fn; });
-  return () => off();
+  return onEvent('tauri://drag-drop', (e) => handler(e.payload));
 }

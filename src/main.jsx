@@ -4,6 +4,7 @@ import "./index.css";
 import "./bridge";
 import App from "./App.jsx";
 import Overlay from "./shell/Overlay.jsx";
+import ErrorBoundary from "./shell/ErrorBoundary.jsx";
 import { installDevLog } from "./lib/devlog";
 
 installDevLog();
@@ -13,6 +14,8 @@ const Root = window.location.hash === "#overlay" ? Overlay : App;
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <Root />
+    <ErrorBoundary>
+      <Root />
+    </ErrorBoundary>
   </React.StrictMode>
 );

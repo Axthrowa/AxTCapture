@@ -6,6 +6,7 @@
 //! görüntü ve ses aynı zaman çizgisinde kalır. Klip kaydı yalnızca segmentleri kopyalar,
 //! yeniden kodlama yapmaz.
 
+use crate::tool::{LONG, QUICK, Tool};
 use std::fs::{self, File};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -90,7 +91,7 @@ fn encoder_works(name: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .tool_status(QUICK)
         .map(|status| status.success())
         .unwrap_or(false);
     if let Ok(mut cache) = CACHE.lock() {
@@ -109,7 +110,7 @@ pub fn list_gpus() -> Vec<String> {
             "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }",
         ])
         .stdin(Stdio::null())
-        .output();
+        .tool_output(QUICK);
     out.map(|o| {
         String::from_utf8_lossy(&o.stdout)
             .lines()
@@ -695,7 +696,7 @@ impl Pipeline {
         }
         let mut child = command.spawn().map_err(|e| format!("ffmpeg başlatılamadı (PATH'te mi?): {e}"))?;
         raise_priority(&child);
-        bind_to_app(&child);
+        crate::tool::bind_to_app(&child);
         let stdin = child.stdin.take();
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -780,31 +781,6 @@ impl Drop for Pipeline {
         self.stop.store(true, Ordering::Relaxed);
         for handle in self.audio.drain(..) {
             let _ = handle.join();
-        }
-    }
-}
-
-/// ffmpeg'i uygulamaya bağlar: uygulama çökse bile arkada kayıt süreci kalmaz.
-fn bind_to_app(child: &Child) {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::JobObjects::*;
-    static JOB: OnceLock<isize> = OnceLock::new();
-    let job = *JOB.get_or_init(|| unsafe {
-        let Ok(job) = CreateJobObjectW(None, None) else { return 0 };
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let _ = SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            &info as *const _ as *const std::ffi::c_void,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        job.0 as isize
-    });
-    if job != 0 {
-        unsafe {
-            let _ = AssignProcessToJobObject(HANDLE(job as _), HANDLE(child.as_raw_handle() as _));
         }
     }
 }
@@ -1346,7 +1322,7 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
         .args(["-map", "0", "-c", "copy"])
         .arg(&joined)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(LONG)
         .map_err(|e| format!("ffmpeg bulunamadı: {e}"))?;
     let _ = fs::remove_file(&list);
     if !status.success() || !joined.exists() {
@@ -1363,7 +1339,7 @@ pub fn export(segments: &[Segment], output: &Path, tail: Option<(f64, f64)>) -> 
         command.args(["-t", &format!("{length:.3}")]);
     }
     command.args(["-map", "0", "-c", "copy", "-movflags", "+faststart"]);
-    let status = command.arg(output).stdin(Stdio::null()).status().map_err(|e| e.to_string())?;
+    let status = command.arg(output).stdin(Stdio::null()).tool_status(LONG).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&joined);
     if !status.success() || fs::metadata(output).map(|m| m.len()).unwrap_or(0) < 1024 {
         let _ = fs::remove_file(output);
@@ -1378,7 +1354,7 @@ fn video_end(path: &Path) -> Option<f64> {
         .args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "1.0%", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .ok()?;
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -1397,7 +1373,7 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
         .arg(path)
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
@@ -1408,7 +1384,7 @@ pub fn probe_size(path: &Path) -> Option<(u32, u32)> {
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x"])
         .arg(path)
         .stdin(Stdio::null())
-        .output()
+        .tool_output(QUICK)
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (w, h) = text.trim().split_once('x')?;
@@ -1425,7 +1401,7 @@ pub fn thumbnail(video: &Path) -> Option<PathBuf> {
         .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", "-update", "1"])
         .arg(&thumb)
         .stdin(Stdio::null())
-        .status()
+        .tool_status(QUICK)
         .map(|status| status.success())
         .unwrap_or(false);
     if ok && thumb.exists() { Some(thumb) } else { None }

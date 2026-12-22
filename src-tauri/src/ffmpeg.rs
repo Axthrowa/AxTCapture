@@ -2,6 +2,7 @@
 //! Süreç açan tüm yardımcılar (`capture::hidden`, `capture::background`, `editor_core::cmd`)
 //! program adını buradan çözer; çağıran kodun yolu bilmesi gerekmez.
 
+use crate::tool::{QUICK, Tool};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
@@ -99,7 +100,7 @@ pub fn probe() -> Probe {
     let run = |arg: &str| {
         crate::capture::hidden("ffmpeg")
             .args(["-hide_banner", arg])
-            .output()
+            .tool_output(QUICK)
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
