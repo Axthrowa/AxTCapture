@@ -58,12 +58,6 @@ pub(super) fn collect_videos(base: &Path, dir: &Path, depth: u32, out: &mut Vec<
     }
 }
 
-pub(super) fn new_id_unique() -> String {
-    use std::sync::atomic::AtomicU64;
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    format!("{}{:03}", Local::now().timestamp_millis(), SEQ.fetch_add(1, Ordering::Relaxed) % 1000)
-}
-
 /// Klip klasörü; birincil diskte `min_free_gb`'dan az yer varsa yedek klasör.
 pub(super) fn clips_dir(user: &UserSettings, root: &Path) -> PathBuf {
     let primary = root.join("clips");
@@ -134,8 +128,10 @@ pub(super) fn ffmpeg_available() -> bool {
     !crate::ffmpeg::probe().version.is_empty()
 }
 
+/// FAZ S2 · UUID v7: zamana göre sıralı, aynı milisaniyede de çakışmaz (klip dosya adı da budur).
+/// Eski sayısal kimlikler geçerli kalır; kimlikler yalnızca metin olarak karşılaştırılır.
 pub(super) fn new_id() -> String {
-    format!("{}", Local::now().timestamp_millis())
+    uuid::Uuid::now_v7().to_string()
 }
 
 pub(super) fn clips_file(root: &Path) -> PathBuf {
@@ -185,5 +181,34 @@ pub(super) fn clear_dir(dir: &Path) {
         for entry in entries.flatten() {
             let _ = fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_within_the_same_millisecond() {
+        let ids: Vec<String> = (0..1000).map(|_| new_id()).collect();
+        let unique: std::collections::HashSet<&String> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        // v7 zaman sıralı: üretim sırası korunur (dosya adı sıralaması anlamlı kalır).
+        assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn old_numeric_ids_still_load() {
+        let dir = std::env::temp_dir().join(format!("axt-old-ids-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let clip = |id: &str| {
+            format!(r#"{{"id":"{id}","title":"Klip","game":"Counter-Strike 2","path":"C:/v/{id}.mp4","createdAt":"2026-09-01T10:00:00+03:00","kind":"clip","durationSecs":30.0,"bookmarks":[]}}"#)
+        };
+        let text = format!("[{},{}]", clip("1733150000000"), clip("ext1733150000000001"));
+        serde_json::from_str::<Vec<Clip>>(&text).expect("eski klip kaydı");
+        fs::write(clips_file(&dir), text).unwrap();
+        let ids: Vec<String> = load_clips(&dir).into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec!["1733150000000", "ext1733150000000001"]);
     }
 }
