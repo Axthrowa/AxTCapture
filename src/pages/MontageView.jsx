@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { api } from '../bridge';
 import { clipSource, desktop } from '../lib/desktop';
 import { useHold } from '../lib/useHold';
 
@@ -58,23 +59,9 @@ export default function MontageView({ clips = [], onSelectClip }) {
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/montage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clipIds: idsToUse,
-          title: title || 'Espor Kill Montajı'
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Montaj oluşturulamadı');
-      }
-
-      setGeneratedMontage(data.montage);
+      setGeneratedMontage(await api.montage(idsToUse, title || 'Espor Kill Montajı'));
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(String(err?.message || err));
     } finally {
       setIsGenerating(false);
     }

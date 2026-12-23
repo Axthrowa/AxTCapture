@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Crosshair, FlaskConical, GraduationCap, X } from 'lucide-react';
+import { api } from '../../bridge';
 import { call, fileUrl } from '../../lib/desktop';
 import { Button } from '../../components/ui';
 import { EVENT_LABELS } from './RecorderExtras';
@@ -81,8 +82,10 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
   const labelFor = (game, id) => choicesFor(game).find(([k]) => k === id)?.[1] || EVENT_LABELS[id] || id;
 
   useEffect(() => {
-    fetch('/api/screenshots').then((r) => r.json()).then((list) => setShots(Array.isArray(list) ? list : [])).catch(() => {});
-    fetch('/api/clips').then((r) => r.json()).then((list) => setClips((Array.isArray(list) ? list : []).filter((c) => c.path && c.game && !c.missing && c.kind !== 'screenshot'))).catch(() => {});
+    api.library().then((data) => {
+      setShots(data.shots);
+      setClips(data.clips.filter((c) => c.path && c.game && !c.missing));
+    }).catch(() => {});
   }, []);
 
   // "Öğret" düğmesi (Rekabetçi oyunlar): oyun ve önerilen bölgeyle taslak aç.

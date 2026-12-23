@@ -25,7 +25,7 @@ Sen deneyimli bir masaüstü uygulama geliştiricisisin (Rust, Tauri 2, React 18
 | Kabuk | Tauri 2 (`src-tauri/`), tepside çalışma, tek örnek, global kısayollar |
 | Arka uç | Rust: yakalama motoru, ses (WASAPI), ffmpeg süreç yönetimi, oyun telemetrisi |
 | Ön yüz | React 18 + Vite + Tailwind (`src/`, giriş `src/main.jsx`) |
-| Köprü | `src/bridge.js`: ön yüzün `fetch('/api/...')` çağrılarını Tauri `invoke` komutlarına çevirir |
+| Köprü | `src/bridge.js`: Rust verisini arayüz biçimine çevirerek okur ve yazar (çeviriler `src/lib/view.js`); çeviri istemeyen komutlar doğrudan `call` ile çağrılır. Canlı durum `live` olayıyla gelir. |
 | Video | ffmpeg 8+ (`gfxcapture` filtresi, NVENC/AMF/QSV, yazılım x264 yedeği) |
 | Editör motoru | WebGL2 (önizleme = dışa aktarma), WebCodecs `VideoEncoder` (H.264 Annex B), ses miksi ffmpeg |
 

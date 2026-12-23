@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { call } from '../../lib/desktop';
 import { Row, Toggle, Choice } from '../../components/ui';
 import { KeyboardPreview, MousePreview, PadPreview } from './DevicePreviews';
 import { PageTitle } from './common';
@@ -141,21 +142,7 @@ export default function OverlaysPanel({ opt, setOpt }) {
   const [liveOverlayActive, setLiveOverlayActive] = useState(false);
 
   const toggleLiveOverlay = async () => {
-    try {
-      const nextState = !liveOverlayActive;
-      const res = await fetch('/api/overlay/live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: nextState })
-      }).then((r) => r.json()).catch(() => null);
-      if (res && res.success !== undefined) {
-        setLiveOverlayActive(res.active);
-      } else {
-        setLiveOverlayActive(nextState);
-      }
-    } catch {
-      setLiveOverlayActive(false);
-    }
+    setLiveOverlayActive(await call('toggle_live_overlay', { active: !liveOverlayActive }).catch(() => false));
   };
 
   return (

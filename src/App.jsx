@@ -18,7 +18,8 @@ import { HardDrive } from 'lucide-react';
 import { call, desktop } from './lib/desktop';
 import { editorApi } from './editor/api';
 import { installZoomKeys } from './lib/uiScale';
-import { closeWhenHidden, isShown, onShown, pollShown } from './lib/events';
+import { closeWhenHidden, isShown, onEvent, onShown, pollShown } from './lib/events';
+import { api, uiClip } from './bridge';
 import { Toast } from './components/ui';
 
 // Kullanıcının kendi aldığı ya da ürettiği klipler; bunların dışındakiler oyun olayıyla alınmıştır.
@@ -71,22 +72,35 @@ export default function App() {
   const notifyRef = useRef(true);
   notifyRef.current = config?.clipOptions?.notifyClips !== false && !config?.clipOptions?.streamerMode;
 
+  const showStatus = (next) => {
+    setStatus(next);
+    setIsSessionRecording(next.mode === 'session');
+  };
+
+  // FAZ S1 · Bozuk kayıt dosyası: kurtarıldıysa bildir; kurtarılamadıysa üzerine yazmak için onay iste.
+  const askStorage = async () => {
+    for (const note of await call('storage_notices').catch(() => [])) {
+      if (note.kind !== 'blocked') { showNotification(note.message); continue; }
+      if (window.confirm(`${note.message}
+
+Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
+        desktop.storageAllowOverwrite(note.file)
+          .then(() => showNotification('Kayıt dosyası sıfırlandı; bozuk kopya saklandı.'))
+          .catch((err) => showNotification(String(err)));
+      }
+    }
+  };
+
   const fetchData = async () => {
     try {
-      const [statusRes, clipsRes, shotsRes, matchesRes] = await Promise.all([
-        fetch('/api/status').then(r => r.json()),
-        fetch('/api/clips').then(r => r.json()),
-        fetch('/api/screenshots').then(r => r.json()),
-        fetch('/api/matches').then(r => r.json())
-      ]);
-      setStatus(statusRes.status);
-      setConfig(statusRes.config);
-      if (Array.isArray(clipsRes)) setClips(clipsRes);
-      if (Array.isArray(shotsRes)) setShots(shotsRes);
-      if (Array.isArray(matchesRes)) setMatches(matchesRes);
-      setIsSessionRecording(statusRes.status?.mode === 'session');
+      const data = await api.library();
+      showStatus(data.status);
+      setConfig(data.config);
+      setClips(data.clips);
+      setShots(data.shots);
+      setMatches(data.matches);
     } catch (e) {
-      console.warn('[App] Fetch data error:', e.message);
+      console.warn('[App] Kütüphane okunamadı:', String(e?.message || e));
     }
   };
 
@@ -111,50 +125,23 @@ export default function App() {
   useEffect(() => {
     let stale = false;
     fetchData();
-    const stopPoll = pollShown(async () => {
-      try {
-        const statusRes = await fetch('/api/status').then(r => r.json());
-        if (statusRes.status) setStatus(statusRes.status);
-        // FAZ S1 · Bozuk kayıt dosyası: kurtarıldıysa bildir; kurtarılamadıysa üzerine yazmak için onay iste.
-        for (const note of statusRes.storage || []) {
-          if (note.kind !== 'blocked') { showNotification(note.message); continue; }
-          if (window.confirm(`${note.message}
-
-Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
-            desktop.storageAllowOverwrite(note.file)
-              .then(() => showNotification('Kayıt dosyası sıfırlandı; bozuk kopya saklandı.'))
-              .catch((err) => showNotification(String(err)));
-          }
+    askStorage();
+    const offs = [
+      onEvent('live', (e) => showStatus(api.live(e.payload))),
+      onEvent('storage-notice', askStorage),
+      // Gizliyken liste yenilenmez; pencere açılınca bir kez yenilenir.
+      onEvent('library-changed', () => { if (isShown()) fetchData(); else stale = true; }),
+      onEvent('notice', (e) => { if (e.payload) showNotification(String(e.payload)); }),
+      onEvent('clip-saved', (e) => {
+        const clip = uiClip(e.payload);
+        const put = (prev) => [clip, ...prev.filter(c => c.id !== clip.id)];
+        if (clip.kind === 'screenshot') setShots(put);
+        else setClips(put);
+        if (notifyRef.current && clip.kind !== 'screenshot') {
+          showNotification(`Yeni klip: ${clip.title}`);
         }
-        setIsSessionRecording(statusRes.status?.mode === 'session');
-      } catch (e) {
-        // sessiz: bir sonraki turda tekrar dener
-      }
-    }, 1500);
-
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.type === 'library:changed') {
-          // Gizliyken liste yenilenmez; pencere açılınca bir kez yenilenir.
-          if (isShown()) fetchData(); else stale = true;
-        } else if (data.type === 'notice') {
-          if (data.message) showNotification(data.message);
-        } else if (data.type === 'clip:saved') {
-          const clip = data.payload;
-          const put = (prev) => [clip, ...prev.filter(c => c.id !== clip.id)];
-          if (clip.kind === 'screenshot') setShots(put);
-          else setClips(put);
-          if (notifyRef.current && clip.kind !== 'screenshot') {
-            showNotification(`Yeni klip: ${clip.title}`);
-          }
-        }
-      } catch (err) {
-        console.error('[WS] Parse error:', err);
-      }
-    };
+      }),
+    ];
 
     // Kısayollar (F7/F8/F9…) Rust tarafında global olarak kayıtlı; burada ayrıca dinlenmez,
     // yoksa uygulama odaktayken aynı tuş iki kez klip alır.
@@ -164,14 +151,14 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
     window.addEventListener('focus', syncLibrary);
     const stopSync = onShown((now) => {
       if (now && stale) { stale = false; fetchData(); }
+      else if (now) api.status().then(showStatus).catch(() => {});
       syncLibrary();
     });
 
     return () => {
-      stopPoll();
+      offs.forEach((off) => off());
       stopSync();
       window.removeEventListener('focus', syncLibrary);
-      ws.close();
     };
   }, []);
 
@@ -196,33 +183,14 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
     });
   };
 
-  const handleTakeScreenshot = async () => {
-    try {
-      const res = await fetch('/api/screenshots', { method: 'POST' });
-      const data = await res.json();
-      if (data.screenshot) {
-        setShots(prev => [data.screenshot, ...prev]);
-        showNotification('📸 Ekran görüntüsü alındı');
-      } else if (data.error) {
-        showNotification(data.error);
-      }
-    } catch (e) {
-      showNotification(String(e.message || e));
-    }
-  };
-
   const handleToggleSession = async () => {
     try {
       if (isSessionRecording) {
-        const res = await fetch('/api/session/stop', { method: 'POST' });
-        const data = await res.json();
-        if (data.error) return showNotification(data.error);
+        await call('stop_session');
         setIsSessionRecording(false);
         showNotification('Uzun kayıt bitti, dosya hazırlanıyor…');
       } else {
-        const res = await fetch('/api/session/start', { method: 'POST' });
-        const data = await res.json();
-        if (data.error) return showNotification(data.error);
+        await call('start_session');
         setIsSessionRecording(true);
         showNotification('🔴 Uzun kayıt başladı');
       }
@@ -234,9 +202,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
   const handleToggleReplay = async () => {
     try {
       const on = status?.isActive;
-      const res = await fetch(on ? '/api/buffer/stop' : '/api/buffer/start', { method: 'POST' });
-      const data = await res.json();
-      if (data.error) return showNotification(data.error);
+      await call('set_replay', { active: !on });
       showNotification(on ? 'Anlık tekrar kapatıldı' : 'Anlık tekrar açıldı');
       fetchData();
     } catch (e) {
@@ -267,18 +233,12 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
 
   const handleSaveConfig = async (newConfig, { silent = false } = {}) => {
     try {
-      const res = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newConfig)
-      });
-      const data = await res.json();
-      if (data.error) return showNotification(data.error);
-      setConfig(data);
+      setConfig(await api.saveConfig(newConfig));
+      api.status().then(showStatus).catch(() => {});
       if (!silent) showNotification('✓ Ayarlar kaydedildi.');
       return true;
     } catch (e) {
-      console.error('[App] Save config error:', e.message);
+      showNotification(String(e?.message || e));
     }
   };
 
@@ -516,7 +476,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
                 bulk={bulk(false)}
                 empty="Henüz uzun kayıt yok. Üst çubuktaki “Uzun kayıt” ile başlat."
               />}
-              <FullSessionView activeGame={status?.activeGame} />
+              <FullSessionView status={status} sessions={sessionClips} onChanged={fetchData} onSettings={() => goTab('settings')} notify={showNotification} />
             </>
           )}
 
@@ -552,11 +512,11 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
               onOpenEvent={(e) => setViewer({ ids: [e.clip.id], index: 0, startAt: e.seek || 0 })}
               onSupercutDone={() => fetchData()}
               onDeleteMatch={async (id) => {
-                await fetch(`/api/matches/${id}`, { method: 'DELETE' });
+                await call('delete_match', { id });
                 setMatches((prev) => prev.filter((match) => match.id !== id));
               }}
               onClearMatches={async () => {
-                await fetch('/api/matches', { method: 'DELETE' });
+                await call('clear_matches');
                 setMatches([]);
               }}
             />

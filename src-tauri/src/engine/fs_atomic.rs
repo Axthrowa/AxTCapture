@@ -56,7 +56,12 @@ fn notify(path: &Path, kind: &str, message: String) {
     lock(&NOTICES).push(StorageNotice { file: path.to_string_lossy().to_string(), kind: kind.into(), message });
 }
 
-/// Bekleyen bildirimleri alır (arayüzün durum yoklaması boşaltır).
+/// Arayüzün henüz almadığı bildirim var mı?
+pub fn has_notices() -> bool {
+    !lock(&NOTICES).is_empty()
+}
+
+/// Bekleyen bildirimleri alır (`storage-notice` olayını duyan arayüz boşaltır).
 pub fn take_notices() -> Vec<StorageNotice> {
     std::mem::take(&mut *lock(&NOTICES))
 }

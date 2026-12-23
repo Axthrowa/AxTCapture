@@ -52,30 +52,14 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/editor/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clipId: selectedClip.id,
-          startTime: Number(startTime),
-          endTime: Number(endTime),
-          speed: Number(speed),
-          zoom: Number(zoom),
-          textOverlay: textOverlay.trim(),
-          audioVolumes: {
-            game: gameMuted ? 0 : Number(gameVol),
-            mic: micMuted ? 0 : Number(micVol),
-            discord: discordMuted ? 0 : Number(discordVol)
-          },
-          newTitle: `${selectedClip.title} (Edit)`
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Dışa aktarma başarısız');
-      setExportedClip(data.clip);
+      const text = textOverlay.trim();
+      const [start, end] = [Number(startTime), Number(endTime)];
+      setExportedClip(uiClip(await call('export_edit', {
+        id: selectedClip.id, start, end, speed: Number(speed), zoom: Number(zoom), vertical: false,
+        captions: text ? [{ start, end, text }] : [],
+      })));
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(String(err?.message || err));
     } finally {
       setIsRendering(false);
     }

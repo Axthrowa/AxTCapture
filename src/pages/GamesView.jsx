@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { api } from '../bridge';
 import { call } from '../lib/desktop';
 import { useHold } from '../lib/useHold';
 import { 
@@ -43,11 +44,9 @@ export default function GamesView({ activeGame, hotkeys }) {
 
   const fetchGames = async () => {
     try {
-      const res = await fetch('/api/games/supported');
-      const data = await res.json();
-      setGames(data.games || []);
+      setGames(await call('list_games'));
     } catch (e) {
-      console.warn('Fetch games error:', e.message);
+      console.warn('Oyun listesi okunamadı:', String(e));
     }
   };
 
@@ -55,11 +54,8 @@ export default function GamesView({ activeGame, hotkeys }) {
     setScanning(true);
     setShowScanner(true);
     try {
-      const res = await fetch('/api/games/running-processes');
-      const data = await res.json();
-      if (data.candidates) {
-        setRunningCandidates(data.candidates);
-      }
+      const windows = await call('list_windows');
+      setRunningCandidates(windows.map((w) => ({ process: w.process, name: w.title, category: 'Pencere' })));
     } catch (err) {
       console.error('Scan error:', err);
     } finally {
@@ -81,50 +77,28 @@ export default function GamesView({ activeGame, hotkeys }) {
     }
 
     try {
-      const res = await fetch('/api/games/custom', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          process: proc,
-          name: newName.trim() || proc.replace('.exe', ''),
-          category: newCategory
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessage(`✓ "${newName || proc}" başarıyla oyun kütüphanesine eklendi!`);
-        setNewProcess('');
-        setNewName('');
-        setIsAdding(false);
-        fetchGames();
-        setTimeout(() => setMessage(null), 3500);
-      }
+      await api.addGame(proc, newName.trim() || proc.replace('.exe', ''));
+      setMessage(`✓ "${newName || proc}" başarıyla oyun kütüphanesine eklendi!`);
+      setNewProcess('');
+      setNewName('');
+      setIsAdding(false);
+      fetchGames();
+      setTimeout(() => setMessage(null), 3500);
     } catch (err) {
-      setMessage(`Hata: ${err.message}`);
+      setMessage(`Hata: ${err?.message || err}`);
     }
   };
 
   const handleOneClickAdd = async (candidate) => {
     try {
-      const res = await fetch('/api/games/custom', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          process: candidate.process,
-          name: candidate.name,
-          category: candidate.isEngineRecognized ? 'Gelecek Nesil (UE5/DX12)' : 'Özel Oyun'
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessage(`✓ "${candidate.name}" (${candidate.process}) başarıyla eklendi ve takibe alındı!`);
-        fetchGames();
-        // Update local candidate state
-        setRunningCandidates(prev => prev.map(c => c.process === candidate.process ? { ...c, isAlreadySupported: true } : c));
-        setTimeout(() => setMessage(null), 3500);
-      }
+      await api.addGame(candidate.process, candidate.name);
+      setMessage(`✓ "${candidate.name}" (${candidate.process}) başarıyla eklendi ve takibe alındı!`);
+      fetchGames();
+      // Update local candidate state
+      setRunningCandidates(prev => prev.map(c => c.process === candidate.process ? { ...c, isAlreadySupported: true } : c));
+      setTimeout(() => setMessage(null), 3500);
     } catch (err) {
-      setMessage(`Hata: ${err.message}`);
+      setMessage(`Hata: ${err?.message || err}`);
     }
   };
 

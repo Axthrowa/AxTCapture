@@ -1,5 +1,6 @@
 import React from 'react';
 import { Row, Toggle } from '../../components/ui';
+import { call } from '../../lib/desktop';
 import { MicPanel } from './MedalExtras';
 import { AudioMixPanel } from './RecorderExtras';
 import { GameAudioRow, MicRow, PageTitle } from './common';
@@ -14,7 +15,7 @@ export default function AudioPanel({ opt, setOpt }) {
       <MicRow opt={opt} setOpt={setOpt} />
       <Row title="Ayrı ses izleri" text="Her kaynak videoda ayrı ses izi olur. Kapalıysa seçilenler tek izde karışır."><Toggle checked={opt.audioSeparate !== false} onChange={(audioSeparate) => setOpt({ audioSeparate })} /></Row>
       {opt.audioMic && <MicPanel opt={opt} setOpt={setOpt} />}
-      <Row title="Mikrofon testi" text="İki saniye kaydeder ve geri çalar."><button onClick={() => fetch('/api/mic-test', { method: 'POST' })} className="rounded-lg bg-gray-800 px-3 py-2 text-xs text-white">Testi başlat</button></Row>
+      <Row title="Mikrofon testi" text="İki saniye kaydeder ve geri çalar."><button onClick={() => call('test_microphone').catch((e) => window.alert(String(e)))} className="rounded-lg bg-gray-800 px-3 py-2 text-xs text-white">Testi başlat</button></Row>
       <Row title="Gürültü bastırma" text="Mikrofon izindeki hışırtıyı ve konuşma aralarındaki oda gürültüsünü bastırır."><Toggle checked={opt.noiseSuppression} onChange={(noiseSuppression) => setOpt({ noiseSuppression })} /></Row>
       <Row title="Bas-konuş" text="Mikrofon yalnızca bu tuş basılıyken kayda girer.">
         <div className="flex items-center gap-2">

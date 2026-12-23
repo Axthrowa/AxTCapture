@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { HardDrive, Trash2, FolderOpen, Loader2, Check, Minimize2, Pause } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
+import { api } from '../bridge';
 import { desktop, formatBytes } from '../lib/desktop';
 import { Dialog } from '../components/ui';
 
@@ -14,11 +15,11 @@ const PARTS = [
 ];
 
 async function saveLimit(value) {
-  const config = await fetch('/api/settings').then((r) => r.json());
+  const config = await api.config();
   const clipOptions = { ...(config.clipOptions || {}) };
   if (value === 'off') clipOptions.cleanupEnabled = false;
   else Object.assign(clipOptions, { cleanupEnabled: true, storageGb: Number(value) });
-  await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...config, clipOptions }) });
+  await api.saveConfig({ ...config, clipOptions });
 }
 
 export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {

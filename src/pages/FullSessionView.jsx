@@ -1,27 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { pollShown } from '../lib/events';
-import { 
-  Disc, 
-  Square, 
-  Bookmark, 
-  Clock, 
-  HardDrive, 
-  Play, 
-  Download, 
-  Calendar, 
-  Layers, 
-  Sparkles,
-  Monitor,
-  Trash2,
-  Sliders,
-  Settings,
-  Check,
-  AlertTriangle,
-  Film,
-  Scissors
-} from 'lucide-react';
-import { desktop } from '../lib/desktop';
-import { useHold } from '../lib/useHold';
+import { api } from '../bridge';
+import { Disc, Square, Bookmark, Clock, HardDrive, Download, Layers, Monitor, Trash2, Sliders, Film, Scissors } from 'lucide-react';
+import { call, desktop } from '../lib/desktop';
 import { MarkerIcon, markerStyle } from '../shell/eventMarkers';
 
 function EventBar({ marks = [], duration = 0 }) {
@@ -47,14 +27,12 @@ function EventBar({ marks = [], duration = 0 }) {
   );
 }
 
-export default function FullSessionView({ activeGame }) {
-  const [sessionStatus, setSessionStatus] = useState({ isRecording: false, durationSeconds: 0, bookmarks: [] });
-  const [sessions, setSessions] = useState([]);
-  const [elapsed, setElapsed] = useState(0);
+export default function FullSessionView({ status, sessions, onChanged, onSettings, notify }) {
+  const recording = status?.mode === 'session';
+  const elapsed = recording ? status.sessionSeconds : 0;
+  const bookmarks = status?.bookmarks || [];
   const [activeMonitor, setActiveMonitor] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-  const [showConfig, setShowConfig] = useState(false);
-  useHold(showConfig);
   // FAZ M2 · Uzun kaydı maçlara böl
   const [splitting, setSplitting] = useState(null);
   const [splitNote, setSplitNote] = useState({});
@@ -69,127 +47,27 @@ export default function FullSessionView({ activeGame }) {
     setSplitting(null);
   };
 
-  // Quality & Encoding Settings
-  const [resolution, setResolution] = useState('2560x1440');
-  const [fps, setFps] = useState(60);
-  const [bitrate, setBitrate] = useState('30M');
-  const [encoder, setEncoder] = useState('av1_nvenc');
-  const [cq, setCq] = useState(23);
-
-  const fetchStatus = async () => {
-    try {
-      const res = await fetch('/api/session/status');
-      const data = await res.json();
-      setSessionStatus(data);
-      if (data.isRecording) {
-        setElapsed(data.durationSeconds || 0);
-      }
-    } catch (e) {
-      console.warn(e);
-    }
-  };
-
-  const fetchSessions = async () => {
-    try {
-      const res = await fetch('/api/sessions');
-      const data = await res.json();
-      setSessions(data || []);
-    } catch (e) {
-      console.warn(e);
-    }
-  };
-
   useEffect(() => {
-    fetchStatus();
-    fetchSessions();
-    fetch('/api/monitors')
-      .then(r => r.json())
-      .then(d => {
-        if (d.selected) setActiveMonitor(d.selected);
-      })
-      .catch(console.error);
-
-    fetch('/api/config')
-      .then(r => r.json())
-      .then(cfg => {
-        if (cfg.session) {
-          if (cfg.session.resolution) setResolution(cfg.session.resolution);
-          if (cfg.session.fps) setFps(cfg.session.fps);
-          if (cfg.session.bitrate) setBitrate(cfg.session.bitrate);
-          if (cfg.session.encoder) setEncoder(cfg.session.encoder);
-          if (cfg.session.cq) setCq(cfg.session.cq);
-        } else if (cfg.video) {
-          if (cfg.video.resolution) setResolution(cfg.video.resolution);
-          if (cfg.video.fps) setFps(cfg.video.fps);
-          if (cfg.video.encoder) setEncoder(cfg.video.encoder);
-        }
-      })
-      .catch(console.error);
-
-    return pollShown(fetchStatus, 2000);
+    api.monitors().then((d) => setActiveMonitor(d.selected)).catch(() => {});
   }, []);
 
-  // Real-time counter when recording
-  useEffect(() => {
-    let timer = null;
-    if (sessionStatus.isRecording) {
-      timer = setInterval(() => {
-        setElapsed(prev => prev + 1);
-      }, 1000);
+  const run = async (command, args) => {
+    try {
+      await call(command, args);
+      return true;
+    } catch (e) {
+      notify(String(e?.message || e));
+      return false;
     }
-    return () => clearInterval(timer);
-  }, [sessionStatus.isRecording]);
+  };
 
   const handleToggleSession = async () => {
-    if (sessionStatus.isRecording) {
-      // Stop
-      const res = await fetch('/api/session/stop', { method: 'POST' });
-      const data = await res.json();
-      fetchStatus();
-      fetchSessions();
-    } else {
-      // Start with selected quality settings
-      const res = await fetch('/api/session/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          game: activeGame || 'Genel PC Oyun Oturumu',
-          resolution,
-          fps,
-          bitrate,
-          encoder,
-          cq
-        })
-      });
-      fetchStatus();
-    }
+    if (await run(recording ? 'stop_session' : 'start_session')) onChanged();
   };
 
-  const handleDropBookmark = async () => {
-    if (!sessionStatus.isRecording) return;
-    try {
-      await fetch('/api/session/bookmark', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: 'Önemli An' })
-      });
-      fetchStatus();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleDeleteSession = async (sessionId) => {
-    try {
-      const res = await fetch(`/api/session/${sessionId}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (data.success) {
-        setSessions(prev => prev.filter(s => s.id !== sessionId));
-        setConfirmDeleteId(null);
-      }
-    } catch (e) {
-      console.error('Delete session error:', e);
-    }
+  const handleDeleteSession = async (id) => {
+    if (await run('delete_clip', { id })) onChanged();
+    setConfirmDeleteId(null);
   };
 
   const formatTimer = (totalSeconds) => {
@@ -205,7 +83,7 @@ export default function FullSessionView({ activeGame }) {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-800/80 pb-5">
         <div>
           <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center space-x-2.5">
-            <Disc className={`w-6 h-6 ${sessionStatus.isRecording ? 'text-red-500 animate-pulse' : 'text-brand-400'}`} />
+            <Disc className={`w-6 h-6 ${recording ? 'text-red-500 animate-pulse' : 'text-brand-400'}`} />
             <span>Tam Oturum & Maç Kaydı (Longplay)</span>
           </h1>
           <p className="text-sm text-gray-400 mt-1">
@@ -214,121 +92,19 @@ export default function FullSessionView({ activeGame }) {
         </div>
 
         <button
-          onClick={() => setShowConfig(!showConfig)}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition border ${
-            showConfig 
-              ? 'bg-brand-600 text-on-brand border-brand-500' 
-              : 'bg-gray-900 text-gray-300 border-gray-800 hover:border-gray-700'
-          }`}
+          onClick={onSettings}
+          className="px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition border bg-gray-900 text-gray-300 border-gray-800 hover:border-gray-700"
         >
           <Sliders className="w-4 h-4" />
           <span>Kayıt & Kalite Ayarları</span>
         </button>
       </div>
 
-      {/* Quality Settings Panel */}
-      {showConfig && (
-        <div className="p-6 rounded-2xl bg-gray-900/95 border border-brand-500/40 shadow-2xl space-y-4 animate-in fade-in">
-          <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-            <div className="flex items-center space-x-2 text-white font-bold text-sm">
-              <Settings className="w-4 h-4 text-brand-400" />
-              <span>Oturum Kayıt Parametreleri (FPS, Çözünürlük, Bit Hızı & Kodlayıcı)</span>
-            </div>
-            <span className="text-[11px] font-mono text-cyan-400 bg-cyan-950/40 px-2.5 py-1 rounded-full border border-cyan-800/40">
-              NVIDIA RTX NVENC Donanım Hızlandırmalı
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            {/* Resolution */}
-            <div>
-              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Çözünürlük</label>
-              <select
-                value={resolution}
-                onChange={(e) => setResolution(e.target.value)}
-                disabled={sessionStatus.isRecording}
-                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
-              >
-                <option value="2560x1440">2560x1440 (2K QHD - Yerel)</option>
-                <option value="3840x2160">3840x2160 (4K UHD)</option>
-                <option value="1920x1080">1920x1080 (1080p FHD)</option>
-                <option value="1280x720">1280x720 (720p HD)</option>
-              </select>
-            </div>
-
-            {/* FPS */}
-            <div>
-              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Kare Hızı (FPS)</label>
-              <select
-                value={fps}
-                onChange={(e) => setFps(Number(e.target.value))}
-                disabled={sessionStatus.isRecording}
-                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
-              >
-                <option value={60}>60 FPS (Akıcı Espor Standardı)</option>
-                <option value={120}>120 FPS (Yüksek Yenileme Hızı)</option>
-                <option value={144}>144 FPS (Ultra Espor)</option>
-                <option value={240}>240 FPS (Maksimum Turnuva)</option>
-                <option value={30}>30 FPS (Tasarruf Modu)</option>
-              </select>
-            </div>
-
-            {/* Bitrate */}
-            <div>
-              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Bit Hızı (Bitrate)</label>
-              <select
-                value={bitrate}
-                onChange={(e) => setBitrate(e.target.value)}
-                disabled={sessionStatus.isRecording}
-                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
-              >
-                <option value="15M">15 Mbps (Dengeli / Web)</option>
-                <option value="30M">30 Mbps (Yüksek Kalite - Önerilen)</option>
-                <option value="50M">50 Mbps (Ultra ESPOR Master)</option>
-                <option value="80M">80 Mbps (Kayıpsıza Yakın / Arşiv)</option>
-              </select>
-            </div>
-
-            {/* Encoder */}
-            <div>
-              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Donanım Kodlayıcı</label>
-              <select
-                value={encoder}
-                onChange={(e) => setEncoder(e.target.value)}
-                disabled={sessionStatus.isRecording}
-                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
-              >
-                <option value="av1_nvenc">AV1 NVENC (En Yüksek Kalite / RTX)</option>
-                <option value="hevc_nvenc">HEVC / H.265 NVENC</option>
-                <option value="h264_nvenc">H.264 NVENC (Evrensel)</option>
-              </select>
-            </div>
-
-            {/* Quality CQ */}
-            <div>
-              <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1.5">Kalite (CQ Puanı)</label>
-              <select
-                value={cq}
-                onChange={(e) => setCq(Number(e.target.value))}
-                disabled={sessionStatus.isRecording}
-                className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-500 disabled:opacity-50"
-              >
-                <option value={18}>CQ 18 (Kusursuz / Ultra Net)</option>
-                <option value={20}>CQ 20 (Çok Yüksek Kalite)</option>
-                <option value={23}>CQ 23 (Dengeli Espor - Varsayılan)</option>
-                <option value={26}>CQ 26 (Kompakt Dosya Boyutu)</option>
-                <option value={28}>CQ 28 (Maksimum Sıkıştırma)</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Live Recording Control Console */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-gray-900 via-brand-950/30 to-gray-900 border border-gray-800 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="flex items-center space-x-4">
           <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border shadow-xl ${
-            sessionStatus.isRecording 
+            recording 
               ? 'bg-red-500/20 text-red-400 border-red-500/40 ring-4 ring-red-500/20 animate-pulse' 
               : 'bg-gray-800 text-gray-400 border-gray-700'
           }`}>
@@ -337,16 +113,16 @@ export default function FullSessionView({ activeGame }) {
 
           <div>
             <div className="flex items-center space-x-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${sessionStatus.isRecording ? 'bg-red-500 animate-ping' : 'bg-gray-600'}`} />
+              <span className={`w-2.5 h-2.5 rounded-full ${recording ? 'bg-red-500 animate-ping' : 'bg-gray-600'}`} />
               <span className="text-xs font-mono uppercase font-bold text-gray-400">
-                {sessionStatus.isRecording ? 'CANLI TAM OTURUM KAYDI' : 'KAYIT BEKLEMEDE'}
+                {recording ? 'CANLI TAM OTURUM KAYDI' : 'KAYIT BEKLEMEDE'}
               </span>
             </div>
             <div className="text-3xl font-extrabold text-white font-mono mt-0.5 tracking-tight">
               {formatTimer(elapsed)}
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 mt-1">
-              <span>Oyun: <strong className="text-gray-200">{activeGame || 'Tüm Ekran'}</strong></span>
+              <span>Oyun: <strong className="text-gray-200">{status?.activeGame || 'Tüm Ekran'}</strong></span>
               <span>•</span>
               <span className="flex items-center space-x-1 text-cyan-400 font-medium">
                 <Monitor className="w-3.5 h-3.5" />
@@ -354,7 +130,7 @@ export default function FullSessionView({ activeGame }) {
               </span>
               <span>•</span>
               <span className="text-brand-400 font-mono font-semibold">
-                {resolution} @ {fps} FPS • {bitrate}
+                {status?.resolution} @ {status?.fps} FPS
               </span>
             </div>
           </div>
@@ -362,9 +138,9 @@ export default function FullSessionView({ activeGame }) {
 
         {/* Action Buttons */}
         <div className="flex items-center space-x-3">
-          {sessionStatus.isRecording && (
+          {recording && (
             <button
-              onClick={handleDropBookmark}
+              onClick={() => run('add_bookmark', { label: 'Önemli An' })}
               className="px-4 py-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center space-x-2 transition active:scale-95 shadow-lg shadow-amber-500/10"
               title="Kayıt sırasında önemli ana Bookmark bırak"
             >
@@ -377,12 +153,12 @@ export default function FullSessionView({ activeGame }) {
           <button
             onClick={handleToggleSession}
             className={`px-6 py-3 rounded-xl font-bold text-xs flex items-center space-x-2 shadow-xl transition active:scale-95 ${
-              sessionStatus.isRecording
+              recording
                 ? 'bg-red-600 hover:bg-red-500 text-white shadow-red-600/30'
                 : 'bg-brand-600 hover:bg-brand-500 text-on-brand shadow-brand-600/30'
             }`}
           >
-            {sessionStatus.isRecording ? (
+            {recording ? (
               <>
                 <Square className="w-4 h-4 fill-white" />
                 <span>Kaydı Bitir & Kaydet</span>
@@ -399,15 +175,15 @@ export default function FullSessionView({ activeGame }) {
       </div>
 
       {/* Active Bookmarks List */}
-      {sessionStatus.isRecording && sessionStatus.bookmarks?.length > 0 && (
+      {recording && bookmarks.length > 0 && (
         <div className="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-2">
           <h3 className="text-xs font-bold text-amber-400 flex items-center space-x-1.5">
             <Bookmark className="w-3.5 h-3.5" />
-            <span>Bu Oturumda Bırakılan İşaretçiler ({sessionStatus.bookmarks.length})</span>
+            <span>Bu Oturumda Bırakılan İşaretçiler ({bookmarks.length})</span>
           </h3>
-          <EventBar marks={sessionStatus.bookmarks} duration={elapsed || sessionStatus.durationSeconds} />
+          <EventBar marks={bookmarks} duration={elapsed} />
           <div className="flex flex-wrap gap-2">
-            {sessionStatus.bookmarks.map((bm, i) => (
+            {bookmarks.map((bm, i) => (
               <span key={i} className="px-2.5 py-1 rounded-lg bg-gray-800 border border-gray-700 text-[11px] font-mono text-gray-300">
                 <MarkerIcon marker={{ kind: bm.kind || 'bookmark', label: bm.label }} size={14} className="mr-1" />
                 {bm.label}
@@ -456,16 +232,6 @@ export default function FullSessionView({ activeGame }) {
                       <HardDrive className="w-3 h-3" />
                       <span>{(sess.fileSize / 1024 / 1024).toFixed(1)} MB</span>
                     </span>
-                    <span>•</span>
-                    <span className="text-gray-300">
-                      {sess.resolution || '2560x1440'} @ {sess.fps || 60} FPS
-                    </span>
-                    {sess.bitrate && (
-                      <>
-                        <span>•</span>
-                        <span className="text-brand-400 font-semibold">{sess.bitrate}</span>
-                      </>
-                    )}
                     {sess.bookmarks?.length > 0 && (
                       <>
                         <span>•</span>

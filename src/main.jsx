@@ -1,7 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./index.css";
-import "./bridge";
 import App from "./App.jsx";
 import Overlay from "./shell/Overlay.jsx";
 import ErrorBoundary from "./shell/ErrorBoundary.jsx";
