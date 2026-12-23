@@ -207,18 +207,21 @@ impl Engine {
         let dest = PathBuf::from(folder).join(safe.trim());
         fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
         let clips = self.clips.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut copied = 0;
-        for (i, id) in view.clip_ids.iter().enumerate() {
-            let Some(clip) = clips.iter().find(|c| &c.id == id) else { continue };
-            let src = PathBuf::from(&clip.path);
-            let ext = src.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
-            let title: String = clip.title.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
-            let target = dest.join(format!("{:02} - {}.{ext}", i + 1, title.trim()));
-            if fs::copy(&src, &target).is_ok() {
-                copied += 1;
+        crate::jobs::run("export", &format!("{} albümü kopyalanıyor", view.name), || {
+            let mut copied = 0;
+            for (i, id) in view.clip_ids.iter().enumerate() {
+                crate::jobs::step(i, view.clip_ids.len())?;
+                let Some(clip) = clips.iter().find(|c| &c.id == id) else { continue };
+                let src = PathBuf::from(&clip.path);
+                let ext = src.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+                let title: String = clip.title.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+                let target = dest.join(format!("{:02} - {}.{ext}", i + 1, title.trim()));
+                if fs::copy(&src, &target).is_ok() {
+                    copied += 1;
+                }
             }
-        }
-        Ok(copied)
+            Ok(copied)
+        })
     }
 }
 

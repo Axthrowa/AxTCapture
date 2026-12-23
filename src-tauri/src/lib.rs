@@ -23,6 +23,7 @@ mod ffmpeg;
 mod fit;
 mod games;
 mod hdr;
+mod jobs;
 mod kick_listener;
 mod models;
 mod montage;
@@ -250,6 +251,25 @@ fn auto_edit(clip: &Clip) {
 /// Yeniden kodlama işleri tek tek çalışır: aynı anda onlarca NVENC oturumu açılırsa çoğu başarısız olur.
 static HEAVY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Sıra gelene kadar bekler; beklerken iptal edilebilir.
+fn heavy_turn() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    use std::sync::TryLockError::*;
+    loop {
+        jobs::check()?;
+        match HEAVY.try_lock() {
+            Err(WouldBlock) => {
+                jobs::detail("Sırada");
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Ok(turn) => {
+                jobs::detail("");
+                return Ok(turn);
+            }
+            Err(Poisoned(e)) => return Ok(e.into_inner()),
+        }
+    }
+}
+
 /// Klibi arka planda AV1'e çevirir; süre ve boyut doğrulanmazsa dosyaya dokunulmaz.
 /// `compress_clip` kütüphanedeki boyutu, parmak izini ve "sıkıştırıldı" işaretini de günceller.
 fn transcode_later(id: String) {
@@ -336,6 +356,7 @@ fn finish_clip(engine: &Engine, clip: &Clip) {
                                 let _ = host.emit("notice", format!("Bağlantı hazır: {}", shared.title));
                                 let _ = host.emit("library-changed", 0);
                             }
+                            Err(error) if error == jobs::CANCELLED => {}
                             Err(error) => {
                                 let _ = host.emit("notice", format!("Otomatik yükleme başarısız: {error}"));
                             }
@@ -806,9 +827,11 @@ async fn fit_clip(app: tauri::AppHandle, id: String, megabytes: u32) -> Result<(
     tauri::async_runtime::spawn_blocking(move || {
         let snap = app.state::<Engine>().snapshot();
         let clip = snap.clips.iter().find(|c| c.id == id).ok_or("Kayıt bulunamadı.")?;
-        let _turn = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
-        let copy = fit::shareable(std::path::Path::new(&clip.path), &clip.title, megabytes)?;
-        win::copy_file(&copy.to_string_lossy())
+        jobs::run("compress", &format!("{} · {megabytes} MB'a sığdır", clip.title), || {
+            let _turn = heavy_turn()?;
+            let copy = fit::shareable(std::path::Path::new(&clip.path), &clip.title, megabytes)?;
+            win::copy_file(&copy.to_string_lossy())
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -925,17 +948,18 @@ async fn split_session(app: tauri::AppHandle, id: String) -> Result<Vec<models::
 }
 
 // ---- Toplu sıkıştırma (kalite korunarak) ----
-static COMPRESS_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Süren toplu sıkıştırmanın iş kimliği; yoksa 0.
+static COMPRESS_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[tauri::command]
 fn compress_library_info(state: State<Engine>) -> serde_json::Value {
     let list = state.compress_candidates();
-    serde_json::json!({ "count": list.len(), "bytes": list.iter().map(|c| c.2).sum::<u64>(), "running": COMPRESS_RUN.load(std::sync::atomic::Ordering::SeqCst) })
+    serde_json::json!({ "count": list.len(), "bytes": list.iter().map(|c| c.2).sum::<u64>(), "running": COMPRESS_JOB.load(std::sync::atomic::Ordering::SeqCst) != 0 })
 }
 
 #[tauri::command]
 fn compress_library_stop() {
-    COMPRESS_RUN.store(false, std::sync::atomic::Ordering::SeqCst);
+    jobs::cancel(COMPRESS_JOB.load(std::sync::atomic::Ordering::SeqCst));
 }
 
 /// Kütüphanedeki videoları sırayla sabit kalitede yeniden kodlar. Oyun açıkken bekler.
@@ -943,7 +967,8 @@ fn compress_library_stop() {
 #[tauri::command]
 fn compress_library_start(app: tauri::AppHandle) -> Result<(), String> {
     use std::sync::atomic::Ordering;
-    if COMPRESS_RUN.swap(true, Ordering::SeqCst) {
+    // İş kimliği iş başlayınca yazılır; arada ikinci kez başlatılmasın.
+    if COMPRESS_JOB.compare_exchange(0, u64::MAX, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return Err("Sıkıştırma zaten sürüyor.".into());
     }
     std::thread::spawn(move || {
@@ -956,28 +981,34 @@ fn compress_library_start(app: tauri::AppHandle) -> Result<(), String> {
             let _ = app.emit("compress-progress", serde_json::json!({ "running": running, "paused": paused, "done": done, "total": total, "saved": saved, "current": current }));
         };
         if compress::pick_encoder().is_none() {
-            COMPRESS_RUN.store(false, Ordering::SeqCst);
+            COMPRESS_JOB.store(0, Ordering::SeqCst);
             emit(0, 0, "", false, false);
             let _ = app.emit("notice", compress::NO_ENCODER);
             return;
         }
-        for (i, (id, title, _)) in list.iter().enumerate() {
-            while COMPRESS_RUN.load(Ordering::SeqCst) && share::games_open() {
-                emit(i, saved, title, true, true);
-                std::thread::sleep(std::time::Duration::from_secs(5));
+        let finished = jobs::run("compress", "Kütüphane sıkıştırılıyor", || {
+            COMPRESS_JOB.store(jobs::id(), Ordering::SeqCst);
+            for (i, (id, title, _)) in list.iter().enumerate() {
+                jobs::step(i, total)?;
+                while share::games_open() {
+                    emit(i, saved, title, true, true);
+                    jobs::detail("Oyunun kapanması bekleniyor");
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    jobs::check()?;
+                }
+                emit(i, saved, title, false, true);
+                jobs::detail(&format!("{}/{total} · {title}", i + 1));
+                if let Ok(gain) = engine.compress_clip(id) {
+                    saved += gain;
+                }
             }
-            if !COMPRESS_RUN.load(Ordering::SeqCst) {
-                break;
-            }
-            emit(i, saved, title, false, true);
-            if let Ok(gain) = engine.compress_clip(id) {
-                saved += gain;
-            }
-        }
-        COMPRESS_RUN.store(false, Ordering::SeqCst);
+            jobs::check()
+        });
+        COMPRESS_JOB.store(0, Ordering::SeqCst);
         emit(total, saved, "", false, false);
         let _ = app.emit("library-changed", 0);
-        let _ = app.emit("notice", format!("Sıkıştırma bitti · {} MB kazanıldı", saved / 1_000_000));
+        let end = if finished.is_ok() { "bitti" } else { "durduruldu" };
+        let _ = app.emit("notice", format!("Sıkıştırma {end} · {} MB kazanıldı", saved / 1_000_000));
     });
     Ok(())
 }
@@ -1654,6 +1685,12 @@ pub fn run() {
 
     let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
         snapshot,
+        jobs::jobs_list,
+        jobs::jobs_clear,
+        jobs::job_cancel,
+        jobs::job_open,
+        jobs::job_report,
+        jobs::job_close,
         import_match_demo,
         attach_match_demos,
         recording_encoder,
@@ -1990,6 +2027,7 @@ pub fn run() {
                                 Ok(shared) => {
                                     let _ = watcher.emit("notice", format!("Bağlantı hazır: {}", shared.title));
                                 }
+                                Err(error) if error == jobs::CANCELLED => {}
                                 Err(error) => {
                                     let _ = watcher.emit("notice", format!("Yükleme başarısız: {error}"));
                                 }

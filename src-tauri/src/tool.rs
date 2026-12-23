@@ -1,6 +1,7 @@
 //! Yardımcı programları (ffmpeg, ffprobe, whisper) uygulamaya bağlı ve süre sınırlı çalıştırır.
 
-use std::io::{self, Read};
+use crate::jobs::Part;
+use std::io::{self, BufRead, Read};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -20,15 +21,20 @@ pub trait Tool {
 
 impl Tool for Command {
     fn tool_status(&mut self, limit: Option<Duration>) -> io::Result<ExitStatus> {
+        let job = job_for(self, limit);
         let mut child = self.stdin(Stdio::null()).spawn()?;
         bind_to_app(&child);
-        wait_within(&mut child, limit)
+        std::thread::scope(|s| {
+            watch(s, &mut child, &job);
+            wait_within(&mut child, limit, &job)
+        })
     }
 
     fn tool_output(&mut self, limit: Option<Duration>) -> io::Result<Output> {
-        let mut child = self.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        self.stdout(Stdio::piped());
+        let job = job_for(self, limit);
+        let mut child = self.stdin(Stdio::null()).stderr(Stdio::piped()).spawn()?;
         bind_to_app(&child);
-        let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
         let read = |pipe: Option<&mut dyn Read>| {
             let mut data = Vec::new();
             if let Some(pipe) = pipe {
@@ -37,19 +43,58 @@ impl Tool for Command {
             data
         };
         std::thread::scope(|s| {
-            let stdout = s.spawn(|| read(out.as_mut().map(|p| p as _)));
-            let stderr = s.spawn(|| read(err.as_mut().map(|p| p as _)));
-            let status = wait_within(&mut child, limit);
+            watch(s, &mut child, &job);
+            let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
+            let stdout = s.spawn(move || read(out.as_mut().map(|p| p as _)));
+            let stderr = s.spawn(move || read(err.as_mut().map(|p| p as _)));
+            let status = wait_within(&mut child, limit, &job);
             let (stdout, stderr) = (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default());
             Ok(Output { status: status?, stdout, stderr })
         })
     }
 }
 
-fn wait_within(child: &mut Child, limit: Option<Duration>) -> io::Result<ExitStatus> {
+/// Uzun bir işin içinde çalışan program ve üreteceği videonun süresi (bilinmiyorsa 0).
+type InJob = Option<(Part, f64)>;
+
+/// Süre sınırı olmayan program, bu iş parçacığındaki işe bağlanır. Süre biliniyorsa ffmpeg
+/// ilerlemesini çıkış akışına yazar.
+fn job_for(command: &mut Command, limit: Option<Duration>) -> InJob {
+    let job = limit.is_none().then(crate::jobs::part).flatten()?;
+    let seconds = crate::jobs::take_expected();
+    if seconds > 0.0 {
+        command.args(["-progress", "pipe:1"]).stdout(Stdio::piped());
+    }
+    Some((job, seconds))
+}
+
+/// ffmpeg'in yazdığı ilerlemeyi işe aktarır.
+fn watch<'s>(scope: &'s std::thread::Scope<'s, '_>, child: &mut Child, job: &InJob) {
+    let Some((job, seconds)) = job.clone().filter(|j| j.1 > 0.0) else { return };
+    let Some(out) = child.stdout.take() else { return };
+    scope.spawn(move || {
+        for line in io::BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                job.progress(us / 1e6 / seconds);
+            }
+        }
+    });
+}
+
+fn wait_within(child: &mut Child, limit: Option<Duration>, job: &InJob) -> io::Result<ExitStatus> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::WAIT_TIMEOUT;
     use windows::Win32::System::Threading::WaitForSingleObject;
+    while let Some((job, _)) = job {
+        if unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle() as _), 100) } != WAIT_TIMEOUT {
+            break;
+        }
+        if job.cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other(crate::jobs::CANCELLED));
+        }
+    }
     if let Some(limit) = limit {
         if unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle() as _), limit.as_millis() as u32) } == WAIT_TIMEOUT {
             let _ = child.kill();

@@ -39,6 +39,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
   const [title, setTitle] = useState(project.name);
   const [state, setState] = useState({ phase: 'setup' });
   const abort = useRef(null);
+  const jobId = useRef(null);
   const total = projectDuration(project);
   const base = frameSize(project.aspect, 1080);
   const [custom, setCustom] = useState({ w: base.w, h: base.h });
@@ -49,10 +50,26 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
   const size = res === 'custom' ? { w: Math.round(custom.w / 2) * 2, h: Math.round(custom.h / 2) * 2 } : frameSize(project.aspect, res);
   const num = (v, min, max) => Math.max(min, Math.min(max, Number(String(v).replace(',', '.')) || 0));
 
+  // Ses ve dosya adımı Rust tarafında sürer; iptali iş listesi üzerinden durdurulur.
+  const cancel = () => {
+    abort.current?.abort();
+    if (jobId.current != null) editorApi.jobCancel(jobId.current).catch(() => {});
+  };
+
   const start = async () => {
     const ctrl = new AbortController();
     abort.current = ctrl;
     setState({ phase: 'running', stage: 'proxy', value: 0 });
+    const job = await editorApi.jobOpen(title || project.name).catch(() => null);
+    jobId.current = job;
+    let told = 0;
+    // "İşler" listesindeki iptal, ilerleme bildirilince öğrenilir.
+    const report = (p) => {
+      if (job == null || performance.now() - told < 300) return;
+      told = performance.now();
+      const value = p.stage === 'render' ? 0.1 + p.value * 0.8 : p.stage === 'mux' ? 0.9 : (p.value || 0) * 0.1;
+      editorApi.jobReport(job, value, p.frame != null ? `${p.frame} / ${p.frames} kare` : p.label || '').then((on) => { if (!on) ctrl.abort(); }).catch(() => {});
+    };
     try {
       const wantSoft = subs.length > 0 && format === 'mp4' && subMode !== 'burn';
       const r0 = Math.max(0, range.start);
@@ -78,12 +95,16 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
         targetMb: format === 'mp4' || format === 'webm' ? targetMb : 0,
         gifWidth,
         separateTracks: format === 'mp4' && targetMb === 0 && separateTracks,
-        onProgress: (p) => setState({ phase: 'running', ...p }),
+        job,
+        onProgress: (p) => { report(p); setState({ phase: 'running', ...p }); },
       });
+      if (job != null) editorApi.jobClose(job).catch(() => {});
       setState({ phase: 'done', clip });
       onDone?.(clip);
     } catch (e) {
-      setState({ phase: 'error', error: String(e?.message || e) });
+      const error = String(e?.message || e);
+      if (job != null) editorApi.jobClose(job, error).catch(() => {});
+      setState({ phase: 'error', error });
     }
   };
 
@@ -196,7 +217,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               <span>{state.frame != null ? `${state.frame} / ${state.frames} kare` : ''}</span>
               <span>{state.eta != null ? `~${Math.ceil(state.eta)} sn kaldı` : `${Math.round(pct * 100)}%`}</span>
             </div>
-            <button onClick={() => abort.current?.abort()} className="w-full h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold">İptal</button>
+            <button onClick={cancel} className="w-full h-9 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-semibold">İptal</button>
           </>
         )}
 

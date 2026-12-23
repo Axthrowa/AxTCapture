@@ -280,6 +280,9 @@ pub struct FinishArgs {
     pub soft_subtitles: String,
     #[serde(default)]
     pub subtitle_language: String,
+    /// Arayüzün "İşler" listesinde açtığı iş; ses ve dosya adımı onun parçası olur.
+    #[serde(default)]
+    pub job: Option<u64>,
 }
 
 #[tauri::command]
@@ -292,7 +295,7 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
     let output_dir = app.state::<Engine>().output_dir().join("clips");
     let title = if args.title.trim().is_empty() { "Düzenleme".to_string() } else { args.title.clone() };
     let game = args.game.clone();
-    let path = blocking(move || {
+    let path = blocking(move || crate::jobs::within(args.job, 0.9, || {
         let (dir, mode, fps, video) = (session.dir.clone(), session.mode.clone(), session.fps, session.video.clone());
         drop(session.sink.lock().unwrap_or_else(|e| e.into_inner()).take());
         let child = session.child.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -320,9 +323,9 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
         let total = args.duration.max(0.05);
         let mux = |copy: bool| if multi { core::mux_tracks(&vargs, copy, &args.audio, total, &out) } else { core::mux(&vargs, copy, &args.audio, total, &out) };
         // akış kopyalanamazsa yeniden kodla
-        let res = mux(true).or_else(|_| mux(false));
+        let res = mux(true).or_else(|_| crate::jobs::check().and_then(|_| mux(false)));
         let _ = fs::remove_dir_all(&dir);
-        res?;
+        res.inspect_err(|_| drop(fs::remove_file(&out)))?;
         if multi {
             if !args.soft_subtitles.trim().is_empty() {
                 core::add_soft_subs(&out, &args.soft_subtitles, &args.subtitle_language)?;
@@ -330,12 +333,17 @@ pub async fn editor_render_finish(app: AppHandle, args: FinishArgs) -> Result<Cl
             return Ok(out);
         }
         let format = if args.format.is_empty() { "mp4" } else { args.format.as_str() };
-        let done = core::convert(&out, format, args.target_mb, args.duration.max(0.05), args.gif_width)?;
+        let done = core::convert(&out, format, args.target_mb, args.duration.max(0.05), args.gif_width).inspect_err(|_| {
+            // Başarısız dönüştürmede işlenmiş MP4 kalır; yalnızca iptalde silinir.
+            if crate::jobs::check().is_err() {
+                let _ = fs::remove_file(&out);
+            }
+        })?;
         if !args.soft_subtitles.trim().is_empty() && matches!(format, "mp4" | "mkv") {
             core::add_soft_subs(&done, &args.soft_subtitles, &args.subtitle_language)?;
         }
         Ok(done)
-    })
+    }))
     .await?;
     let engine = app.state::<Engine>();
     let clip = engine.adopt_media(path.to_string_lossy().to_string(), title, game, "edit");
@@ -619,9 +627,15 @@ fn download(app: &AppHandle, url: &str, sha: &str, target: &Path, from: f64, to:
         }
         file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         got += n as u64;
+        if let Err(e) = crate::jobs::check() {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         if total > 0 && last.elapsed().as_millis() > 200 {
             last = std::time::Instant::now();
             let v = from + (to - from) * (got as f64 / total as f64);
+            crate::jobs::progress(v);
             let _ = app.emit("editor-progress", serde_json::json!({ "kind": "whisper", "value": v }));
         }
     }
@@ -643,7 +657,7 @@ pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(),
     let dir = root(&app).join("whisper");
     let model = if matches!(model.as_str(), "tiny" | "base" | "small" | "medium") { model } else { "base".to_string() };
     let app2 = app.clone();
-    blocking(move || {
+    blocking(move || crate::jobs::run("download", "Altyazı modeli (Whisper)", || {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let (exe, have_model) = whisper_find(&app2);
         if exe.is_none() {
@@ -664,7 +678,7 @@ pub async fn editor_whisper_install(app: AppHandle, model: String) -> Result<(),
             return Err("Whisper kurulumu tamamlanamadı.".into());
         }
         Ok(())
-    })
+    }))
     .await
 }
 
@@ -695,7 +709,7 @@ pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<V
     let exe = exe.ok_or("Whisper kurulu değil.")?;
     let model = model.ok_or("Whisper modeli bulunamadı.")?;
     let work = root(&app).join("render").join(format!("stt_{}", stamp()));
-    blocking(move || {
+    blocking(move || crate::jobs::run("subtitle", "Konuşma yazıya dökülüyor", || {
         fs::create_dir_all(&work).map_err(|e| e.to_string())?;
         let wav = work.join("audio.wav");
         core::mix_to_wav(&args.audio, args.duration.max(0.1), &wav)?;
@@ -708,7 +722,10 @@ pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<V
             .current_dir(exe.parent().unwrap_or(Path::new(".")))
             .args(&wargs)
             .tool_output(LONG)
-            .map_err(|e| format!("Whisper çalıştırılamadı: {e}"))?;
+            .map_err(|e| {
+                let _ = fs::remove_dir_all(&work);
+                format!("Whisper çalıştırılamadı: {e}")
+            })?;
         let srt = fs::read_to_string(base.with_extension("srt")).unwrap_or_default();
         let _ = fs::remove_dir_all(&work);
         if !out.status.success() && srt.is_empty() {
@@ -716,7 +733,7 @@ pub async fn editor_transcribe(app: AppHandle, args: TranscribeArgs) -> Result<V
             return Err(format!("Whisper hata verdi: {}", err.lines().rev().take(3).collect::<Vec<_>>().join(" | ")));
         }
         Ok(core::parse_srt(&srt))
-    })
+    }))
     .await
 }
 

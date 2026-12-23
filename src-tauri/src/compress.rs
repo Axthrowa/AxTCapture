@@ -89,7 +89,9 @@ pub fn recompress(path: &Path, args: &[String]) -> Result<u64, String> {
         return Err("zaten sıkıştırılmış".into());
     }
     let before = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let length = probe_duration(path);
     let temp: PathBuf = path.with_extension("compress.mp4");
+    crate::jobs::expect(length.unwrap_or(0.0));
     let status = background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(path)
@@ -99,9 +101,12 @@ pub fn recompress(path: &Path, args: &[String]) -> Result<u64, String> {
         .arg(&temp)
         .stdin(Stdio::null())
         .tool_status(LONG)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&temp);
+            e.to_string()
+        })?;
     let verified = status.success()
-        && match (probe_duration(path), probe_duration(&temp)) {
+        && match (length, probe_duration(&temp)) {
             (Some(a), Some(b)) => (a - b).abs() < 1.0,
             _ => false,
         };

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { desktop, formatBytes } from '../lib/desktop';
 import { pollShown } from '../lib/events';
+import Jobs from './Jobs';
 import logo from '../assets/logo.png';
 
 function Key({ children }) {
@@ -69,6 +70,7 @@ export function TopBar({ status, hotkeys, clipSeconds, canBack, canForward, onBa
           {status?.bufferDurationSeconds || 0}/{status?.bufferTargetSeconds || 60} sn
         </div>
       )}
+      <Jobs />
       <label className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-white/5 focus-within:bg-white/10 w-56">
         <Search className="w-4 h-4 text-white/50" />
         <input

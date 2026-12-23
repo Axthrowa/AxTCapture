@@ -111,6 +111,10 @@ pub fn build(clips: &[Clip], output: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn build_titled(clips: &[Clip], output: &Path, title: &str) -> Result<PathBuf, String> {
+    crate::jobs::run("montage", if title.is_empty() { "Montaj" } else { title }, || render(clips, output, title))
+}
+
+fn render(clips: &[Clip], output: &Path, title: &str) -> Result<PathBuf, String> {
     let present: Vec<Clip> = clips.iter().filter(|c| Path::new(&c.path).exists()).cloned().collect();
     let pieces = plan(&present, |c| {
         if c.duration_secs > 0.0 { c.duration_secs } else { probe_duration(Path::new(&c.path)).unwrap_or(0.0) }
@@ -135,7 +139,11 @@ pub fn build_titled(clips: &[Clip], output: &Path, title: &str) -> Result<PathBu
     if !title.trim().is_empty() {
         command.arg("-metadata").arg(format!("title={}", title.trim()));
     }
-    let result = command.arg(output).stdin(Stdio::null()).stderr(Stdio::piped()).tool_output(LONG).map_err(|e| e.to_string())?;
+    crate::jobs::expect(pieces.iter().map(|p| p.end - p.start).sum());
+    let result = command.arg(output).stdin(Stdio::null()).stderr(Stdio::piped()).tool_output(LONG).map_err(|e| {
+        let _ = std::fs::remove_file(output);
+        e.to_string()
+    })?;
     if result.status.success() && output.exists() {
         Ok(output.to_path_buf())
     } else {

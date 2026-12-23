@@ -66,8 +66,19 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
     }
     let temp = output.with_extension("parts");
     let _ = fs::create_dir_all(&temp);
+    let result = join(pieces, &temp, output);
+    let _ = fs::remove_dir_all(&temp);
+    if result.is_err() {
+        let _ = fs::remove_file(output);
+    }
+    result
+}
+
+fn join(pieces: &[(PathBuf, f64, f64)], temp: &Path, output: &Path) -> Result<(), String> {
     let mut made = Vec::new();
     for (i, (src, a, b)) in pieces.iter().enumerate() {
+        crate::jobs::step(i, pieces.len() + 1)?;
+        crate::jobs::expect(b - a);
         // Ortak kap: farklı kaynaklardan gelen parçalar da aynı biçimde birleşir.
         let dest = temp.join(format!("p{i:03}.mkv"));
         let ok = background("ffmpeg")
@@ -84,7 +95,6 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
         }
     }
     if made.is_empty() {
-        let _ = fs::remove_dir_all(&temp);
         return Err("Parçalar kesilemedi.".into());
     }
     let list = temp.join("list.txt");
@@ -93,6 +103,7 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
         writeln!(file, "file '{}'", p.to_string_lossy().replace('\\', "/").replace('\'', "")).ok();
     }
     drop(file);
+    crate::jobs::step(pieces.len(), pieces.len() + 1)?;
     let ok = background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list)
@@ -102,7 +113,6 @@ pub fn build(pieces: &[(PathBuf, f64, f64)], output: &Path) -> Result<(), String
         .tool_status(LONG)
         .map(|s| s.success())
         .unwrap_or(false);
-    let _ = fs::remove_dir_all(&temp);
     if ok && output.exists() {
         Ok(())
     } else {
