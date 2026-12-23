@@ -354,6 +354,18 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
     }
 
+    /// Çok kısa süren program, iptal edilmiş işi "bitti" saydırmamalı.
+    #[test]
+    fn cancelled_job_does_not_accept_a_quick_tool() {
+        for _ in 0..5 {
+            let result = run("export", "kısa", || {
+                cancel(id());
+                Command::new("cmd").args(["/c", "exit"]).tool_status(LONG).map(drop).map_err(|e| e.to_string())
+            });
+            assert_eq!(result.unwrap_err(), CANCELLED);
+        }
+    }
+
     #[test]
     fn ffmpeg_reports_how_far_it_got() {
         for output in [false, true] {

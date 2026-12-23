@@ -1647,7 +1647,13 @@ mod live_tests {
         ];
         for (name, work) in works {
             let result = crate::jobs::run("export", name, || {
-                crate::jobs::cancel(crate::jobs::id());
+                let job = crate::jobs::id();
+                // Kırpma kopyalamadır, hemen biter; ötekiler dosya yazarken kesilsin.
+                if name == "kırpma" {
+                    crate::jobs::cancel(job);
+                } else {
+                    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(50)); crate::jobs::cancel(job) });
+                }
                 work()
             });
             assert_eq!(result.unwrap_err(), crate::jobs::CANCELLED, "{name}");
