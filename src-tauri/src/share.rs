@@ -11,12 +11,22 @@ pub fn queue_discord(settings: &UserSettings, path: &str, title: &str) {
     let title = title.to_string();
     std::thread::spawn(move || {
         crate::affinity::pin_background();
-        // Oyun sırasında yükleme kare hızını düşürür; oyun kapanınca gönderilir.
-        while games_open() {
-            std::thread::sleep(std::time::Duration::from_secs(30));
-        }
-        let _ = post_clip(&hook, &file, format!("Klip hazır: {title}"));
+        let _ = crate::jobs::run("upload", &format!("Discord · {title}"), || {
+            wait_for_game_end()?;
+            post_clip(&hook, &file, format!("Klip hazır: {title}"))
+        });
     });
+}
+
+/// Oyun sırasında yükleme kare hızını düşürür; oyun kapanınca gönderilir.
+pub fn wait_for_game_end() -> Result<(), String> {
+    while games_open() {
+        crate::jobs::detail("Oyunun kapanması bekleniyor");
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        crate::jobs::check()?;
+    }
+    crate::jobs::detail("");
+    Ok(())
 }
 
 /// Yükleme istemcisi: reqwest'in 30 sn'lik varsayılan sınırı yavaş bağlantıda büyük klibi yarıda keser.
@@ -29,8 +39,9 @@ pub fn upload_client() -> Result<reqwest::blocking::Client, String> {
 
 /// Dosya belleğe alınmaz, gönderilirken diskten okunur.
 pub fn video_part(path: &Path) -> Result<reqwest::blocking::multipart::Part, String> {
-    reqwest::blocking::multipart::Part::file(path)
-        .map_err(|e| e.to_string())?
+    let (file, len) = crate::jobs::upload(path).map_err(|e| e.to_string())?;
+    reqwest::blocking::multipart::Part::reader_with_length(file, len)
+        .file_name(path.file_name().unwrap_or_default().to_string_lossy().to_string())
         .mime_str("video/mp4")
         .map_err(|e| e.to_string())
 }
@@ -41,7 +52,7 @@ pub fn send_discord_now(settings: &UserSettings, path: &str, title: &str) -> Res
     if hook.is_empty() {
         return Err("Discord webhook adresi ayarlanmadı.".into());
     }
-    post_clip(&hook, path, title.to_string())
+    crate::jobs::run("upload", &format!("Discord · {title}"), || post_clip(&hook, path, title.to_string()))
 }
 
 pub(crate) fn post_clip(hook: &str, path: &str, content: String) -> Result<(), String> {

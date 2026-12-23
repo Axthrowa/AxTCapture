@@ -160,9 +160,15 @@ fn download_to(app: &AppHandle, url: &str, target: &Path, sha: &str, label: &str
         }
         file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         got += n as u64;
+        if let Err(e) = crate::jobs::check() {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         if last.elapsed().as_millis() > 200 {
             last = std::time::Instant::now();
             let v = if total > 0 { got as f64 / total as f64 } else { 0.0 };
+            crate::jobs::progress(v);
             let _ = app.emit("assets-progress", serde_json::json!({ "label": label, "value": v, "bytes": got }));
         }
     }
@@ -459,19 +465,22 @@ pub async fn assets_install(app: AppHandle, pack: Pack) -> Result<String, String
             return Err("Paket boş ya da kimliği yok.".into());
         }
         require_hashes(&pack)?;
-        let dir = assets_root(&app).join("packs").join(safe_name(&pack.id));
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for (i, f) in pack.files.iter().enumerate() {
-            let target = dir.join(safe_name(&f.name));
-            if target.exists() && sha256_file(&target).is_ok_and(|h| h.eq_ignore_ascii_case(&f.sha256)) {
-                continue;
+        crate::jobs::run("download", &pack.name, || {
+            let dir = assets_root(&app).join("packs").join(safe_name(&pack.id));
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            for (i, f) in pack.files.iter().enumerate() {
+                crate::jobs::step(i, pack.files.len())?;
+                let target = dir.join(safe_name(&f.name));
+                if target.exists() && sha256_file(&target).is_ok_and(|h| h.eq_ignore_ascii_case(&f.sha256)) {
+                    continue;
+                }
+                let label = format!("{} ({}/{})", pack.name, i + 1, pack.files.len());
+                download_to(&app, &f.url, &target, &f.sha256, &label)?;
             }
-            let label = format!("{} ({}/{})", pack.name, i + 1, pack.files.len());
-            download_to(&app, &f.url, &target, &f.sha256, &label)?;
-        }
-        let json = serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?;
-        fs::write(dir.join("pack.json"), json).map_err(|e| e.to_string())?;
-        Ok(dir.to_string_lossy().to_string())
+            let json = serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?;
+            fs::write(dir.join("pack.json"), json).map_err(|e| e.to_string())?;
+            Ok(dir.to_string_lossy().to_string())
+        })
     })
     .await
     .map_err(|e| e.to_string())?

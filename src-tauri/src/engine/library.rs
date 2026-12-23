@@ -115,16 +115,20 @@ impl Engine {
     /// Klibi paylaşım hedefine yükler ve bağlantıyı klibe yazar.
     pub fn share_clip(&self, id: &str, privacy: &str, expiry_days: u32) -> Result<Clip, String> {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let path = self
+        let (path, title) = self
             .clips
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .find(|c| c.id == id)
-            .map(|c| PathBuf::from(&c.path))
+            .map(|c| (PathBuf::from(&c.path), c.title.clone()))
             .ok_or("Kayıt bulunamadı.")?;
+        crate::jobs::run("upload", &title, || self.upload_clip(&settings, id, &path, privacy, expiry_days))
+    }
+
+    fn upload_clip(&self, settings: &UserSettings, id: &str, path: &Path, privacy: &str, expiry_days: u32) -> Result<Clip, String> {
         let privacy = if privacy.is_empty() { settings.share_privacy.as_str() } else { privacy };
-        let mut uploaded = crate::cloud::upload(&settings, &path, privacy, expiry_days)?;
+        let mut uploaded = crate::cloud::upload(settings, path, privacy, expiry_days)?;
         // Herkese açık S3 linkinde Discord önizlemesi için Open Graph sayfası; olmazsa doğrudan video linki kalır.
         if privacy != "private" && settings.share_target == "s3" && !settings.s3_public_base.trim().is_empty() {
             let (title, thumb) = self
@@ -135,8 +139,8 @@ impl Engine {
                 .find(|c| c.id == id)
                 .map(|c| (c.title.clone(), PathBuf::from(&c.thumbnail_path)))
                 .unwrap_or_default();
-            let size = capture::probe_size(&path).unwrap_or((1920, 1080));
-            if let Ok(page) = crate::cloud::publish_page(&settings, &uploaded.key, &uploaded.url, &title, Some(&thumb), size) {
+            let size = capture::probe_size(path).unwrap_or((1920, 1080));
+            if let Ok(page) = crate::cloud::publish_page(settings, &uploaded.key, &uploaded.url, &title, Some(&thumb), size) {
                 uploaded.url = page;
             }
         }
@@ -232,29 +236,33 @@ impl Engine {
             .filter(|c| ids.contains(&c.id))
             .cloned()
             .collect();
-        let mut copied = 0;
-        for clip in chosen {
-            let src = PathBuf::from(&clip.path);
-            let ext = src.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
-            let base: String = clip
-                .title
-                .chars()
-                .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
-                .collect::<String>()
-                .trim()
-                .to_string();
-            let base = if base.is_empty() { clip.id.clone() } else { base };
-            let mut target = dest.join(format!("{base}.{ext}"));
-            let mut n = 2;
-            while target.exists() {
-                target = dest.join(format!("{base} ({n}).{ext}"));
-                n += 1;
+        crate::jobs::run("export", &format!("{} dosya kopyalanıyor", chosen.len()), || {
+            let count = chosen.len();
+            let mut copied = 0;
+            for (i, clip) in chosen.into_iter().enumerate() {
+                crate::jobs::step(i, count)?;
+                let src = PathBuf::from(&clip.path);
+                let ext = src.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+                let base: String = clip
+                    .title
+                    .chars()
+                    .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+                    .collect::<String>()
+                    .trim()
+                    .to_string();
+                let base = if base.is_empty() { clip.id.clone() } else { base };
+                let mut target = dest.join(format!("{base}.{ext}"));
+                let mut n = 2;
+                while target.exists() {
+                    target = dest.join(format!("{base} ({n}).{ext}"));
+                    n += 1;
+                }
+                if fs::copy(&src, &target).is_ok() {
+                    copied += 1;
+                }
             }
-            if fs::copy(&src, &target).is_ok() {
-                copied += 1;
-            }
-        }
-        Ok(copied)
+            Ok(copied)
+        })
     }
 
     pub fn trim(&self, id: String, start: f64, end: f64) -> Result<Clip, String> {
@@ -278,7 +286,8 @@ impl Engine {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let new_clip_id = new_id();
         let output = clips_dir(&settings, &self.output_root()).join(format!("{new_clip_id}.mp4"));
-    let status = hidden_command("ffmpeg")
+    crate::jobs::expect(end - start);
+    let made = hidden_command("ffmpeg")
         .args([
             "-y",
             "-ss",
@@ -295,8 +304,10 @@ impl Engine {
             &output.to_string_lossy(),
         ])
         .tool_status(LONG)
-        .map_err(|e| e.to_string())?;
-        if !status.success() || !output.exists() {
+        .map_err(|e| e.to_string());
+        if !made.as_ref().is_ok_and(|s| s.success()) || !output.exists() {
+            let _ = fs::remove_file(&output);
+            made?;
             return Err("ffmpeg kırpma başarısız.".into());
         }
         let clip = Clip {
@@ -407,9 +418,12 @@ impl Engine {
         let duration = if source.duration_secs > 0.0 { source.duration_secs } else { capture::probe_duration(Path::new(&source.path)).unwrap_or(0.0) };
         let new_id = new_id();
         let output = clips_dir(&settings, &self.output_root()).join(format!("{new_id}.mp4"));
-        if crate::autoedit::render(Path::new(&source.path), &output, &source.markers, duration, look).is_err() {
+        if !crate::autoedit::plan(&source.markers, duration).iter().any(|p| p.moment) {
             return Ok(None);
         }
+        crate::jobs::run("export", &format!("{} · otomatik düzenleme", source.title), || {
+            crate::autoedit::render(Path::new(&source.path), &output, &source.markers, duration, look)
+        })?;
         let clip = Clip {
             id: new_id,
             title: format!("{} · düzenlendi", source.title),
@@ -463,8 +477,12 @@ impl Engine {
     /// Kodlayıcı yoksa klip işaretlenmez: ekran kartı ya da sürücü değişince yeniden denenir.
     pub(super) fn compress_with(&self, id: &str, encoder: Option<crate::compress::Encoder>) -> Result<u64, String> {
         let (_, args) = encoder.ok_or(crate::compress::NO_ENCODER)?;
-        let path = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).map(|c| c.path.clone()).ok_or("Klip bulunamadı.")?;
-        let result = crate::compress::recompress(Path::new(&path), &args);
+        let (path, title) = self.clips.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id).map(|c| (c.path.clone(), c.title.clone())).ok_or("Klip bulunamadı.")?;
+        let result = crate::jobs::run("compress", &title, || crate::compress::recompress(Path::new(&path), &args));
+        // İptal edilen klip işaretlenmez: sonraki sıkıştırmada yeniden sırası gelir.
+        if result.as_ref().is_err_and(|e| e == crate::jobs::CANCELLED) {
+            return result;
+        }
         let root = self.output_root();
         let mut clips = self.clips.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stored) = clips.iter_mut().find(|c| c.id == id) {

@@ -128,13 +128,17 @@ pub fn render(source: &Path, output: &Path, markers: &[Marker], duration: f64, l
     if audio {
         command.args(["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]);
     }
+    crate::jobs::expect(pieces.iter().map(|p| (p.end - p.start) * if p.moment && look.slow { 2.0 } else { 1.0 }).sum());
     let status = command
         .args(crate::editor_core::h264_args(21))
         .args(["-movflags", "+faststart"])
         .arg(output)
         .stdin(Stdio::null())
         .tool_status(LONG)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(output);
+            e.to_string()
+        })?;
     if status.success() && output.exists() {
         Ok(())
     } else {

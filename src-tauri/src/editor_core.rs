@@ -719,6 +719,7 @@ pub fn mux(video_args: &[String], copy_video: bool, entries: &[AudioEntry], tota
     }
     c.args(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", &format!("{total:.4}"), "-movflags", "+faststart"]);
     c.arg(output);
+    crate::jobs::expect(total);
     run(c, "Dışa aktarma birleştirmesi")
 }
 
@@ -827,6 +828,7 @@ pub fn mux_tracks(video_args: &[String], copy_video: bool, entries: &[AudioEntry
     }
     c.args(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", &format!("{total:.4}")]);
     c.arg(output);
+    crate::jobs::expect(total);
     run(c, "Çok izli dışa aktarma")
 }
 
@@ -885,7 +887,8 @@ pub fn convert(input: &Path, format: &str, target_mb: f64, duration: f64, gif_wi
         _ => return Ok(input.to_path_buf()),
     };
     c.arg(&out);
-    run(c, "Biçim dönüştürme")?;
+    crate::jobs::expect(duration);
+    run(c, "Biçim dönüştürme").inspect_err(|_| drop(fs::remove_file(&out)))?;
     let _ = fs::remove_file(input);
     Ok(out)
 }

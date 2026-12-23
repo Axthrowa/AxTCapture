@@ -619,8 +619,13 @@ impl Engine {
                 command.args(["-c:a", "copy"]);
             }
         }
-        let status = command.arg(&output).tool_status(LONG).map_err(|e| e.to_string())?;
-        if !status.success() || !output.exists() {
+        let made = crate::jobs::run("export", &source.title, || {
+            crate::jobs::expect((end - start) / speed);
+            command.arg(&output).tool_status(LONG).map_err(|e| e.to_string())
+        });
+        if !made.as_ref().is_ok_and(|s| s.success()) || !output.exists() {
+            let _ = fs::remove_file(&output);
+            made?;
             return Err("Düzenlenmiş klip yazılamadı.".into());
         }
         let clip = Clip {
@@ -1612,6 +1617,44 @@ mod live_tests {
         // Kodlayıcı varken okunamayan dosya işaretlenir: her gece yeniden denenmesin.
         assert!(engine.compress_with("k1", Some(("hevc", Vec::new()))).is_err());
         assert!(compressed());
+    }
+
+    /// İptal edilen iş yarım dosya bırakmaz; kliplere ve "sıkıştırıldı" işaretine dokunmaz.
+    #[test]
+    fn cancelled_job_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("axt-iptal-{}", uuid::Uuid::new_v4()));
+        let engine = Engine::for_test(UserSettings { output_dir: dir.to_string_lossy().to_string(), ..Default::default() });
+        fs::create_dir_all(dir.join("clips")).unwrap();
+        let path = dir.join("clips").join("k1.mp4");
+        let made = hidden_command("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:d=4"])
+            .args(crate::ffmpeg::h264_cpu(12, "ultrafast"))
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let clip = Clip { id: "k1".into(), kind: "clip".into(), title: "k1".into(), duration_secs: 4.0, path: path.to_string_lossy().to_string(), ..Default::default() };
+        engine.clips.lock().unwrap().push(clip.clone());
+        let slow = crate::ffmpeg::h264_cpu(10, "veryslow");
+        let works: [(&str, Box<dyn Fn() -> Result<(), String>>); 5] = [
+            ("sıkıştırma", Box::new(|| engine.compress_with("k1", Some(("hevc", slow.clone()))).map(drop))),
+            ("kırpma", Box::new(|| engine.trim("k1".into(), 0.0, 4.0).map(drop))),
+            ("dışa aktarma", Box::new(|| engine.export_edit("k1".into(), 0.0, 4.0, 0.5, false, 1.5, Vec::new()).map(drop))),
+            ("montaj", Box::new(|| crate::montage::build_titled(std::slice::from_ref(&clip), &dir.join("clips").join("m.mp4"), "").map(drop))),
+            ("supercut", Box::new(|| crate::supercut::build(&[(path.clone(), 0.0, 4.0)], &dir.join("clips").join("s.mp4")))),
+        ];
+        for (name, work) in works {
+            let result = crate::jobs::run("export", name, || {
+                crate::jobs::cancel(crate::jobs::id());
+                work()
+            });
+            assert_eq!(result.unwrap_err(), crate::jobs::CANCELLED, "{name}");
+            let left: Vec<_> = fs::read_dir(dir.join("clips")).unwrap().flatten().map(|f| f.file_name()).collect();
+            assert_eq!(left, ["k1.mp4"], "{name}");
+        }
+        let clips = engine.clips.lock().unwrap().clone();
+        assert_eq!((clips.len(), clips[0].compressed), (1, false));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Ekran algılamada arka arkaya öldürmeler oyunun çoklu öldürme olayına çevrilir.

@@ -259,8 +259,7 @@ fn s3_upload(settings: &UserSettings, path: &Path, privacy: &str, expiry_days: u
     let creds = Credentials { access_key: &access, secret_key: &secret_key, region: &region };
     let key = object_key(path, privacy);
     let object_path = format!("/{bucket}/{key}");
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let (file, len) = crate::jobs::upload(path).map_err(|e| e.to_string())?;
     let now = Utc::now();
     let host = host_of(&endpoint);
     let headers = vec![
@@ -439,10 +438,7 @@ fn http_upload(settings: &UserSettings, path: &Path, privacy: &str, expiry_days:
         return Err("Sunucu adresi ayarlanmadı.".into());
     }
     require_https(url)?;
-    let part = reqwest::blocking::multipart::Part::file(path)
-        .map_err(|e| e.to_string())?
-        .mime_str("video/mp4")
-        .map_err(|e| e.to_string())?;
+    let part = crate::share::video_part(path)?;
     let form = reqwest::blocking::multipart::Form::new()
         .text("privacy", privacy.to_string())
         .text("expires_days", expiry_days.to_string())

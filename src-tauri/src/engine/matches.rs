@@ -358,7 +358,7 @@ impl Engine {
         }
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let output = clips_dir(&settings, &self.output_root()).join(format!("supercut-{}.mp4", new_id()));
-        crate::supercut::build(&pieces, &output)?;
+        crate::jobs::run("montage", &format!("Supercut · {}", record.game), || crate::supercut::build(&pieces, &output))?;
         let place = crate::people::pretty_map(&record.map);
         let label = if kinds.is_empty() { "Tüm olaylar".to_string() } else { kinds.join(", ") };
         let title = if place.is_empty() { format!("Supercut · {}", record.game) } else { format!("Supercut · {place}") };
@@ -406,24 +406,28 @@ impl Engine {
             return Err("Bu kaydın süresi içinde biten bir maç bulunamadı.".into());
         }
         spans.sort_by(|x, y| x.1 .0.partial_cmp(&y.1 .0).unwrap_or(std::cmp::Ordering::Equal));
-        let mut made = Vec::new();
-        for (m, (a, b)) in spans {
-            made.push(self.cut(&session, a, b, |clip| {
-                let place = crate::people::pretty_map(&m.map);
-                clip.title = if place.is_empty() { format!("Maç · {}", m.game) } else { format!("Maç · {place}") };
-                clip.event_type = "match".into();
-                clip.detail = format!("Uzun kayıttan · {}/{}/{}", m.kills, m.deaths, m.assists);
-                clip.game = m.game.clone();
-                clip.map = m.map.clone();
-                clip.markers = session
-                    .bookmarks
-                    .iter()
-                    .filter(|bm| bm.seconds >= a && bm.seconds <= b)
-                    .map(|bm| Marker { seconds: bm.seconds - a, kind: marker_kind(&bm.kind), label: bm.label.clone() })
-                    .collect();
-            })?);
-        }
-        Ok(made)
+        crate::jobs::run("export", &format!("{} · maçlara bölünüyor", session.title), || {
+            let count = spans.len();
+            let mut made = Vec::new();
+            for (i, (m, (a, b))) in spans.into_iter().enumerate() {
+                crate::jobs::step(i, count)?;
+                made.push(self.cut(&session, a, b, |clip| {
+                    let place = crate::people::pretty_map(&m.map);
+                    clip.title = if place.is_empty() { format!("Maç · {}", m.game) } else { format!("Maç · {place}") };
+                    clip.event_type = "match".into();
+                    clip.detail = format!("Uzun kayıttan · {}/{}/{}", m.kills, m.deaths, m.assists);
+                    clip.game = m.game.clone();
+                    clip.map = m.map.clone();
+                    clip.markers = session
+                        .bookmarks
+                        .iter()
+                        .filter(|bm| bm.seconds >= a && bm.seconds <= b)
+                        .map(|bm| Marker { seconds: bm.seconds - a, kind: marker_kind(&bm.kind), label: bm.label.clone() })
+                        .collect();
+                })?);
+            }
+            Ok(made)
+        })
     }
 
     /// Uzun kayıttan bir aralığı ayrı klip yapar; kayıt yerinde kalır.

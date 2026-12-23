@@ -39,10 +39,6 @@ pub fn enqueue(settings: &UserSettings, path: &str, title: &str) {
     let secret = crate::cloud::secret_or(crate::cloud::YOUTUBE_CLIENT_SECRET, &settings.youtube_client_secret);
     std::thread::spawn(move || {
         crate::affinity::pin_background();
-        // Oyun sırasında yükleme kare hızını düşürür; oyun kapanınca yüklenir.
-        while crate::share::games_open() {
-            std::thread::sleep(std::time::Duration::from_secs(30));
-        }
         let token = match keyring::Entry::new("axt-capture", "youtube") {
             Ok(entry) => entry.get_password().unwrap_or_default(),
             Err(_) => return,
@@ -50,24 +46,27 @@ pub fn enqueue(settings: &UserSettings, path: &str, title: &str) {
         if token.is_empty() {
             return;
         }
-        let Ok(client) = crate::share::upload_client() else { return };
-        let Ok(part) = crate::share::video_part(std::path::Path::new(&path)) else { return };
-        let meta = serde_json::json!({
-            "snippet": { "title": title, "description": "AxT Capture" },
-            "status": { "privacyStatus": privacy }
+        let _ = (id, secret);
+        let sent = crate::jobs::run("upload", &format!("YouTube · {title}"), || {
+            crate::share::wait_for_game_end()?;
+            let client = crate::share::upload_client()?;
+            let part = crate::share::video_part(std::path::Path::new(&path))?;
+            let meta = serde_json::json!({
+                "snippet": { "title": title, "description": "AxT Capture" },
+                "status": { "privacyStatus": privacy }
         });
         let form = reqwest::blocking::multipart::Form::new()
             .text("snippet", meta.to_string())
             .part("file", part);
-        let ok = client
+        let response = client
             .post("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status")
             .bearer_auth(token)
             .multipart(form)
             .send()
-            .map(|r| r.status().is_success())
-            .unwrap_or(false);
-        let _ = (id, secret);
-        if ok {
+            .map_err(|e| format!("Yükleme başarısız: {}", e.without_url()))?;
+        if response.status().is_success() { Ok(()) } else { Err(format!("YouTube reddetti: {}", response.status())) }
+        });
+        if sent.is_ok() {
             note_upload();
         }
     });

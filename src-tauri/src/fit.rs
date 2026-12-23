@@ -96,6 +96,7 @@ fn fit(encoder: &str, source: &Path, out: &Path, bytes: u64) -> Result<(), Strin
     // daha da kısamıyordur; bit hızı kalır, görüntü küçülür. Pay her seferinde büyür: yazılım
     // kodlayıcısı %5'lik kısmaya aynı boyutla karşılık verebiliyor.
     for margin in [0.03, 0.06, 0.12, 0.24, 0.48] {
+        crate::jobs::expect(seconds);
         encode(encoder, source, &part, &info, &plan)?;
         let made = size(&part)?;
         if made <= bytes {
@@ -140,7 +141,10 @@ fn encode(encoder: &str, source: &Path, out: &Path, info: &crate::compress::Vide
         .args(["-b:v", &kbps(plan.video_kbps), "-maxrate", &kbps(plan.video_kbps * 3 / 2), "-bufsize", &kbps(plan.video_kbps * 2)])
         .args(["-c:a", "aac", "-b:a", &kbps(plan.audio_kbps), "-ac", "2", "-movflags", "+faststart"])
         .arg(out);
-    let done = command.stdout(Stdio::null()).stderr(Stdio::piped()).tool_output(LONG).map_err(|e| format!("ffmpeg çalıştırılamadı ({e})"))?;
+    let done = command.stdout(Stdio::null()).stderr(Stdio::piped()).tool_output(LONG).map_err(|e| {
+        let _ = std::fs::remove_file(out);
+        format!("ffmpeg çalıştırılamadı ({e})")
+    })?;
     if done.status.success() {
         return Ok(());
     }

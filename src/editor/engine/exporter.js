@@ -123,7 +123,7 @@ export function audioInRange(entries, r0, r1) {
   return out;
 }
 
-export async function exportProject(project, { resolution = 1080, size = null, fps = 60, quality = 'high', range = null, title, game, onProgress, signal, format = 'mp4', targetMb = 0, gifWidth = 0, separateTracks = false, softSubtitles = '', subtitleLanguage = '' }) {
+export async function exportProject(project, { resolution = 1080, size = null, fps = 60, quality = 'high', range = null, title, game, onProgress, signal, format = 'mp4', targetMb = 0, gifWidth = 0, separateTracks = false, softSubtitles = '', subtitleLanguage = '', job = null }) {
   const total = projectDuration(project);
   const r0 = Math.max(0, range?.start ?? 0);
   const r1 = Math.min(total, range?.end ?? total);
@@ -244,6 +244,7 @@ export async function exportProject(project, { resolution = 1080, size = null, f
       separateTracks,
       softSubtitles,
       subtitleLanguage,
+      job,
     });
     return clip;
   } catch (e) {
