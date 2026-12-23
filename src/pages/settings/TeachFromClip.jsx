@@ -253,7 +253,7 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
           )}
         </div>
       )}
-      {samples.length > 0 && samples.length < 3 && <p className="text-gray-500">{3 - samples.length} an daha eklersen algılama daha güvenilir olur.</p>}
+      {samples.length > 0 && samples.length < 3 && <p className="text-gray-400">{3 - samples.length} an daha eklersen algılama daha güvenilir olur.</p>}
       {message && <p className="text-amber-300">{message}</p>}
 
       {trial && (
@@ -261,7 +261,7 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <span>Yakalama: <b className="text-white">{percent(real - missed.length, real)}</b> (bilinen {real - missed.length}/{real} an)</span>
             <span>Doğruluk: <b className="text-white">{percent(right, right + wrong.length)}</b> ({right + wrong.length} bulgu{waiting.length ? `, ${waiting.length} tanesi kontrol bekliyor` : ''})</span>
-            <span className={good && !waiting.length ? 'text-lime-400' : 'text-gray-500'}>
+            <span className={good && !waiting.length ? 'text-lime-400' : 'text-gray-400'}>
               Hedef: doğruluk %{GOAL.precision * 100}, yakalama %{GOAL.recall * 100}{good && !waiting.length ? ' · ulaşıldı' : ''}
             </span>
             <label className="flex items-center gap-2">
@@ -269,7 +269,7 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
               <input type="range" min="50" max="98" value={Math.round(trial.trigger.threshold * 100)} onChange={(e) => judge(Number(e.target.value) / 100, verdicts)} className="w-24 accent-brand-500" />
               <span className="font-mono text-brand-300">%{Math.round(trial.trigger.threshold * 100)}</span>
             </label>
-            <span className="text-gray-500">{trial.clips.length} klip denendi</span>
+            <span className="text-gray-400">{trial.clips.length} klip denendi</span>
           </div>
           {[...waiting, ...wrong].map((f) => {
             const bad = wrong.includes(f);
@@ -293,7 +293,7 @@ export default function TeachFromClip({ opt, setOpt, preset, clips, games, choic
           ))}
           <div className="flex flex-wrap items-center gap-3">
             <Button tone="primary" onClick={save}>Algılayıcıyı ekle</Button>
-            <span className="text-gray-500">Klipte olup burada görünmeyen bir an varsa onu da örnek olarak ekleyip yeniden öğret.</span>
+            <span className="text-gray-400">Klipte olup burada görünmeyen bir an varsa onu da örnek olarak ekleyip yeniden öğret.</span>
           </div>
         </div>
       )}

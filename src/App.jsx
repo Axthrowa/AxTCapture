@@ -355,7 +355,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
             </div>
           )}
           {status?.message && (
-            <div className="fixed bottom-0 left-14 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-white/5 bg-[#0c0c0d]/95 text-[11px] text-white/45 font-mono truncate">
+            <div className="fixed bottom-0 left-14 right-0 z-40 h-7 px-4 flex items-center gap-2 border-t border-white/5 bg-[#0c0c0d]/95 text-[11px] text-white/50 font-mono truncate">
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.mode === 'session' ? 'bg-red-400 animate-pulse' : status.isActive ? 'bg-lime-400' : 'bg-white/20'}`} />
               <span className="truncate">{status.message}</span>
             </div>

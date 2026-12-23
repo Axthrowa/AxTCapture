@@ -18,7 +18,7 @@ function Bar({ label, value, hint }) {
     <div className="w-56">
       <div className="mb-1 flex justify-between text-[11px] text-gray-400">
         <span>{label}</span>
-        <span className="font-mono text-gray-200">{v == null ? '—' : `%${Math.round(v)}`}{hint ? <span className="text-gray-500"> · {hint}</span> : null}</span>
+        <span className="font-mono text-gray-200">{v == null ? '—' : `%${Math.round(v)}`}{hint ? <span className="text-gray-400"> · {hint}</span> : null}</span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-gray-800">
         <div className={`h-full rounded-full transition-all duration-500 ${tone}`} style={{ width: `${v ?? 0}%` }} />
@@ -177,7 +177,7 @@ export function MicPanel({ opt, setOpt }) {
             options={[['', `Windows varsayılanı${mics.find((m) => m.default) ? ` (${mics.find((m) => m.default).name})` : ''}`], ...mics.map((m) => [m.id, m.name])]}
             className="max-w-[300px]"
           />
-          <Button onClick={refresh}><RefreshCw className="h-3.5 w-3.5" /></Button>
+          <Button title="Listeyi yenile" onClick={refresh}><RefreshCw className="h-3.5 w-3.5" /></Button>
         </div>
       </Row>
       <Row title="Giriş seviyesi" text="Kazanç mikrofon izinin kayıttaki seviyesidir. Konuşurken çubuk yeşil-sarı bölgede kalmalı; kırmızıya vuruyorsa kazancı düşür.">
@@ -228,7 +228,7 @@ export function StorageLimitRow({ opt, setOpt }) {
         />
         {preset === 'custom' && (
           <>
-            <input type="number" min="1" max="10000" value={gb} onChange={(e) => setOpt({ storageGb: Math.max(1, Number(e.target.value) || 1) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+            <input aria-label="Depolama sınırı (GB)" type="number" min="1" max="10000" value={gb} onChange={(e) => setOpt({ storageGb: Math.max(1, Number(e.target.value) || 1) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
             <span className="text-xs text-gray-400">GB</span>
           </>
         )}
@@ -285,7 +285,7 @@ export function CustomGamesRows({ opt, setOpt }) {
         {games.map((g) => (
           <div key={g.process} className="flex items-center gap-2 text-xs">
             <span className="max-w-[160px] truncate font-semibold text-white" title={g.name}>{g.name}</span>
-            <span className="max-w-[140px] truncate font-mono text-[11px] text-gray-500">{g.process}</span>
+            <span className="max-w-[140px] truncate font-mono text-[11px] text-gray-400">{g.process}</span>
             <label className="flex items-center gap-1 text-gray-400">
               Kaydet <Toggle checked={!isOff(g.name)} onChange={(on) => setRecord(g.name, on)} />
             </label>

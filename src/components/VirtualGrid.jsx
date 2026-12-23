@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { gridMove } from '../lib/keys';
 import { visibleRows } from '../lib/library';
 
 /**
  * Uzun ızgara ya da liste: yalnızca görünen satırları çizer, kaydıran öğe sayfanın `<main>` öğesidir.
+ * Ok tuşları odağı komşu öğenin `data-open` düğmesine taşır.
  * Öğelerin hepsi aynı yükseklikte olmalı; yükseklik ilk öğeden ölçülür. `minWidth` verilmezse tek sütun.
  */
 export default function VirtualGrid({ items, minWidth = 0, gapX = 0, gapY = 0, children }) {
@@ -49,9 +51,20 @@ export default function VirtualGrid({ items, minWidth = 0, gapX = 0, gapY = 0, c
     };
   }, [measure]);
 
+  const onKeyDown = (e) => {
+    if (e.target.dataset.open === undefined) return;
+    const skipped = first * view.cols;
+    const cells = [...box.current.children];
+    const to = gridMove(e.key, skipped + cells.findIndex((el) => el.contains(e.target)), view.cols, items.length);
+    if (to === null) return;
+    e.preventDefault();
+    cells[to - skipped]?.querySelector('[data-open]')?.focus();
+  };
+
   return (
     <div
       ref={box}
+      onKeyDown={onKeyDown}
       className="grid"
       style={{
         gridTemplateColumns: `repeat(${view.cols}, minmax(0, 1fr))`,

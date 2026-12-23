@@ -73,3 +73,19 @@ select option { background: theme('colors.gray.900'); color: #f4f4f5; }
 }
 .axt-range:focus-visible { outline: none; }
 .axt-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(198, 244, 50, 0.45); }
+
+/* Klavye odağı her denetimde görünür; fareyle tıklanan düğmede çıkmaz. */
+:focus-visible { outline: 2px solid theme('colors.brand.400'); outline-offset: 2px; }
+[tabindex="-1"]:focus-visible { outline: none; }
+.axt-cover:focus-visible { outline-offset: -3px; }
+/* Fareyle üzerine gelince çıkan düğmeler klavyeyle gelince de çıkar. */
+.group:has(:focus-visible) .group-hover\:opacity-100 { opacity: 1; }
+
+/* Windows'ta animasyonlar kapalıysa hareket yok; dönen "çalışıyor" simgesi kalır. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin), *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

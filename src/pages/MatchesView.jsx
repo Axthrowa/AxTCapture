@@ -99,7 +99,7 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
 
       {!selected ? (
         <div className="p-10 rounded-3xl border border-dashed border-gray-800 text-center space-y-2">
-          <Layers className="w-8 h-8 text-gray-600 mx-auto" />
+          <Layers className="w-8 h-8 text-gray-400 mx-auto" />
           <p className="text-white font-bold">Henüz kayıtlı maç yok</p>
           <p className="text-sm text-gray-400">
             Bir maç oynadığında burada belirir. CS2 için Ayarlar'dan GSI dosyasının kurulu olduğundan emin ol.
@@ -145,7 +145,7 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
                   <div key={label} className="bg-gray-950/70 border border-gray-800 rounded-2xl p-3 text-center">
                     <span className="text-[10px] uppercase font-bold text-gray-400 block font-mono">{label}</span>
                     <span className={`text-xl font-extrabold font-mono ${color}`}>{value}</span>
-                    <span className="text-[10px] text-gray-500 block font-mono">{note}</span>
+                    <span className="text-[10px] text-gray-400 block font-mono">{note}</span>
                   </div>
                 ))}
               </div>
@@ -172,7 +172,7 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
               {['1K', '2K', '3K', '4K', 'ACE'].map((label, i) => {
                 const count = selected.multiKills?.[i] || 0;
                 return (
-                  <div key={label} className={`p-3 rounded-xl border flex flex-col items-center ${count > 0 ? 'bg-brand-500/15 border-brand-500/40 text-brand-300' : 'bg-gray-950/60 border-gray-800 text-gray-600'}`}>
+                  <div key={label} className={`p-3 rounded-xl border flex flex-col items-center ${count > 0 ? 'bg-brand-500/15 border-brand-500/40 text-brand-300' : 'bg-gray-950/60 border-gray-800 text-gray-400'}`}>
                     <span className="text-[11px] font-bold opacity-80">{label}</span>
                     <span className="text-xl font-black mt-0.5">{count}</span>
                   </div>
@@ -180,7 +180,7 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
               })}
             </div>
             {!hasRounds && (
-              <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
+              <p className="text-[11px] text-gray-400 flex items-center gap-1.5">
                 <Info className="w-3.5 h-3.5" />
                 Round verisi yok: bu maç eski sürümle ya da round bilgisi vermeyen bir oyunla kaydedildi.
               </p>
@@ -231,8 +231,9 @@ export default function MatchesView({ matches = [], clips = [], onDeleteMatch, o
                     className={`cursor-pointer transition ${match.id === selected?.id ? 'bg-brand-500/10' : 'hover:bg-gray-800/30'}`}
                   >
                     <td className="p-4">
-                      <div className="font-bold text-white truncate">{match.game}</div>
-                      <div className="text-gray-500 font-mono truncate">{match.mapName || '—'}</div>
+                      {/* Tıklaması satıra ulaşır; satırı klavyeyle seçtirir. */}
+                      <button aria-pressed={match.id === selected?.id} className="block max-w-full font-bold text-white truncate text-left">{match.game}</button>
+                      <div className="text-gray-400 font-mono truncate">{match.mapName || '—'}</div>
                     </td>
                     <td className="p-4 text-gray-400 font-mono whitespace-nowrap">{formatDate(match.date)}</td>
                     <td className="p-4">

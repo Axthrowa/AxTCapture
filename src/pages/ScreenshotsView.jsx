@@ -86,9 +86,9 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
       {/* Grid */}
       {screenshots.filter((shot) => selectedGame === 'all' || shot.game === selectedGame).length === 0 ? (
         <div className="text-center py-20 rounded-2xl border border-dashed border-gray-800 bg-gray-900/20 space-y-3">
-          <ImageIcon className="w-12 h-12 text-gray-700 mx-auto" />
+          <ImageIcon className="w-12 h-12 text-gray-400 mx-auto" />
           <h3 className="text-sm font-bold text-white">Henüz Ekran Görüntüsü Yok</h3>
-          <p className="text-xs text-gray-500 max-w-sm mx-auto">
+          <p className="text-xs text-gray-400 max-w-sm mx-auto">
             Oyun sırasında <kbd className="px-1.5 py-0.5 bg-gray-800 border border-gray-700 rounded text-gray-300">F7</kbd> tuşuna basarak anında yüksek çözünürlüklü ekran görüntüsü yakalayabilirsiniz.
           </p>
         </div>
@@ -121,7 +121,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
                   </span>
                 </div>
                 <div className="pt-2 border-t border-gray-800/80 flex justify-between items-center text-xs">
-                  <span className="text-[11px] text-gray-500 font-mono">
+                  <span className="text-[11px] text-gray-400 font-mono">
                     {new Date(shot.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
                   </span>
                   <div className="flex space-x-1">

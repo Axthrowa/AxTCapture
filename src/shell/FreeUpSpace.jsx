@@ -99,7 +99,7 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
                 <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: p.color }} />
                 <div className="min-w-0 flex-1">
                   <div className="flex justify-between text-[12px] font-semibold"><span>{p.label}</span><span className="font-mono">{a ? formatBytes(a[p.key].total) : '—'}</span></div>
-                  {a && <div className="text-[11px] text-white/45 leading-snug">{p.hint(a)}</div>}
+                  {a && <div className="text-[11px] text-white/50 leading-snug">{p.hint(a)}</div>}
                 </div>
               </div>
             ))}
@@ -109,9 +109,9 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
         <div className="mt-5 flex items-center justify-between gap-4 border-t border-white/10 pt-4">
           <div>
             <div className="text-[13px] font-bold">Depolama sınırı koy</div>
-            <div className="text-[11px] text-white/45">Sınır aşılınca en eski klipler silinir; favoriler ve albümdekiler korunur.</div>
+            <div className="text-[11px] text-white/50">Sınır aşılınca en eski klipler silinir; favoriler ve albümdekiler korunur.</div>
           </div>
-          <select value={LIMITS.some(([v]) => v === limit) ? limit : 'custom'} onChange={(e) => e.target.value !== 'custom' && changeLimit(e.target.value)} className="h-9 rounded-md bg-white/10 px-3 text-[12px] outline-none">
+          <select aria-label="Depolama sınırı" value={LIMITS.some(([v]) => v === limit) ? limit : 'custom'} onChange={(e) => e.target.value !== 'custom' && changeLimit(e.target.value)} className="h-9 rounded-md bg-white/10 px-3 text-[12px] outline-none">
             {LIMITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             {!LIMITS.some(([v]) => v === limit) && <option value="custom">{limit} GB (özel)</option>}
           </select>
@@ -119,11 +119,11 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
 
         <div className="mt-4 border-t border-white/10 pt-4">
           <div className="text-[13px] font-bold flex items-center gap-2"><Minimize2 className="w-4 h-4 text-brand-400" /> Videoları sıkıştır (kalite korunur)</div>
-          <div className="text-[11px] text-white/45">Klipler sabit kalite modunda AV1/HEVC ile yeniden kodlanır; görüntü aynı kalır, dosyalar genelde %40–70 küçülür. Zaten verimli olan ya da %15'ten az kazandıracak dosyalara dokunulmaz; yeni dosya doğrulanmadan eskisi değiştirilmez. Oyun açıkken bekler.</div>
+          <div className="text-[11px] text-white/50">Klipler sabit kalite modunda AV1/HEVC ile yeniden kodlanır; görüntü aynı kalır, dosyalar genelde %40–70 küçülür. Zaten verimli olan ya da %15'ten az kazandıracak dosyalara dokunulmaz; yeni dosya doğrulanmadan eskisi değiştirilmez. Oyun açıkken bekler.</div>
           <div className="mt-3 flex items-center justify-between gap-3">
             <span className="text-[12px] text-white/60">
               {running && prog ? (
-                <>{prog.paused ? 'Oyun açık, bekliyor… ' : ''}{prog.done}/{prog.total} · <b className="text-white">{formatBytes(prog.saved)}</b> kazanıldı{prog.current ? <span className="text-white/40"> · {prog.current}</span> : null}</>
+                <>{prog.paused ? 'Oyun açık, bekliyor… ' : ''}{prog.done}/{prog.total} · <b className="text-white">{formatBytes(prog.saved)}</b> kazanıldı{prog.current ? <span className="text-white/50"> · {prog.current}</span> : null}</>
               ) : prog && !prog.running && prog.total ? (
                 <>Bitti: <b className="text-white">{formatBytes(prog.saved)}</b> kazanıldı.</>
               ) : cinfo ? (
@@ -143,7 +143,7 @@ export default function FreeUpSpace({ onClose, onLibrary, notify, onChanged }) {
 
         <div className="mt-4 border-t border-white/10 pt-4">
           <div className="text-[13px] font-bold">Dosyaları temizle</div>
-          <div className="text-[11px] text-white/45">Önizleme önbelleği (proxy, dalga formu, film şeridi), yarım kalan dışa aktarmalar ve geçici dosyalar silinir; gerektiğinde yeniden oluşturulur. Kliplere dokunulmaz.</div>
+          <div className="text-[11px] text-white/50">Önizleme önbelleği (proxy, dalga formu, film şeridi), yarım kalan dışa aktarmalar ve geçici dosyalar silinir; gerektiğinde yeniden oluşturulur. Kliplere dokunulmaz.</div>
           <label className="mt-2 flex items-center gap-2 text-[12px] text-white/80 cursor-pointer">
             <input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} className="accent-brand-400" />
             Kaydedilmemiş düzenlemeleri de sil (taslaklar + editöre içe aktarılan medya{a ? ` · ${formatBytes(a.purgeableDrafts)}` : ''})

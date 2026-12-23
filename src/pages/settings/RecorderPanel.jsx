@@ -48,8 +48,8 @@ export default function RecorderPanel({ opt, setOpt, formData, setFormData, buff
       <ClipLengthRow opt={opt} setOpt={setOpt} bufferSeconds={bufferSeconds} />
       <Row title="Olay öncesi / sonrası" text="Otomatik olaydan önce ve sonra kaç saniye alınsın.">
         <div className="flex gap-2">
-          <input type="number" value={formData.buffer.preRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, preRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
-          <input type="number" value={formData.buffer.postRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, postRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+          <input aria-label="Olaydan önce (saniye)" type="number" value={formData.buffer.preRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, preRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+          <input aria-label="Olaydan sonra (saniye)" type="number" value={formData.buffer.postRollSeconds} onChange={(e) => setFormData({ ...formData, buffer: { ...formData.buffer, postRollSeconds: Number(e.target.value) } })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
         </div>
       </Row>
       <Row title="Yeni oyun ekle" text="Algılanmayan bir oyun mu oynuyorsun? .exe adını ekle.">

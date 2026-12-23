@@ -330,7 +330,7 @@ function MenuItem({ children, onClick, disabled, hint, danger }) {
   return (
     <button disabled={disabled} onClick={onClick}
       className={`w-full flex items-center justify-between gap-6 px-3 py-1.5 text-left text-[12px] rounded-md disabled:opacity-35 ${danger ? 'text-red-300 hover:bg-red-500/20' : 'text-white/85 hover:bg-white/10'}`}>
-      <span>{children}</span>{hint && <span className="text-[10px] text-white/35 font-mono">{hint}</span>}
+      <span>{children}</span>{hint && <span className="text-[10px] text-white/50 font-mono">{hint}</span>}
     </button>
   );
 }
@@ -794,7 +794,7 @@ export default function Timeline({
       const sameKind = project.tracks.filter((t) => t.kind === tk.kind).length;
       return (
         <div onPointerDown={(e) => e.stopPropagation()} className="fixed z-[400] w-56 rounded-lg bg-[#1c1c1f] ring-1 ring-white/10 shadow-2xl p-1" style={style}>
-          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-white/40">{labels[tk.id]} · {tk.name}</div>
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-white/50">{labels[tk.id]} · {tk.name}</div>
           <MenuItem onClick={runMenu(() => commit((p) => insertTrack(p, 'video', tk.kind === 'video' ? idx : Math.max(0, firstAudio))))}>Video izi ekle</MenuItem>
           <MenuItem onClick={runMenu(() => commit((p) => insertTrack(p, 'audio', tk.kind === 'video' ? (firstAudio < 0 ? p.tracks.length : firstAudio) : idx + 1)))}>Ses izi ekle</MenuItem>
           <MenuItem onClick={runMenu(() => setRenaming(tk.id))}>Yeniden adlandır</MenuItem>
@@ -833,7 +833,7 @@ export default function Timeline({
         )}
         <Sep />
         <div className="px-3 pt-1 pb-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wide text-white/40 mb-1">Hız</div>
+          <div className="text-[10px] font-bold uppercase tracking-wide text-white/50 mb-1">Hız</div>
           <div className="flex flex-wrap gap-1">
             {SPEEDS.map((v) => (
               <button key={v} disabled={!timed.length} onClick={runMenu(() => commit((p) => timed.reduce((acc, it) => setSpeed(acc, it.id, v), p)))}
@@ -842,7 +842,7 @@ export default function Timeline({
           </div>
         </div>
         <div className="px-3 pt-1 pb-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wide text-white/40 mb-1">Etiket rengi</div>
+          <div className="text-[10px] font-bold uppercase tracking-wide text-white/50 mb-1">Etiket rengi</div>
           <div className="flex flex-wrap gap-1">
             {LABEL_COLORS.map(([c, name]) => (
               <button key={name} title={name} onClick={runMenu(() => commit((p) => ids.reduce((acc, id) => patchItem(acc, id, { label: c || undefined }), p)))}
@@ -894,10 +894,10 @@ export default function Timeline({
                   <div key={track.id} onContextMenu={(e) => openTrackMenu(e, track)} className={`relative flex ${compact ? 'flex-row items-center' : 'flex-col justify-center'} gap-1 pl-1.5 pr-1 border-b border-white/[0.06] ${track.kind === 'video' ? '' : 'bg-white/[0.015]'}`} style={{ height: h }}>
                     <div className="flex items-center gap-1.5 min-w-0 text-white/60 flex-1">
                       <button onClick={() => toggleTarget(track)} title={target ? 'Hedef iz (Kaldır/Çıkar ve yapıştırma bu izi kullanır) — tıkla: hedeften çıkar' : 'Hedef değil — tıkla: hedef yap'}
-                        className={`shrink-0 w-6 h-4 rounded-[3px] text-[9px] font-black leading-none ${target ? (track.kind === 'video' ? 'bg-[#3d8fd1] text-white' : 'bg-[#2aa1a8] text-white') : 'ring-1 ring-white/25 text-white/45'}`}>{labels[track.id]}</button>
+                        className={`shrink-0 w-6 h-4 rounded-[3px] text-[9px] font-black leading-none ${target ? (track.kind === 'video' ? 'bg-[#3d8fd1] text-white' : 'bg-[#2aa1a8] text-white') : 'ring-1 ring-white/25 text-white/50'}`}>{labels[track.id]}</button>
                       {!compact && <SrcIcon className="w-3.5 h-3.5 shrink-0" />}
                       {renaming === track.id ? (
-                        <input autoFocus defaultValue={track.name} onPointerDown={(e) => e.stopPropagation()}
+                        <input aria-label="Kanal adı" autoFocus defaultValue={track.name} onPointerDown={(e) => e.stopPropagation()}
                           onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null); }}
                           onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v && v !== track.name) patchTrack(track.id, { name: v }); setRenaming(null); }}
                           className="min-w-0 flex-1 h-5 rounded bg-black/50 px-1 text-[11px] text-white outline-none ring-1 ring-brand-400" />
@@ -925,8 +925,8 @@ export default function Timeline({
                   </div>
                 );
               })}
-              <button onClick={() => commit((p) => insertTrack(p, 'video', 0))} className="w-full h-7 flex items-center gap-1 px-2 text-[10px] text-white/35 hover:text-white"><Plus className="w-3 h-3" /> Video izi</button>
-              <button onClick={() => commit((p) => insertTrack(p, 'audio', p.tracks.length))} className="w-full h-7 -mt-1 flex items-center gap-1 px-2 text-[10px] text-white/35 hover:text-white"><Plus className="w-3 h-3" /> Ses izi</button>
+              <button onClick={() => commit((p) => insertTrack(p, 'video', 0))} className="w-full h-7 flex items-center gap-1 px-2 text-[10px] text-white/50 hover:text-white"><Plus className="w-3 h-3" /> Video izi</button>
+              <button onClick={() => commit((p) => insertTrack(p, 'audio', p.tracks.length))} className="w-full h-7 -mt-1 flex items-center gap-1 px-2 text-[10px] text-white/50 hover:text-white"><Plus className="w-3 h-3" /> Ses izi</button>
             </div>
             <div
               ref={tracksRef}

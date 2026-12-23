@@ -975,13 +975,13 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
               <button onClick={() => { reset(newProject()); setSelection({ type: 'none' }); seek(0); setMenuOpen(false); }} className="w-full flex items-center gap-2 h-8 px-2 rounded-md hover:bg-white/10 text-[12px]"><FilePlus2 className="w-3.5 h-3.5" /> Yeni proje</button>
               <button onClick={() => { setWizard({ preselected: [] }); setMenuOpen(false); }} className="w-full flex items-center gap-2 h-8 px-2 rounded-md hover:bg-white/10 text-[12px]"><Sparkles className="w-3.5 h-3.5" /> Montaj sihirbazı</button>
               <button onClick={() => { editorApi.saveProject(project).then(() => notify('Proje kaydedildi')).catch((e) => notify(String(e))); setMenuOpen(false); }} className="w-full flex items-center gap-2 h-8 px-2 rounded-md hover:bg-white/10 text-[12px]"><Save className="w-3.5 h-3.5" /> Projeyi kaydet</button>
-              <div className="px-2 pt-2 pb-1 text-[10px] font-bold text-white/40">SON PROJELER</div>
+              <div className="px-2 pt-2 pb-1 text-[10px] font-bold text-white/50">SON PROJELER</div>
               <div className="max-h-72 overflow-y-auto">
-                {projects.length === 0 && <div className="px-2 py-2 text-[11px] text-white/40">Kayıtlı proje yok.</div>}
+                {projects.length === 0 && <div className="px-2 py-2 text-[11px] text-white/50">Kayıtlı proje yok.</div>}
                 {projects.map((pr) => (
                   <div key={pr.id} className="group flex items-center gap-2 h-8 px-2 rounded-md hover:bg-white/10">
-                    <button onClick={() => loadProject(pr.id)} className="flex-1 text-left text-[12px] truncate flex items-center gap-2"><FolderOpen className="w-3.5 h-3.5 text-white/40" /> {pr.name}</button>
-                    <button onClick={async () => { await editorApi.deleteProject(pr.id).catch(() => {}); setProjects(await editorApi.projects().catch(() => [])); }} className="opacity-0 group-hover:opacity-100 text-white/40 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => loadProject(pr.id)} className="flex-1 text-left text-[12px] truncate flex items-center gap-2"><FolderOpen className="w-3.5 h-3.5 text-white/50" /> {pr.name}</button>
+                    <button aria-label="Projeyi sil" onClick={async () => { await editorApi.deleteProject(pr.id).catch(() => {}); setProjects(await editorApi.projects().catch(() => [])); }} className="opacity-0 group-hover:opacity-100 text-white/50 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
                   </div>
                 ))}
               </div>
@@ -991,20 +991,20 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         <div className="flex items-center gap-1.5 min-w-0">
           <Pencil className="w-3.5 h-3.5 text-white/50" />
           {editingName ? (
-            <input autoFocus defaultValue={project.name} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }}
+            <input aria-label="Proje adı" autoFocus defaultValue={project.name} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }}
               onBlur={(e) => { const v = e.target.value.trim(); if (v) commit((p) => ({ ...p, name: v })); setEditingName(false); }}
               className="h-7 w-64 rounded bg-black/40 px-2 text-[13px] outline-none" />
           ) : (
             <button onClick={() => setEditingName(true)} className="text-[13px] font-semibold text-white/90 truncate max-w-[320px]">{project.name}</button>
           )}
           {project.items.length > 0 && (
-            <span className={`ml-2 text-[11px] whitespace-nowrap ${saveState.error ? 'text-red-300' : 'text-white/40'}`} title="Proje her değişiklikte otomatik kaydedilir">
+            <span className={`ml-2 text-[11px] whitespace-nowrap ${saveState.error ? 'text-red-300' : 'text-white/50'}`} title="Proje her değişiklikte otomatik kaydedilir">
               {saveState.error ? 'Kaydedilemedi' : saveState.dirty ? 'Kaydediliyor…' : saveState.at ? `Kaydedildi · ${saveState.at.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : ''}
             </span>
           )}
         </div>
         <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2">
-          <select value={project.aspect} onChange={(e) => commit((p) => ({ ...p, aspect: e.target.value }))} className="h-8 rounded-md bg-gray-900 border border-white/10 px-3 text-[12px] font-semibold outline-none">
+          <select aria-label="En boy oranı" value={project.aspect} onChange={(e) => commit((p) => ({ ...p, aspect: e.target.value }))} className="h-8 rounded-md bg-gray-900 border border-white/10 px-3 text-[12px] font-semibold outline-none">
             {Object.entries(ASPECTS).map(([k, a]) => <option key={k} value={k}>{a.label}</option>)}
           </select>
           <IconButton icon={Camera} title="Bu kareyi görüntü olarak kaydet" onClick={snapshot} />
@@ -1074,11 +1074,11 @@ export default function Editor({ clips = [], initialClip, initialLayout, initial
         <div className="flex-1 flex items-center justify-center gap-2">
           <IconButton icon={Square} title="Durdur ve başa dön" onClick={() => { playerRef.current?.pause(); seek(0); }} />
           <IconButton icon={Rewind} title="Geri oynat (J — tekrar bas: 2x, 4x, 8x)" active={playing && shuttle < 0} onClick={() => shuttleTo(-1)} />
-          <button onClick={() => playerRef.current?.toggle()} className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition">
+          <button aria-label={playing ? 'Duraklat' : 'Oynat'} onClick={() => playerRef.current?.toggle()} className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition">
             {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>
           <IconButton icon={FastForward} title="İleri sar (L — tekrar bas: 2x, 4x, 8x · K: dur)" active={playing && shuttle > 1} onClick={() => shuttleTo(1)} />
-          <div className="text-[12px] font-mono text-white/80 whitespace-nowrap text-center px-1" title="saat:dakika:saniye:kare">{timecode(time, project.fps || 60)} <span className="text-white/35">/ {timecode(duration, project.fps || 60)}</span></div>
+          <div className="text-[12px] font-mono text-white/80 whitespace-nowrap text-center px-1" title="saat:dakika:saniye:kare">{timecode(time, project.fps || 60)} <span className="text-white/50">/ {timecode(duration, project.fps || 60)}</span></div>
           {playing && shuttle !== 1 && <span className="text-[11px] font-bold text-brand-400 w-8">{shuttle > 0 ? '' : '◀'}{Math.abs(shuttle)}x</span>}
         </div>
         <IconButton icon={Undo2} title="Geri al (Ctrl+Z)" onClick={undo} disabled={!canUndo} />

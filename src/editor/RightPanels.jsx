@@ -63,12 +63,12 @@ function KeyframeBar({ item, local, raw, commit, ctx }) {
       <div className="flex items-center gap-1.5 text-[11px] text-white/60">
         <span className="w-2 h-2 rotate-45 bg-amber-300 inline-block" />
         <span className="flex-1">{any ? `${times.length} anahtar kare` : 'Anahtar kare yok — ◇ ile ekle'}</span>
-        <button disabled={prev == null} onClick={() => ctx.seek(item.start + prev)} className="px-1.5 h-6 rounded bg-white/5 disabled:opacity-30">◀</button>
-        <button disabled={next == null} onClick={() => ctx.seek(item.start + next)} className="px-1.5 h-6 rounded bg-white/5 disabled:opacity-30">▶</button>
+        <button aria-label="Önceki anahtar kare" disabled={prev == null} onClick={() => ctx.seek(item.start + prev)} className="px-1.5 h-6 rounded bg-white/5 disabled:opacity-30">◀</button>
+        <button aria-label="Sonraki anahtar kare" disabled={next == null} onClick={() => ctx.seek(item.start + next)} className="px-1.5 h-6 rounded bg-white/5 disabled:opacity-30">▶</button>
       </div>
       {outside && <div className="text-[10px] text-amber-300/80">Oynatma kafası bu öğenin dışında; anahtar kare kenara yazılır.</div>}
       <div className="flex items-center gap-1.5">
-        <select value={item.keyframeEase || 'ease'} onChange={(e) => commit((p) => patchItem(p, item.id, (it) => setEase(it, e.target.value)))}
+        <select aria-label="Geçiş eğrisi" value={item.keyframeEase || 'ease'} onChange={(e) => commit((p) => patchItem(p, item.id, (it) => setEase(it, e.target.value)))}
           className="flex-1 h-7 rounded-md bg-black/40 border border-white/10 px-2 text-[11px] outline-none">
           {EASES.map(([id, name]) => <option key={id} value={id}>Geçiş eğrisi: {name}</option>)}
         </select>
@@ -146,7 +146,7 @@ function GeneralPanel({ item, commit, ctx }) {
             value={!!item.reversed}
             onChange={() => { if (!ctx.reversing && !hasRamp(item)) ctx.toggleReverse(item.id); }}
           />
-          {hasRamp(item) && <div className="text-[10px] text-white/40">Hız rampası varken ters oynatma kapalı.</div>}
+          {hasRamp(item) && <div className="text-[10px] text-white/50">Hız rampası varken ters oynatma kapalı.</div>}
         </Section>
       )}
       {item.freeze && <Section><div className="text-[11px] text-white/60 flex items-center gap-1.5"><Snowflake className="w-3.5 h-3.5" /> Dondurulmuş kare</div></Section>}
@@ -170,12 +170,12 @@ function GeneralPanel({ item, commit, ctx }) {
               <span className="w-4 h-6 rounded-sm bg-white/20 flex flex-col gap-px p-px"><span className="h-2 bg-amber-300/90" /><span className="flex-1 bg-white/80" /></span>Bölünmüş
             </button>
           </div>
-          <div className="text-[10px] text-white/40">Proje yataysa 9:16'ya geçer. Bölünmüşte üst parça kaynağın sol üst köşesidir (kamera); yerini Kırp ayarlarıyla değiştirebilirsin.</div>
+          <div className="text-[10px] text-white/50">Proje yataysa 9:16'ya geçer. Bölünmüşte üst parça kaynağın sol üst köşesidir (kamera); yerini Kırp ayarlarıyla değiştirebilirsin.</div>
           {item.type === 'video' && <ReframeButton item={item} commit={commit} ctx={ctx} />}
         </Section>
       )}
       {item.type !== 'audio' && (
-        <Section title="Dönüşüm" right={<button title="Sıfırla" onClick={() => set({ keyframes: {}, transform: { x: 0.5, y: 0.5, scale: 1, rotation: 0, flipH: false, flipV: false, fit: tr.fit || 'contain', crop: [0, 0, 1, 1] } })} className="text-white/40 hover:text-white"><RotateCcw className="w-3.5 h-3.5" /></button>}>
+        <Section title="Dönüşüm" right={<button title="Sıfırla" onClick={() => set({ keyframes: {}, transform: { x: 0.5, y: 0.5, scale: 1, rotation: 0, flipH: false, flipV: false, fit: tr.fit || 'contain', crop: [0, 0, 1, 1] } })} className="text-white/50 hover:text-white"><RotateCcw className="w-3.5 h-3.5" /></button>}>
           {(item.type === 'video' || item.type === 'image' || item.type === 'gif') && (
             <Segmented value={tr.fit || 'contain'} options={[['contain', 'Sığdır'], ['cover', 'Doldur'], ['stretch', 'Esnet']]} onChange={(v) => setNested('transform', { fit: v })} />
           )}
@@ -223,7 +223,7 @@ function ChromaSection({ item, commit }) {
   const add = (color) => commit((p) => patchItem(p, item.id, (it) => ({ effects: [{ uid: `ck${Date.now()}`, type: 'chromaKey', enabled: true, params: { ...defaultParams(def), color } }, ...(it.effects || [])] })));
   const remove = () => commit((p) => patchItem(p, item.id, (it) => ({ effects: it.effects.filter((e) => e.type !== 'chromaKey') })));
   return (
-    <Section title="Arka planı kaldır (Chroma Key)" right={fx ? <button title="Kaldır" onClick={remove} className="text-white/40 hover:text-red-300"><X className="w-3.5 h-3.5" /></button> : null}>
+    <Section title="Arka planı kaldır (Chroma Key)" right={fx ? <button title="Kaldır" onClick={remove} className="text-white/50 hover:text-red-300"><X className="w-3.5 h-3.5" /></button> : null}>
       {!fx ? (
         <div className="grid grid-cols-3 gap-1.5">
           {[['#00ff00', 'Yeşil'], ['#0047ff', 'Mavi'], ['#ff00ff', 'Pembe']].map(([c, l]) => (
@@ -241,7 +241,7 @@ function ChromaSection({ item, commit }) {
           <Slider label="Renk taşması azaltma" value={params.spill} min={0} max={1} step={0.005} def={0.1} onChange={(v) => setParam('spill', v)} />
         </>
       )}
-      <div className="text-[10px] text-white/40">Siyah zeminli efekt videolarında: Karışım modu → “Luma anahtar”.</div>
+      <div className="text-[10px] text-white/50">Siyah zeminli efekt videolarında: Karışım modu → “Luma anahtar”.</div>
     </Section>
   );
 }
@@ -252,7 +252,7 @@ function BlendMaskSection({ item, commit }) {
   return (
     <Section title="Karışım ve maske">
       <Select label="Karışım modu" value={item.blend || 'normal'} options={BLEND_MODES} onChange={(v) => commit((p) => patchItem(p, item.id, { blend: v === 'normal' ? undefined : v }))} />
-      {item.blend === 'luma' && <div className="text-[10px] text-white/40">Siyah arka planlı efekt videolarında siyah alan silinir.</div>}
+      {item.blend === 'luma' && <div className="text-[10px] text-white/50">Siyah arka planlı efekt videolarında siyah alan silinir.</div>}
       <div className="text-[11px] text-white/60 pt-1">Maske</div>
       <Segmented value={m.type || 'none'} options={[['none', 'Yok'], ['rect', 'Dikdörtgen'], ['ellipse', 'Elips']]} onChange={(v) => setMask({ type: v })} />
       {m.type && m.type !== 'none' && (
@@ -286,7 +286,7 @@ function LinkedAudioSection({ item, commit, ctx }) {
           <Slider value={Math.round((a.volume ?? 1) * 100)} min={0} max={200} step={1} def={100} suffix="%" onChange={(v) => patch(a.id, { volume: v / 100 }, 'lvol')} />
         </div>
       ))}
-      <div className="text-[10px] text-white/40">Bu klipte sesler ayrı kaydedildi; her biri kendi izinde. Bağlantıyı kopararak bağımsız taşıyabilirsin (sürüklerken Alt).</div>
+      <div className="text-[10px] text-white/50">Bu klipte sesler ayrı kaydedildi; her biri kendi izinde. Bağlantıyı kopararak bağımsız taşıyabilirsin (sürüklerken Alt).</div>
     </Section>
   );
 }
@@ -299,7 +299,7 @@ function AudioPanel({ item, commit, ctx }) {
     return (
       <div className="space-y-3">
         <LinkedAudioSection item={item} commit={commit} ctx={ctx} />
-        {!item.linkGroup && <div className="text-[11px] text-white/45">Ses izleri bu videodan ayrıldı; zaman çizelgesindeki ses öğelerini seç.</div>}
+        {!item.linkGroup && <div className="text-[11px] text-white/50">Ses izleri bu videodan ayrıldı; zaman çizelgesindeki ses öğelerini seç.</div>}
       </div>
     );
   }
@@ -331,7 +331,7 @@ function AudioPanel({ item, commit, ctx }) {
           <Toggle label="Perdeyi koru" value={item.preservePitch !== false} onChange={(v) => set({ preservePitch: v })} />
         </Section>
       )}
-      {item.type === 'video' && item.media?.hasAudio === false && <div className="text-[11px] text-white/45">Bu videoda ses parçası yok.</div>}
+      {item.type === 'video' && item.media?.hasAudio === false && <div className="text-[11px] text-white/50">Bu videoda ses parçası yok.</div>}
       {!(item.type === 'video' && item.media?.hasAudio === false) && <AudioExtras item={item} commit={commit} ctx={ctx} />}
     </div>
   );
@@ -469,14 +469,14 @@ function EffectsPanel({ item, commit, ctx }) {
               <div key={fx.uid} className={`rounded-lg bg-white/[0.05] ${dragUid && dragUid !== fx.uid ? 'ring-1 ring-white/10' : ''}`}
                 onDragOver={(e) => { if (dragUid) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); dropOn(fx.uid); }}>
                 <div className="flex items-center gap-1 h-9 px-2" draggable onDragStart={(e) => { setDragUid(fx.uid); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', fx.uid); }} onDragEnd={() => setDragUid(null)}>
-                  <span className="cursor-grab text-white/30 text-[10px] select-none" title="Sürükleyerek sırala">⋮⋮</span>
+                  <span className="cursor-grab text-white/50 text-[10px] select-none" title="Sürükleyerek sırala">⋮⋮</span>
                   <button onClick={() => setOpen(isOpen ? null : fx.uid)} className="flex-1 text-left text-[12px] font-semibold truncate">{def.name}</button>
-                  <button title="Yukarı" disabled={i === 0} onClick={() => moveFx(fx.uid, -1)} className="text-white/40 hover:text-white disabled:opacity-20"><ChevronUp className="w-3.5 h-3.5" /></button>
-                  <button title="Aşağı" disabled={i === effects.length - 1} onClick={() => moveFx(fx.uid, 1)} className="text-white/40 hover:text-white disabled:opacity-20"><ChevronDown className="w-3.5 h-3.5" /></button>
+                  <button title="Yukarı" disabled={i === 0} onClick={() => moveFx(fx.uid, -1)} className="text-white/50 hover:text-white disabled:opacity-20"><ChevronUp className="w-3.5 h-3.5" /></button>
+                  <button title="Aşağı" disabled={i === effects.length - 1} onClick={() => moveFx(fx.uid, 1)} className="text-white/50 hover:text-white disabled:opacity-20"><ChevronDown className="w-3.5 h-3.5" /></button>
                   <button title="Aç/kapat" onClick={() => update(fx.uid, (e) => ({ ...e, enabled: e.enabled === false }))} className="text-white/50 hover:text-white">{fx.enabled === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}</button>
-                  <button title="Çoğalt" onClick={() => duplicateFx(fx)} className="text-white/40 hover:text-white"><Copy className="w-3.5 h-3.5" /></button>
-                  <button title="Varsayılana sıfırla" onClick={() => resetFx(fx)} className="text-white/40 hover:text-white"><RotateCcw className="w-3.5 h-3.5" /></button>
-                  <button title="Kaldır" onClick={() => remove(fx.uid)} className="text-white/40 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+                  <button title="Çoğalt" onClick={() => duplicateFx(fx)} className="text-white/50 hover:text-white"><Copy className="w-3.5 h-3.5" /></button>
+                  <button title="Varsayılana sıfırla" onClick={() => resetFx(fx)} className="text-white/50 hover:text-white"><RotateCcw className="w-3.5 h-3.5" /></button>
+                  <button title="Kaldır" onClick={() => remove(fx.uid)} className="text-white/50 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
                 {isOpen && def.params.length > 0 && (
                   <div className="px-2 pb-3 space-y-2.5">
@@ -571,7 +571,7 @@ function TextPanel({ item, commit, focusRef }) {
   return (
     <div className="space-y-3">
       <Section title="İçerik">
-        <textarea
+        <textarea aria-label="Yazı"
           ref={focusRef}
           value={t.content}
           onKeyDown={(e) => e.stopPropagation()}
@@ -661,7 +661,7 @@ function ShapePanel({ item, commit }) {
         {(isEmoji || isBadge || s.kind === 'fx_killbanner') && (
           <div className="space-y-1">
             <div className="text-[11px] text-white/60">{isEmoji ? 'Emoji' : 'Yazı'}</div>
-            <input value={s.text || ''} onChange={(e) => set({ text: e.target.value }, 'tx')} onKeyDown={(e) => e.stopPropagation()}
+            <input aria-label="Yazı" value={s.text || ''} onChange={(e) => set({ text: e.target.value }, 'tx')} onKeyDown={(e) => e.stopPropagation()}
               className="w-full h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[13px] text-white outline-none" />
           </div>
         )}

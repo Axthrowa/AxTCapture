@@ -60,7 +60,7 @@ export function KeyBox({ provider, ctx }) {
   return (
     <div className="rounded-lg bg-white/[0.04] p-3 space-y-2">
       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/80"><KeyRound className="w-3.5 h-3.5" /> {KEY_NAME[provider]} API anahtarı</div>
-      <div className="text-[10px] text-white/45 leading-relaxed">Ücretsiz anahtarı <b className="text-white/70">{site}</b> adresinden alıp buraya yapıştır. Anahtar yalnızca bu bilgisayarda saklanır.</div>
+      <div className="text-[10px] text-white/50 leading-relaxed">Ücretsiz anahtarı <b className="text-white/70">{site}</b> adresinden alıp buraya yapıştır. Anahtar yalnızca bu bilgisayarda saklanır.</div>
       <div className="flex gap-1.5">
         <input value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Anahtar"
           className="flex-1 min-w-0 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none" />
@@ -116,7 +116,7 @@ function RemoteGrid({ provider, kind, category, ctx, presets }) {
   return (
     <div className="space-y-2">
       <form onSubmit={(e) => { e.preventDefault(); run(query || presetQuery(preset)); }} className="relative">
-        <Search className="w-3.5 h-3.5 text-white/40 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        <Search className="w-3.5 h-3.5 text-white/50 absolute left-2.5 top-1/2 -translate-y-1/2" />
         <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.stopPropagation()}
           placeholder={provider === 'giphy' ? (kind === 'sticker' ? 'Sticker ara (ör. gg, wow)' : 'GIF ara (ör. victory, lol)') : 'Yeşil ekran ara (ör. explosion)'}
           className="w-full h-8 rounded-md bg-black/40 border border-white/10 pl-8 pr-2 text-[12px] text-white outline-none focus:border-white/30" />
@@ -131,7 +131,7 @@ function RemoteGrid({ provider, kind, category, ctx, presets }) {
       {busy && <div className="flex justify-center py-2"><Loader2 className="w-4 h-4 animate-spin text-white/50" /></div>}
       {!busy && results.length > 0 && <button onClick={() => run(query || presetQuery(preset), page + 1)} className="w-full h-8 rounded-md bg-white/[0.06] hover:bg-white/10 text-[11px] font-semibold">Daha fazla</button>}
       {!busy && !error && results.length === 0 && <Empty>Sonuç yok.</Empty>}
-      <div className="text-[10px] text-white/35 text-center pt-1">
+      <div className="text-[10px] text-white/50 text-center pt-1">
         {provider === 'giphy' ? 'Powered by GIPHY' : 'Videolar Pixabay’den · Pixabay İçerik Lisansı'} · eklenen dosya yerele indirilir
       </div>
     </div>
@@ -185,7 +185,7 @@ function ChromaTab({ ctx, FolderGrid }) {
       <Chips value={src} options={[['own', 'Hazır efektler'], ['online', 'Çevrimiçi'], ['mine', 'Klasörlerim']]} onChange={setSrc} />
       {src === 'own' && (
         <>
-          <div className="text-[10px] text-white/40">Şeffaf arka planla çizilir; anahtarlama gerekmez, her çözünürlükte keskin.</div>
+          <div className="text-[10px] text-white/50">Şeffaf arka planla çizilir; anahtarlama gerekmez, her çözünürlükte keskin.</div>
           <KeyTiles list={FX_SHAPES} ctx={ctx} />
         </>
       )}
@@ -200,7 +200,7 @@ function ChromaTab({ ctx, FolderGrid }) {
           {chroma.map((f) => <FolderGrid key={f.path} folder={f} ctx={ctx} />)}
         </div>
       )}
-      <div className="text-[10px] text-white/40">Eklenen yeşil ekran videosunda anahtar rengi ilk kareden otomatik bulunur; siyah zeminli efektlerde siyah alan silinir.</div>
+      <div className="text-[10px] text-white/50">Eklenen yeşil ekran videosunda anahtar rengi ilk kareden otomatik bulunur; siyah zeminli efektlerde siyah alan silinir.</div>
       <button onClick={() => ctx.setLeft('audio')} className="w-full h-9 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold">Meme sesi mi arıyorsun?</button>
     </div>
   );
@@ -249,7 +249,7 @@ function StickersTab({ ctx }) {
       <Chips value={cat} options={cats} onChange={setCat} />
       {group && <KeyTiles list={group[2]} ctx={ctx} />}
       {cat === 'giphy' && <RemoteGrid provider="giphy" kind="sticker" category="sticker" ctx={ctx} presets={STICKER_PRESETS} />}
-      {group && <div className="text-[10px] text-white/40">Sticker'lar vektörden çizilir; 4K dışa aktarmada da pikselleşmez. Yazı ve renkleri sağ panelden değiştirilebilir.</div>}
+      {group && <div className="text-[10px] text-white/50">Sticker'lar vektörden çizilir; 4K dışa aktarmada da pikselleşmez. Yazı ve renkleri sağ panelden değiştirilebilir.</div>}
     </div>
   );
 }
@@ -288,7 +288,7 @@ function PacksTab({ ctx }) {
   if (!isDesktop()) return <Empty>Paketler masaüstü uygulamasında çalışır.</Empty>;
   return (
     <div className="space-y-3">
-      <div className="text-[10px] text-white/45 leading-relaxed">Paket listesi (<code>packs.json</code>) adresini gir. Her pakette lisans ve yazar bilgisi bulunur, her dosyanın sha256 özeti olmalı; indirilen paketler çevrimdışı da çalışır.</div>
+      <div className="text-[10px] text-white/50 leading-relaxed">Paket listesi (<code>packs.json</code>) adresini gir. Her pakette lisans ve yazar bilgisi bulunur, her dosyanın sha256 özeti olmalı; indirilen paketler çevrimdışı da çalışır.</div>
       <div className="flex gap-1.5">
         <input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="https://…/packs.json"
           className="flex-1 min-w-0 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none" />
@@ -303,10 +303,10 @@ function PacksTab({ ctx }) {
       )}
       {remote.map((p) => (
         <div key={p.id} className="rounded-lg bg-white/[0.04] p-2.5 flex items-center gap-2">
-          {p.thumbnail ? <img src={p.thumbnail} alt="" className="w-12 h-8 rounded object-cover" /> : <Package className="w-5 h-5 text-white/40" />}
+          {p.thumbnail ? <img src={p.thumbnail} alt="" className="w-12 h-8 rounded object-cover" /> : <Package className="w-5 h-5 text-white/50" />}
           <div className="flex-1 min-w-0">
             <div className="text-[12px] font-semibold truncate">{p.name}</div>
-            <div className="text-[10px] text-white/45 truncate">{p.files.length} dosya{p.size ? ` · ${fmtBytes(p.size)}` : ''} · {p.license || 'lisans belirtilmemiş'}{p.author ? ` · ${p.author}` : ''}</div>
+            <div className="text-[10px] text-white/50 truncate">{p.files.length} dosya{p.size ? ` · ${fmtBytes(p.size)}` : ''} · {p.license || 'lisans belirtilmemiş'}{p.author ? ` · ${p.author}` : ''}</div>
           </div>
           {have.has(p.id)
             ? <span className="text-[10px] text-lime-300 flex items-center gap-1"><Check className="w-3 h-3" /> İndirildi</span>
@@ -318,8 +318,8 @@ function PacksTab({ ctx }) {
       {installed.packs.map(({ pack, path, size }) => (
         <div key={pack.id} className="space-y-2">
           <div className="flex items-center justify-between">
-            <div className="text-[12px] font-semibold truncate">{pack.name} <span className="text-[10px] text-white/40 font-normal">· {fmtBytes(size)}</span></div>
-            <button title="Kaldır" onClick={() => remove(pack.id)} className="text-white/40 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+            <div className="text-[12px] font-semibold truncate">{pack.name} <span className="text-[10px] text-white/50 font-normal">· {fmtBytes(size)}</span></div>
+            <button title="Kaldır" onClick={() => remove(pack.id)} className="text-white/50 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             {pack.files.map((f) => (

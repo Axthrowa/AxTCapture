@@ -106,7 +106,7 @@ export default function LibraryView({ clips = [], onSelectClip, onDeleteClip, on
 
         {/* Event Filter Pills */}
         <div className="flex items-center space-x-1 text-xs">
-          <span className="text-gray-500 mr-1.5 font-medium">Olay:</span>
+          <span className="text-gray-400 mr-1.5 font-medium">Olay:</span>
           {['all', 'kill', 'death', 'assist', 'ace'].map(e => (
             <button
               key={e}
@@ -158,7 +158,7 @@ export default function LibraryView({ clips = [], onSelectClip, onDeleteClip, on
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-gray-950 via-gray-900 to-brand-950/40">
-                      <Crosshair className="w-10 h-10 text-gray-700" />
+                      <Crosshair className="w-10 h-10 text-gray-400" />
                     </div>
                   )}
 

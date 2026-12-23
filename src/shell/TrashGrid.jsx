@@ -27,9 +27,9 @@ export default function TrashGrid({ days = 3, notify, onChanged, onCount }) {
     load();
   }, []);
 
-  if (list === null) return <div className="py-24 text-center text-white/40 text-sm">Yükleniyor…</div>;
-  if (!days) return <div className="py-24 text-center text-white/40 text-sm">Son Silinenler kapalı: silinen klipler hemen kaldırılıyor. Ayarlar → Depolama ve yedek → Son Silinenler'den açabilirsin.</div>;
-  if (!list.length) return <div className="py-24 text-center text-white/40 text-sm">Son silinen klip yok. Sildiğin klipler {days} gün burada bekler ve geri yüklenebilir.</div>;
+  if (list === null) return <div className="py-24 text-center text-white/50 text-sm">Yükleniyor…</div>;
+  if (!days) return <div className="py-24 text-center text-white/50 text-sm">Son Silinenler kapalı: silinen klipler hemen kaldırılıyor. Ayarlar → Depolama ve yedek → Son Silinenler'den açabilirsin.</div>;
+  if (!list.length) return <div className="py-24 text-center text-white/50 text-sm">Son silinen klip yok. Sildiğin klipler {days} gün burada bekler ve geri yüklenebilir.</div>;
 
   const ids = picked.length ? picked : list.map((e) => e.clip.id);
   const total = list.filter((e) => ids.includes(e.clip.id)).reduce((s, e) => s + (e.bytes || 0), 0);
@@ -91,7 +91,7 @@ export default function TrashGrid({ days = 3, notify, onChanged, onCount }) {
               </div>
               <div className="px-0.5 pt-2">
                 <p className="truncate text-[13px] font-semibold text-white/80">{c.title}</p>
-                <p className="text-[11px] text-white/40">{c.game} · {formatBytes(e.bytes || 0)}</p>
+                <p className="text-[11px] text-white/50">{c.game} · {formatBytes(e.bytes || 0)}</p>
               </div>
             </button>
           );

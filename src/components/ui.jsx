@@ -5,15 +5,19 @@ import { X } from 'lucide-react';
 /** Ayarların Basit görünümü: başlığı verilen satırın saklanıp saklanmayacağını söyler. */
 export const RowFilter = createContext(null);
 
+/** Satırdaki adsız denetimler ekran okuyucuya satırın başlığıyla tanıtılır. */
+const RowTitle = createContext(undefined);
+
 export function Row({ title, text, children }) {
   if (useContext(RowFilter)?.(title)) return null;
+  const name = typeof title === 'string' ? title : undefined;
   return (
-    <div data-row className="flex items-start justify-between gap-6 border-b border-gray-800 py-4">
+    <div data-row role="group" aria-label={name} className="flex items-start justify-between gap-6 border-b border-gray-800 py-4">
       <div className="min-w-0">
         <div className="text-sm font-semibold text-white">{title}</div>
         {text && <p className="mt-1 max-w-xl text-xs leading-relaxed text-gray-400">{text}</p>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="shrink-0"><RowTitle.Provider value={name}>{children}</RowTitle.Provider></div>
     </div>
   );
 }
@@ -29,12 +33,13 @@ export function Button({ tone = 'default', children, ...rest }) {
 
 export function Toggle({ checked, onChange, disabled, label }) {
   const on = !!checked;
+  const row = useContext(RowTitle);
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label={label}
+      aria-label={label || row}
       disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onChange(!on); }}
       className={`relative inline-block h-5 w-9 shrink-0 rounded-full align-middle transition disabled:opacity-40 ${on ? 'bg-brand-400' : 'bg-white/15 hover:bg-white/20'}`}
@@ -45,9 +50,11 @@ export function Toggle({ checked, onChange, disabled, label }) {
 }
 
 /** Seçenekler: [değer, etiket] ya da { value, label }. */
-export function Choice({ value, onChange, options, className = '' }) {
+export function Choice({ value, onChange, options, className = '', label }) {
+  const row = useContext(RowTitle);
   return (
     <select
+      aria-label={label || row}
       value={String(value ?? '')}
       onChange={(e) => onChange(e.target.value)}
       className={`max-w-[320px] rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs font-medium text-white outline-none focus:border-brand-400/60 ${className}`}
@@ -57,31 +64,23 @@ export function Choice({ value, onChange, options, className = '' }) {
   );
 }
 
-export function Slider({ value, onChange, min = 0, max = 200, suffix = '%', width = 'w-40' }) {
+export function Slider({ value, onChange, min = 0, max = 200, suffix = '%', width = 'w-40', label }) {
+  const row = useContext(RowTitle);
   return (
     <div className="flex items-center gap-3">
-      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className={`${width} accent-brand-500`} />
+      <input type="range" aria-label={label || row} min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className={`${width} accent-brand-500`} />
       <span className="w-14 text-right font-mono text-xs text-brand-300">{value}{suffix}</span>
     </div>
   );
 }
 
-/** Ortadaki pencere. `onClose` verilmezse kapatılamaz (süren iş). Klavye odağı pencerenin içinde kalır, kapanınca geri döner. */
-export function Dialog({ title, icon: Icon, subtitle, onClose, backdropClose = true, className = 'w-[480px]', children }) {
-  const box = useRef(null);
-  const close = useRef(onClose);
-  close.current = onClose;
+/** Klavye odağını açık pencerenin içinde tutar, kapanınca eski yerine döndürür. `box`: role="dialog" olan öğe. */
+export function useFocusTrap(box) {
   useEffect(() => {
     const before = document.activeElement;
     if (!box.current.contains(before)) box.current.focus();
     const onKey = (e) => {
-      if (e.key !== 'Escape' && e.key !== 'Tab') return;
-      if ([...document.querySelectorAll('[role="dialog"]')].pop() !== box.current) return;
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        close.current?.();
-        return;
-      }
+      if (e.key !== 'Tab' || !onTop(box.current)) return;
       const items = [...box.current.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')].filter((el) => !el.disabled && el.getClientRects().length);
       const inside = items.includes(document.activeElement);
       const edge = e.shiftKey ? items[0] : items[items.length - 1];
@@ -94,6 +93,25 @@ export function Dialog({ title, icon: Icon, subtitle, onClose, backdropClose = t
       window.removeEventListener('keydown', onKey, true);
       before?.focus?.();
     };
+  }, []);
+}
+
+const onTop = (box) => [...document.querySelectorAll('[role="dialog"]')].pop() === box;
+
+/** Ortadaki pencere. `onClose` verilmezse kapatılamaz (süren iş). Klavye odağı pencerenin içinde kalır, kapanınca geri döner. */
+export function Dialog({ title, icon: Icon, subtitle, onClose, backdropClose = true, className = 'w-[480px]', children }) {
+  const box = useRef(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useFocusTrap(box);
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || !onTop(box.current)) return;
+      e.stopPropagation();
+      close.current?.();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 p-4" onPointerDown={(e) => backdropClose && e.target === e.currentTarget && onClose?.()}>

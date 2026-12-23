@@ -143,7 +143,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
               </>
             ) : (
               <>
-                <Square className="w-4 h-4 text-gray-500" />
+                <Square className="w-4 h-4 text-gray-400" />
                 <span>Tümünü Seç ({killClips.length})</span>
               </>
             )}
@@ -174,17 +174,19 @@ export default function MontageView({ clips = [], onSelectClip }) {
 
         {killClips.length === 0 ? (
           <div className="text-center py-12 bg-gray-900/30 rounded-2xl border border-dashed border-gray-800">
-            <p className="text-xs text-gray-500">Montaja eklenebilecek kill klibi henüz yok.</p>
+            <p className="text-xs text-gray-400">Montaja eklenebilecek kill klibi henüz yok.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {killClips.map((clip) => {
               const isSelected = selectedIds.includes(clip.id);
               return (
-                <div
+                <button
+                  type="button"
+                  aria-pressed={isSelected}
                   key={clip.id}
                   onClick={() => toggleSelect(clip.id)}
-                  className={`group relative rounded-xl overflow-hidden border cursor-pointer transition-all p-3 space-y-2 select-none ${
+                  className={`text-left group relative rounded-xl overflow-hidden border cursor-pointer transition-all p-3 space-y-2 select-none ${
                     isSelected 
                       ? 'bg-brand-950/40 border-brand-500 ring-2 ring-brand-500/50' 
                       : 'bg-gray-900/80 border-gray-800/80 hover:border-gray-700'
@@ -195,7 +197,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
                     {isSelected ? (
                       <CheckSquare className="w-4 h-4 text-brand-400 shrink-0 ml-1" />
                     ) : (
-                      <Square className="w-4 h-4 text-gray-600 shrink-0 ml-1" />
+                      <Square className="w-4 h-4 text-gray-400 shrink-0 ml-1" />
                     )}
                   </div>
                   <div className="flex justify-between items-center text-[11px] text-gray-400 font-mono">
@@ -205,7 +207,7 @@ export default function MontageView({ clips = [], onSelectClip }) {
                     </span>
                     <span>{fmtDur(clip.duration)}</span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>

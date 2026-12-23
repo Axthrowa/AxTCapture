@@ -187,7 +187,7 @@ export function ColorPanel({ item, commit, ctx }) {
       </Section>
       <Section
         title="Eğriler"
-        right={<button className="text-white/30 hover:text-white/70 text-[10px]" onClick={() => setColor({ curves: { ...(c.curves || {}), [ch]: [...IDENTITY_CURVE] } })}>sıfırla</button>}
+        right={<button className="text-white/50 hover:text-white/70 text-[10px]" onClick={() => setColor({ curves: { ...(c.curves || {}), [ch]: [...IDENTITY_CURVE] } })}>sıfırla</button>}
       >
         <Segmented value={ch} options={CURVE_CH.map(([id, l]) => [id, l])} onChange={setCh} />
         <div className="px-1.5 py-1.5">
@@ -219,7 +219,7 @@ export function ColorPanel({ item, commit, ctx }) {
           </label>
           {c.lut?.size ? (
             <button className="h-8 px-2 rounded-md bg-white/5 hover:bg-white/10 text-[11px]" onClick={() => setColor({ lut: null })}>Kaldır</button>
-          ) : <span className="text-[11px] text-white/40">3D .cube, 0–1 aralık</span>}
+          ) : <span className="text-[11px] text-white/50">3D .cube, 0–1 aralık</span>}
         </div>
         {c.lut?.size ? (
           <>

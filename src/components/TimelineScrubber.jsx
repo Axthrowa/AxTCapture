@@ -1,4 +1,5 @@
 import React from 'react';
+import { slideKey } from '../lib/keys';
 import { Crosshair, Skull, Shield, Crown, Zap } from 'lucide-react';
 
 export default function TimelineScrubber({ currentTime, duration, onSeek, events = [] }) {
@@ -66,6 +67,20 @@ export default function TimelineScrubber({ currentTime, duration, onSeek, events
 
       {/* Progress & Scrubbing Bar */}
       <div 
+        role="slider"
+        tabIndex={0}
+        aria-label="Oynatma konumu"
+        aria-valuemin={0}
+        aria-valuemax={duration || 0}
+        aria-valuenow={currentTime || 0}
+        aria-valuetext={formatTime(currentTime)}
+        onKeyDown={(e) => {
+          const next = slideKey(e.key, currentTime || 0, { min: 0, max: duration || 0, step: 1, page: 5 });
+          if (next === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onSeek(next);
+        }}
         onClick={handleBarClick}
         className="relative h-3 w-full bg-gray-800/80 hover:h-4 rounded-full cursor-pointer transition-all overflow-visible group"
       >
@@ -94,7 +109,7 @@ export default function TimelineScrubber({ currentTime, duration, onSeek, events
       {/* Timestamps */}
       <div className="flex items-center gap-1.5 text-xs font-mono text-gray-400 px-1">
         <span className="text-white">{formatTime(currentTime)}</span>
-        <span className="text-gray-500">/</span>
+        <span className="text-gray-400">/</span>
         <span>{formatTime(duration)}</span>
       </div>
     </div>

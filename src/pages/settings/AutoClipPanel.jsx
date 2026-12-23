@@ -26,16 +26,17 @@ function Pill({ look, title }) {
   );
 }
 
-function NumberBox({ value, onChange, placeholder }) {
+function NumberBox({ value, onChange, placeholder, label }) {
   return (
     <input
       type="number"
+      aria-label={label}
       min="0"
       max="180"
       value={value || ''}
       placeholder={placeholder}
       onChange={(e) => onChange(Math.max(0, Math.min(180, Number(e.target.value) || 0)))}
-      className="w-14 rounded-md border border-gray-700 bg-gray-950 px-1.5 py-1 text-center text-[11px] text-white placeholder:text-gray-600"
+      className="w-14 rounded-md border border-gray-700 bg-gray-950 px-1.5 py-1 text-center text-[11px] text-white placeholder:text-gray-400"
     />
   );
 }
@@ -136,8 +137,8 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
             <p className="mt-1 text-xs text-gray-400">Olaydan önce ve sonra kaç saniye kaydedilsin (en fazla 180 sn). Oyun ve olay başına ayrıca değiştirilebilir.</p>
           </div>
           <div className="flex items-center gap-2 text-[11px] text-gray-400">
-            Önce <NumberBox value={preRoll} onChange={(v) => setRolls({ pre: v || 3 })} />
-            Sonra <NumberBox value={postRoll} onChange={(v) => setRolls({ post: v })} />
+            Önce <NumberBox label="Olaydan önce (saniye)" value={preRoll} onChange={(v) => setRolls({ pre: v || 3 })} />
+            Sonra <NumberBox label="Olaydan sonra (saniye)" value={postRoll} onChange={(v) => setRolls({ post: v })} />
           </div>
         </div>
       </div>
@@ -146,12 +147,12 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
       <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-4">
         <div className="mb-2 text-sm font-semibold text-white">Son algılanan olaylar</div>
         {log.length === 0 ? (
-          <p className="text-xs text-gray-500">Henüz olay gelmedi. Bir oyunda öldürme/gol olunca ya da aşağıdaki “Test” düğmesiyle burada görünür.</p>
+          <p className="text-xs text-gray-400">Henüz olay gelmedi. Bir oyunda öldürme/gol olunca ya da aşağıdaki “Test” düğmesiyle burada görünür.</p>
         ) : (
           <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
             {log.map((e, i) => (
               <div key={i} title={`${e.event} · ${e.source}`} className="flex items-center gap-2 text-[11px]">
-                <span className="w-14 shrink-0 tabular-nums text-gray-500">{e.at}</span>
+                <span className="w-14 shrink-0 tabular-nums text-gray-400">{e.at}</span>
                 <span className="w-40 shrink-0 truncate text-gray-300">{e.game || '—'}</span>
                 <span className="w-28 shrink-0 truncate font-semibold text-white">{eventName(e)}</span>
                 <span className="mr-auto truncate text-gray-400" title={e.note}>{e.note}</span>
@@ -171,7 +172,7 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
             {blocked && <p className="mt-1 text-xs font-semibold text-amber-300">Şu an hiçbir oyunda otomatik klip alınmaz: {blocked}</p>}
           </div>
           <label className="flex w-56 items-center gap-2 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5">
-            <Search className="h-3.5 w-3.5 text-gray-500" />
+            <Search className="h-3.5 w-3.5 text-gray-400" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Oyun ya da olay ara" className="w-full bg-transparent text-xs text-white outline-none" />
           </label>
         </div>
@@ -191,7 +192,7 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
             return (
               <div key={g.game}>
                 <div role="button" tabIndex={0} aria-expanded={expanded} onClick={toggleOpen} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && toggleOpen()} className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-gray-800/40">
-                  {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" /> : <ChevronRight className="h-4 w-4 shrink-0 text-gray-500" />}
+                  {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-gray-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />}
                   <Gamepad2 className="h-4 w-4 shrink-0 text-gray-400" />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-white">{g.game}</div>
@@ -205,7 +206,7 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
                       </Button>
                     )}
                     <Pill look={STATE[status?.state]} title={status?.note} />
-                    {enabled && <span className="w-16 text-right text-[11px] text-gray-500">{onCount}/{g.events.length} olay</span>}
+                    {enabled && <span className="w-16 text-right text-[11px] text-gray-400">{onCount}/{g.events.length} olay</span>}
                   </span>
                   <Toggle
                     checked={enabled}
@@ -236,7 +237,7 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
                       )}
                     </div>
                     <div className="overflow-hidden rounded-lg border border-gray-800">
-                      <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 border-b border-gray-800 bg-gray-900/60 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                      <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 border-b border-gray-800 bg-gray-900/60 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">
                         <span>Olay</span><span className="w-14 text-center">Önce sn</span><span className="w-14 text-center">Sonra sn</span><span className="w-12" />
                       </div>
                       {g.events.map((e) => {
@@ -248,8 +249,8 @@ export default function AutoClipPanel({ opt, setOpt, preRoll, postRoll, setRolls
                               <input type="checkbox" checked={on} onChange={(ev) => setEvent(g, e, ev.target.checked)} className="h-3.5 w-3.5 accent-lime-400" />
                               {e.label}
                             </label>
-                            <NumberBox value={roll.pre} placeholder={String(e.pre || preRoll || '')} onChange={(v) => setRoll(g, e.id, { pre: v })} />
-                            <NumberBox value={roll.post} placeholder={String(e.post || postRoll || '')} onChange={(v) => setRoll(g, e.id, { post: v })} />
+                            <NumberBox label="Olaydan önce (saniye)" value={roll.pre} placeholder={String(e.pre || preRoll || '')} onChange={(v) => setRoll(g, e.id, { pre: v })} />
+                            <NumberBox label="Olaydan sonra (saniye)" value={roll.post} placeholder={String(e.post || postRoll || '')} onChange={(v) => setRoll(g, e.id, { post: v })} />
                             <button title="Bu olay için test klibi al" onClick={() => test(g.game, e.id)} className="flex w-12 items-center justify-center gap-1 rounded-md bg-gray-800 py-1 text-[10px] font-semibold text-gray-300 hover:bg-gray-700">
                               <Play className="h-3 w-3" />{testing === `${g.game}:${e.id}` ? '…' : 'Test'}
                             </button>

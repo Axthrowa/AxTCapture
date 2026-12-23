@@ -200,13 +200,13 @@ export default function FullSessionView({ status, sessions, onChanged, onSetting
             <Layers className="w-4 h-4 text-brand-400" />
             <span>Kaydedilen Oturumlar & Maçlar ({sessions.length})</span>
           </h2>
-          <span className="text-xs text-gray-500">
+          <span className="text-xs text-gray-400">
             Disk üzerindeki tam oturum videolarınızı buradan izleyebilir, indirebilir veya silebilirsiniz.
           </span>
         </div>
 
         {sessions.length === 0 ? (
-          <div className="text-center py-16 bg-gray-900/40 rounded-2xl border border-dashed border-gray-800 text-xs text-gray-500">
+          <div className="text-center py-16 bg-gray-900/40 rounded-2xl border border-dashed border-gray-800 text-xs text-gray-400">
             Henüz kayıtlı tam oturum bulunmuyor. F9 tuşuna basarak veya yukarıdaki butona tıklayarak dilediğiniz zaman başlatabilirsiniz.
           </div>
         ) : (
@@ -224,7 +224,7 @@ export default function FullSessionView({ status, sessions, onChanged, onSetting
                   
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 mt-1.5 font-mono">
                     <span className="flex items-center space-x-1">
-                      <Clock className="w-3 h-3 text-gray-500" />
+                      <Clock className="w-3 h-3 text-gray-400" />
                       <span>{formatTimer(sess.duration)}</span>
                     </span>
                     <span>•</span>

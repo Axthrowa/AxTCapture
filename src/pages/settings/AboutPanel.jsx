@@ -127,7 +127,7 @@ export default function AboutPanel() {
             <div className="space-y-1 text-right text-[11px] text-gray-300">
               <Badge ok={bench.fps >= 60}>{bench.fps.toFixed(0)} FPS ortalama</Badge>
               <div>kare başı {bench.avgMs.toFixed(1)} ms · en yavaş %5: {bench.fps95.toFixed(0)} FPS</div>
-              <div className="truncate text-gray-500" title={bench.renderer}>{bench.renderer}</div>
+              <div className="truncate text-gray-400" title={bench.renderer}>{bench.renderer}</div>
             </div>
           )}
         </div>
@@ -152,13 +152,13 @@ export default function AboutPanel() {
         <div className="text-sm font-semibold text-white">Lisanslar ve atıflar</div>
         <div className="mt-3 space-y-4 text-xs">
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">Uygulamanın içeriği</div>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">Uygulamanın içeriği</div>
             {BUILT_IN.map(([a, b]) => <p key={a} className="py-1 text-gray-300"><b className="text-white">{a}</b> — {b}</p>)}
           </section>
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">İndirdiğin çevrimiçi içerik</div>
-            {!lic ? <p className="text-gray-500">Okunuyor…</p> : lic.online.length === 0 && lic.packs.length === 0 ? (
-              <p className="text-gray-500">Henüz çevrimiçi içerik indirmedin.</p>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">İndirdiğin çevrimiçi içerik</div>
+            {!lic ? <p className="text-gray-400">Okunuyor…</p> : lic.online.length === 0 && lic.packs.length === 0 ? (
+              <p className="text-gray-400">Henüz çevrimiçi içerik indirmedin.</p>
             ) : (
               <div className="divide-y divide-gray-800/70 rounded-lg border border-gray-800">
                 {lic.online.map((g) => (
@@ -183,7 +183,7 @@ export default function AboutPanel() {
             )}
           </section>
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">Çevrimiçi servisler</div>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">Çevrimiçi servisler</div>
             {SERVICES.map(([name, text, url]) => (
               <p key={name} className="py-1 text-gray-300">
                 <b className="text-white">{name}</b> — {text}{' '}
@@ -192,9 +192,9 @@ export default function AboutPanel() {
             ))}
           </section>
           <section>
-            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">Açık kaynak bileşenler</div>
+            <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">Açık kaynak bileşenler</div>
             <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
-              {OPEN_SOURCE.map(([a, b]) => <p key={a} className="flex justify-between gap-3 py-0.5 text-gray-300"><span>{a}</span><span className="text-gray-500">{b}</span></p>)}
+              {OPEN_SOURCE.map(([a, b]) => <p key={a} className="flex justify-between gap-3 py-0.5 text-gray-300"><span>{a}</span><span className="text-gray-400">{b}</span></p>)}
             </div>
           </section>
         </div>

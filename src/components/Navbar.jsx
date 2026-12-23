@@ -52,12 +52,12 @@ export default function Navbar({ status, gpu, onTriggerClip, onTakeScreenshot, o
             <ShieldCheck className="w-4 h-4" />
             <span className="font-medium">GPU yakalama</span>
           </div>
-          <span className="text-gray-700">|</span>
+          <span className="text-gray-400">|</span>
           <div className="flex items-center space-x-1.5 text-gray-300">
             <Cpu className="w-3.5 h-3.5 text-cyan-400" />
             <span className="font-mono text-[11px] font-semibold">{gpu?.gpuName || 'Donanım'}</span>
           </div>
-          <span className="text-gray-700">|</span>
+          <span className="text-gray-400">|</span>
           <div className="flex items-center space-x-1 text-gray-400 text-[11px] font-mono">
             <span className="text-brand-400 font-semibold uppercase">{gpu?.optimalEncoder?.replace('_', ' ') || 'NVENC AV1'}</span>
           </div>
@@ -85,7 +85,7 @@ export default function Navbar({ status, gpu, onTriggerClip, onTakeScreenshot, o
           }`}
           title={status?.isActive ? 'Anlık tekrar açık — kapatmak için tıkla' : 'Anlık tekrar kapalı — açmak için tıkla'}
         >
-          <Radio className={`w-3.5 h-3.5 ${status?.isActive ? 'text-emerald-400 animate-pulse' : 'text-gray-500'}`} />
+          <Radio className={`w-3.5 h-3.5 ${status?.isActive ? 'text-emerald-400 animate-pulse' : 'text-gray-400'}`} />
           <span className="font-mono">
             {status?.isActive
               ? `${status?.bufferDurationSeconds || 0}/${status?.bufferTargetSeconds || 60} sn`

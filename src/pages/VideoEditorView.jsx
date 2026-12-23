@@ -146,7 +146,7 @@ export default function VideoEditorView({ clips = [], onSelectClip, initialClipI
                 playsInline
               />
             ) : (
-              <div className="text-xs text-gray-500">Klip seçilmedi</div>
+              <div className="text-xs text-gray-400">Klip seçilmedi</div>
             )}
           </div>
 

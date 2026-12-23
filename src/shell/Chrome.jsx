@@ -32,10 +32,10 @@ export function TopBar({ status, hotkeys, clipSeconds, canBack, canForward, onBa
   return (
     <header className="h-12 shrink-0 flex items-center gap-3 pl-3 pr-4 bg-[#0c0c0d] border-b border-white/5 select-none">
       <img src={logo} alt="AxT Capture" title="AxT Capture" draggable={false} className="w-8 h-8 rounded-lg shadow-[0_0_12px_rgba(16,185,129,0.35)]" />
-      <button disabled={!canBack} onClick={onBack} className="p-1 rounded text-white/60 hover:text-white disabled:opacity-25">
+      <button aria-label="Geri" disabled={!canBack} onClick={onBack} className="p-1 rounded text-white/60 hover:text-white disabled:opacity-25">
         <ArrowLeft className="w-4 h-4" />
       </button>
-      <button disabled={!canForward} onClick={onForward} className="p-1 rounded text-white/60 hover:text-white disabled:opacity-25">
+      <button aria-label="İleri" disabled={!canForward} onClick={onForward} className="p-1 rounded text-white/60 hover:text-white disabled:opacity-25">
         <ArrowRight className="w-4 h-4" />
       </button>
 
@@ -76,8 +76,13 @@ export function TopBar({ status, hotkeys, clipSeconds, canBack, canForward, onBa
         <input
           value={search}
           onChange={(e) => onSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            document.querySelector('main [data-open]')?.focus();
+          }}
           placeholder="Klip, kişi, #etiket ara"
-          className="bg-transparent outline-none text-[12px] text-white placeholder:text-white/40 w-full"
+          className="bg-transparent outline-none text-[12px] text-white placeholder:text-white/50 w-full"
         />
       </label>
     </header>
@@ -137,8 +142,9 @@ export function Rail({ activeTab, onSelectTab, onStorage }) {
         key={entry.id}
         onClick={() => onSelectTab(entry.id)}
         title={entry.label}
+        aria-current={active ? 'page' : undefined}
         className={`w-10 h-10 rounded-xl flex items-center justify-center transition ${
-          active ? 'bg-white/10 text-white' : 'text-white/45 hover:text-white hover:bg-white/5'
+          active ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white hover:bg-white/5'
         }`}
       >
         <Icon className="w-[18px] h-[18px]" />

@@ -76,10 +76,10 @@ export default function HotkeysPanel({ opt, setOpt, bufferSeconds }) {
                 options={[...CLIP_LENGTHS.map((v) => ({ value: v, label: v < 60 ? `${v} sn` : `${v / 60} dk` })), { value: 'custom', label: 'Özel' }]}
               />
               {!CLIP_LENGTHS.includes(Number(entry.seconds)) && (
-                <input type="number" min="5" max="1200" value={entry.seconds} onChange={(e) => setClipHotkey(index, { seconds: Number(e.target.value) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+                <input aria-label="Süre (saniye)" type="number" min="5" max="1200" value={entry.seconds} onChange={(e) => setClipHotkey(index, { seconds: Number(e.target.value) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               )}
               {Number(entry.seconds) > bufferSeconds && <span className="text-[10px] text-amber-400">tampon {bufferSeconds} sn</span>}
-              <button onClick={() => setOpt({ clipHotkeys: clipHotkeys.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800"><X className="w-3.5 h-3.5" /></button>
+              <button aria-label="Kısayolu kaldır" onClick={() => setOpt({ clipHotkeys: clipHotkeys.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800"><X className="w-3.5 h-3.5" /></button>
             </div>
           ))}
           <button
@@ -103,7 +103,7 @@ export default function HotkeysPanel({ opt, setOpt, bufferSeconds }) {
           {opt.voiceClipping && (
             <div className="flex items-center gap-2 text-xs text-gray-300">
               <span className="text-[11px] text-gray-400">Eşik:</span>
-              <input
+              <input aria-label="Ses eşiği"
                 type="range"
                 min="50"
                 max="95"

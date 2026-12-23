@@ -62,7 +62,7 @@ function LibraryPanel({ ctx }) {
           ))}
         </div>
         <label className="flex items-center gap-2 h-8 px-2 rounded-md bg-black/30">
-          <Search className="w-3.5 h-3.5 text-white/40" />
+          <Search className="w-3.5 h-3.5 text-white/50" />
           <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Ara" className="bg-transparent outline-none text-[12px] flex-1" />
         </label>
         {tab === 'clips' && albumNames.length > 0 && (
@@ -124,7 +124,7 @@ function MediaTile({ media, ctx }) {
       onDragStart={drag({ kind: 'media', media })}
     >
       {media.kind === 'video' && <video src={media.url} crossOrigin="anonymous" muted preload="metadata" className="absolute inset-0 w-full h-full object-cover" />}
-      {media.kind === 'audio' && <div className="absolute inset-0 flex items-center justify-center"><Icon className="w-6 h-6 text-white/40" /></div>}
+      {media.kind === 'audio' && <div className="absolute inset-0 flex items-center justify-center"><Icon className="w-6 h-6 text-white/50" /></div>}
       {media.duration > 0 && <span className="absolute bottom-1 right-1 px-1 rounded bg-black/70 text-[10px] font-mono">{fmtDur(media.duration)}</span>}
     </Tile>
   );
@@ -151,14 +151,14 @@ function FolderGrid({ folder, ctx }) {
       <div className="flex items-center justify-between mb-2">
         <div className="text-[11px] font-bold text-white/70 truncate" title={folder.path}>{folder.name}</div>
         <div className="flex gap-1">
-          <button title="Yenile" onClick={() => ctx.scanFolder(folder.path)} className="text-white/40 hover:text-white"><RefreshCw className="w-3.5 h-3.5" /></button>
-          <button title="Kaldır" onClick={() => ctx.removeFolder(folder.path)} className="text-white/40 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
+          <button title="Yenile" onClick={() => ctx.scanFolder(folder.path)} className="text-white/50 hover:text-white"><RefreshCw className="w-3.5 h-3.5" /></button>
+          <button title="Kaldır" onClick={() => ctx.removeFolder(folder.path)} className="text-white/50 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
         </div>
       </div>
       {!files ? <Empty>Taranıyor…</Empty> : visual.length === 0 ? <Empty>Bu klasörde desteklenen dosya yok.</Empty> : groups.map(([group, list]) => (
         <div key={group || '_root'} className="mb-3">
           {group && (
-            <button onClick={() => setClosed((c) => ({ ...c, [group]: !c[group] }))} className="w-full flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-white/45 hover:text-white/80 mb-1.5">
+            <button onClick={() => setClosed((c) => ({ ...c, [group]: !c[group] }))} className="w-full flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-white/50 hover:text-white/80 mb-1.5">
               <span className="truncate">{group}</span>
               <span>{closed[group] ? '+' : '–'} {list.length}</span>
             </button>
@@ -323,7 +323,7 @@ function TransitionsPanel({ ctx }) {
         ))}
         <button onClick={() => ctx.applyTransitionAll('random')} title="Her kesime rastgele bir geçiş" className="h-7 rounded-md bg-white/[0.06] text-white/70 hover:text-white text-[11px] font-semibold">🎲 Rastgele</button>
       </div>
-      <div className="text-[10px] text-white/40">
+      <div className="text-[10px] text-white/50">
         {edge === 'in' ? 'Tıkla: seçili klibin başına / en yakın kesime ekler (önceki klip yoksa siyahtan açılır) · Sürükle: kesimdeki klibin üzerine bırak' : 'Tıkla: seçili klibin sonuna ekler (siyaha / boşluğa kapanış)'} · Üzerine gel: önizle
       </div>
       <div className="flex flex-wrap gap-1">
@@ -340,7 +340,7 @@ function TransitionsPanel({ ctx }) {
         <div className="text-[11px] font-semibold text-white/70">Varsayılanlar</div>
         <div className="flex items-center gap-2 text-[11px] text-white/60">
           <span className="flex-1">Geçiş süresi</span>
-          <input type="range" min={0.1} max={3} step={0.05} value={p.transitionDuration || 0.6} onChange={(e) => ctx.setProjectProp({ transitionDuration: Number(e.target.value) })} className="axt-range w-24" style={{ '--pct': `${(((p.transitionDuration || 0.6) - 0.1) / 2.9) * 100}%` }} />
+          <input aria-label="Geçiş süresi (saniye)" type="range" min={0.1} max={3} step={0.05} value={p.transitionDuration || 0.6} onChange={(e) => ctx.setProjectProp({ transitionDuration: Number(e.target.value) })} className="axt-range w-24" style={{ '--pct': `${(((p.transitionDuration || 0.6) - 0.1) / 2.9) * 100}%` }} />
           <span className="w-10 text-right font-mono">{(p.transitionDuration || 0.6).toFixed(2)}</span>
         </div>
         <label className="flex items-center justify-between text-[11px] text-white/60 cursor-pointer">
@@ -399,8 +399,8 @@ function AudioPanel({ ctx, initialCat = null, hideBuiltin = false }) {
             <div className="w-10 h-10 rounded-md bg-gradient-to-br from-fuchsia-500/50 to-sky-500/50 flex items-center justify-center"><Music className="w-4 h-4" /></div>
             <div className="flex-1 min-w-0">
               <div className="text-[13px] font-bold truncate">{c.name}</div>
-              {c.folder && <span role="button" tabIndex={0} title="Klasörü kaldır" onClick={(e) => { e.stopPropagation(); ctx.removeFolder(c.folder.path); }} className="float-right -mt-4 text-white/30 hover:text-red-400"><X className="w-3 h-3" /></span>}
-              <div className="text-[11px] text-white/40">{c.count ?? '…'} ses</div>
+              {c.folder && <span role="button" tabIndex={0} title="Klasörü kaldır" onClick={(e) => { e.stopPropagation(); ctx.removeFolder(c.folder.path); }} className="float-right -mt-4 text-white/50 hover:text-red-400"><X className="w-3 h-3" /></span>}
+              <div className="text-[11px] text-white/50">{c.count ?? '…'} ses</div>
             </div>
           </button>
         ))}
@@ -408,7 +408,7 @@ function AudioPanel({ ctx, initialCat = null, hideBuiltin = false }) {
           <button onClick={() => ctx.addFolder('sound')} className="h-9 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold flex items-center justify-center gap-1.5"><FolderPlus className="w-3.5 h-3.5" /> Ses klasörü</button>
           <button onClick={() => ctx.importFiles('audio')} className="h-9 rounded-md bg-white/10 hover:bg-white/15 text-[12px] font-semibold flex items-center justify-center gap-1.5"><Upload className="w-3.5 h-3.5" /> Ses dosyası</button>
         </div>
-        <div className="text-[10px] text-white/35 leading-relaxed">Meme seslerini, müziklerini bir klasöre koy ve “Ses klasörü” ile ekle; burada kategori olarak görünür.</div>
+        <div className="text-[10px] text-white/50 leading-relaxed">Meme seslerini, müziklerini bir klasöre koy ve “Ses klasörü” ile ekle; burada kategori olarak görünür.</div>
       </div>
     );
   }
@@ -440,7 +440,7 @@ function AudioPanel({ ctx, initialCat = null, hideBuiltin = false }) {
     <div className="flex flex-col flex-1 min-h-0">
       <PanelHeader title={title} onBack={initialCat ? undefined : () => { stopPreview(); setPlaying(null); setCat(null); setQ(''); }} />
       <label className="mx-2 mb-2 flex items-center gap-2 h-8 px-2 rounded-md bg-white/5">
-        <Search className="w-3.5 h-3.5 text-white/40" />
+        <Search className="w-3.5 h-3.5 text-white/50" />
         <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Ses ara" className="bg-transparent outline-none text-[12px] w-full" />
       </label>
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">{rows.length ? rows : <Empty>Ses yok.</Empty>}</div>
@@ -470,7 +470,7 @@ function TemplatesPanel({ ctx }) {
   };
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
-      <div className="text-[10px] text-white/40 leading-relaxed">Şablon, oynatma kafasının olduğu ana uygulanır. Video gerektirenler oynatma kafasının altındaki (ya da seçili) klibi kullanır.</div>
+      <div className="text-[10px] text-white/50 leading-relaxed">Şablon, oynatma kafasının olduğu ana uygulanır. Video gerektirenler oynatma kafasının altındaki (ya da seçili) klibi kullanır.</div>
       <div className="grid grid-cols-2 gap-2">
         {ctx.templates.map((tpl, i) => (
           <button key={tpl.id} onClick={() => run(tpl)} disabled={!!busy}
@@ -480,7 +480,7 @@ function TemplatesPanel({ ctx }) {
             </div>
             <div className="p-2">
               <div className="text-[11px] font-bold truncate">{tpl.name}</div>
-              <div className="text-[10px] text-white/45 leading-snug line-clamp-2">{tpl.desc}</div>
+              <div className="text-[10px] text-white/50 leading-snug line-clamp-2">{tpl.desc}</div>
               {tpl.needsVideo && <div className="mt-1 text-[9px] text-amber-300/80">Video gerekir</div>}
             </div>
           </button>
@@ -494,16 +494,16 @@ function TemplatesPanel({ ctx }) {
           <button onClick={() => { ctx.saveTemplate(name.trim()); setName(''); }} disabled={!ctx.selectedCount}
             className="h-8 px-2.5 rounded-md bg-brand-400 text-black text-[11px] font-bold disabled:opacity-40">Kaydet</button>
         </div>
-        <div className="text-[10px] text-white/40">Zaman çizelgesinde öğeleri seç (Ctrl ile çoklu), sonra kaydet. Efektler, metinler, sesler ve ayarlarıyla saklanır.</div>
+        <div className="text-[10px] text-white/50">Zaman çizelgesinde öğeleri seç (Ctrl ile çoklu), sonra kaydet. Efektler, metinler, sesler ve ayarlarıyla saklanır.</div>
         {ctx.userTemplates.length === 0 && <Empty>Henüz kayıtlı şablon yok.</Empty>}
         {ctx.userTemplates.map((tpl) => (
           <div key={tpl.id} className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08]">
             <LayoutTemplate className="w-4 h-4 text-white/50 shrink-0" />
             <button onClick={() => run(tpl)} className="flex-1 min-w-0 text-left">
               <div className="text-[12px] font-semibold truncate">{tpl.name}</div>
-              <div className="text-[10px] text-white/40">{tpl.items.length} öğe</div>
+              <div className="text-[10px] text-white/50">{tpl.items.length} öğe</div>
             </button>
-            <button title="Sil" onClick={() => ctx.deleteTemplate(tpl.id)} className="text-white/30 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+            <button title="Sil" onClick={() => ctx.deleteTemplate(tpl.id)} className="text-white/50 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
           </div>
         ))}
       </div>

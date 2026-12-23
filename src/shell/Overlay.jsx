@@ -55,22 +55,22 @@ function Dashboard({ onStatus, close }) {
         <div className="rounded-xl bg-white/5 p-4">
           <div className="text-[11px] text-white/50 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${session ? 'bg-red-500 animate-pulse' : recording ? 'bg-lime-400' : 'bg-white/30'}`} /> Kayıt</div>
           <div className="mt-1 text-[15px] font-bold text-white">{session ? `Uzun kayıt · ${formatClock(live.sessionSeconds || 0)}` : recording ? `Anlık tekrar · ${live.bufferSeconds || 0} sn` : 'Kapalı'}</div>
-          <div className="text-[11px] text-white/40 truncate" title={live.message}>{live.message || ''}</div>
+          <div className="text-[11px] text-white/50 truncate" title={live.message}>{live.message || ''}</div>
         </div>
         <div className="rounded-xl bg-white/5 p-4">
           <div className="text-[11px] text-white/50 flex items-center gap-1.5"><Gamepad2 className="w-3.5 h-3.5" /> Oyun</div>
           <div className="mt-1 text-[15px] font-bold text-white truncate">{live.game || '—'}</div>
-          <div className="text-[11px] text-white/40 flex items-center gap-1"><Clock className="w-3 h-3" /> {since(live.gameSince)} oynandı</div>
+          <div className="text-[11px] text-white/50 flex items-center gap-1"><Clock className="w-3 h-3" /> {since(live.gameSince)} oynandı</div>
         </div>
         <div className="rounded-xl bg-white/5 p-4">
           <div className="text-[11px] text-white/50 flex items-center gap-1.5"><HardDrive className="w-3.5 h-3.5" /> Depolama</div>
-          <div className="mt-1 text-[15px] font-bold text-white">{storage ? formatBytes(storage.bytes) : '—'}{storage?.limitBytes ? <span className="text-white/40 font-normal"> / {formatBytes(storage.limitBytes)}</span> : null}</div>
-          <div className="text-[11px] text-white/40">{storage?.freeBytes ? `${formatBytes(storage.freeBytes)} boş` : ''}</div>
+          <div className="mt-1 text-[15px] font-bold text-white">{storage ? formatBytes(storage.bytes) : '—'}{storage?.limitBytes ? <span className="text-white/50 font-normal"> / {formatBytes(storage.limitBytes)}</span> : null}</div>
+          <div className="text-[11px] text-white/50">{storage?.freeBytes ? `${formatBytes(storage.freeBytes)} boş` : ''}</div>
         </div>
         <div className="rounded-xl bg-white/5 p-4">
           <div className="text-[11px] text-white/50 flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5" /> Kalite</div>
           <div className="mt-1 text-[15px] font-bold text-white">{quality.slice(0, 2).join(' · ')}</div>
-          <div className="text-[11px] text-white/40 truncate">{quality.slice(2).join(' · ')} · {s.recordingMode === 'session' ? 'Uzun kayıt modu' : 'Klip modu'}</div>
+          <div className="text-[11px] text-white/50 truncate">{quality.slice(2).join(' · ')} · {s.recordingMode === 'session' ? 'Uzun kayıt modu' : 'Klip modu'}</div>
         </div>
       </div>
       <div>
@@ -93,7 +93,7 @@ function Dashboard({ onStatus, close }) {
           </div>
         </div>
       )}
-      <p className="text-[11px] text-white/35">Pano ve kaplama kayda girmez. Aç/kapat: {s.overlayHotkey || 'Alt+X'} · Esc kapatır.</p>
+      <p className="text-[11px] text-white/50">Pano ve kaplama kayda girmez. Aç/kapat: {s.overlayHotkey || 'Alt+X'} · Esc kapatır.</p>
     </div>
   );
 }
@@ -306,7 +306,7 @@ export default function Overlay() {
               </div>
               <div className="min-w-0">
                 <p className="text-[12px] font-semibold text-white line-clamp-2">{clip.title}</p>
-                <p className="text-[11px] text-white/45 mt-0.5">{timeAgo(clip.createdAt)}</p>
+                <p className="text-[11px] text-white/50 mt-0.5">{timeAgo(clip.createdAt)}</p>
                 {clip.shareUrl && <p className="text-[10px] text-lime-300 mt-0.5 flex items-center gap-1"><Link2 className="w-3 h-3" /> paylaşıldı</p>}
               </div>
             </button>

@@ -17,7 +17,7 @@ export function Section({ title, children, right, className = '' }) {
   );
 }
 
-export function NumberBox({ value, onChange, step = 0.01, min, max, width = 'w-14' }) {
+export function NumberBox({ value, onChange, step = 0.01, min, max, width = 'w-14', label }) {
   const [text, setText] = useState(String(value));
   const focused = useRef(false);
   useEffect(() => {
@@ -30,6 +30,7 @@ export function NumberBox({ value, onChange, step = 0.01, min, max, width = 'w-1
   };
   return (
     <input
+      aria-label={label}
       value={text}
       onFocus={() => { focused.current = true; }}
       onBlur={() => { focused.current = false; commit(); }}
@@ -65,13 +66,14 @@ export function Slider({ label, value, min = 0, max = 1, step = 0.01, onChange, 
         <div className="flex items-center justify-between text-[11px] text-white/60">
           <span>{label}</span>
           {def != null && Math.abs(value - def) > 1e-6 && (
-            <button className="text-white/30 hover:text-white/70 text-[10px]" onClick={() => onChange(def)}>sıfırla</button>
+            <button className="text-white/50 hover:text-white/70 text-[10px]" onClick={() => onChange(def)}>sıfırla</button>
           )}
         </div>
       )}
       <div className="flex items-center gap-2">
         <input
           type="range"
+          aria-label={label}
           min={min}
           max={max}
           step={step}
@@ -82,8 +84,8 @@ export function Slider({ label, value, min = 0, max = 1, step = 0.01, onChange, 
           className="axt-range flex-1"
           style={{ '--from': `${from}%`, '--pct': `${to}%` }}
         />
-        <NumberBox value={value} onChange={onChange} step={step} min={min} max={max} />
-        {suffix && <span className="text-[10px] text-white/40 w-4">{suffix}</span>}
+        <NumberBox value={value} onChange={onChange} step={step} min={min} max={max} label={label} />
+        {suffix && <span className="text-[10px] text-white/50 w-4">{suffix}</span>}
       </div>
     </div>
   );
@@ -93,7 +95,7 @@ export function Toggle({ label, value, onChange }) {
   return (
     <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
       {label && <span className="text-[11px] text-white/60">{label}</span>}
-      <Switch checked={value} onChange={onChange} />
+      <Switch label={label} checked={value} onChange={onChange} />
     </label>
   );
 }
@@ -103,6 +105,7 @@ export function Select({ label, value, options, onChange }) {
     <div className="space-y-1">
       {label && <div className="text-[11px] text-white/60">{label}</div>}
       <select
+        aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none"
@@ -119,12 +122,13 @@ export function ColorInput({ label, value, onChange }) {
       <span className="text-[11px] text-white/60">{label}</span>
       <div className="flex items-center gap-2">
         <input
+          aria-label={label}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => e.stopPropagation()}
           className="w-20 h-7 rounded-md bg-black/40 border border-white/10 px-2 text-[11px] text-white font-mono outline-none"
         />
-        <input type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#000000'} onChange={(e) => onChange(e.target.value)} className="w-7 h-7 rounded bg-transparent cursor-pointer" />
+        <input type="color" aria-label={label} value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#000000'} onChange={(e) => onChange(e.target.value)} className="w-7 h-7 rounded bg-transparent cursor-pointer" />
       </div>
     </div>
   );
@@ -188,17 +192,17 @@ export function PanelHeader({ title, onClose, onBack }) {
     <div className="h-11 shrink-0 flex items-center justify-between px-3">
       <div className="flex items-center gap-2">
         {onBack && (
-          <button onClick={onBack} className="text-white/60 hover:text-white text-[16px] leading-none">←</button>
+          <button aria-label="Geri" onClick={onBack} className="text-white/60 hover:text-white text-[16px] leading-none">←</button>
         )}
         <div className="text-[13px] font-bold text-white">{title}</div>
       </div>
       {onClose && (
-        <button onClick={onClose} className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 text-white/70 text-[11px] flex items-center justify-center">✕</button>
+        <button aria-label="Kapat" onClick={onClose} className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 text-white/70 text-[11px] flex items-center justify-center">✕</button>
       )}
     </div>
   );
 }
 
 export function Empty({ children }) {
-  return <div className="text-[12px] text-white/40 p-4 text-center leading-relaxed">{children}</div>;
+  return <div className="text-[12px] text-white/50 p-4 text-center leading-relaxed">{children}</div>;
 }
