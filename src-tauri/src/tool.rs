@@ -86,13 +86,14 @@ fn wait_within(child: &mut Child, limit: Option<Duration>, job: &InJob) -> io::R
     use windows::Win32::Foundation::WAIT_TIMEOUT;
     use windows::Win32::System::Threading::WaitForSingleObject;
     while let Some((job, _)) = job {
-        if unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle() as _), 100) } != WAIT_TIMEOUT {
-            break;
-        }
+        // Beklemeden önce bakılır: çok kısa süren program iptal edilmiş işi tamamlamasın.
         if job.cancelled() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::other(crate::jobs::CANCELLED));
+        }
+        if unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle() as _), 100) } != WAIT_TIMEOUT {
+            break;
         }
     }
     if let Some(limit) = limit {
