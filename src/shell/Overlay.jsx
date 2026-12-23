@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { X, Link2, Trash2, Star, Scissors, Check, Film, Gauge, Camera, Bookmark, Disc, Zap, HardDrive, Clock, Gamepad2 } from 'lucide-react';
+import { api } from '../bridge';
 import { call, desktop, formatBytes, formatClock, timeAgo } from '../lib/desktop';
-import { closeWhenHidden, pollShown } from '../lib/events';
+import { closeWhenHidden, onShown, pollShown } from '../lib/events';
 
 // FAZ M6 · Oyun içi pano: kayıt durumu, oynama süresi, depolama, kalite ve tıklanabilir kısayol eylemleri.
 function since(iso) {
@@ -24,9 +25,10 @@ function Dashboard({ onStatus, close }) {
   };
   useEffect(() => {
     load();
-    const stop = pollShown(() => { load(); tick((n) => n + 1); }, 5000);
-    const off = listen('state', (e) => setSnap((s) => (s ? { ...s, live: e.payload?.live || s.live } : s)));
-    return () => { stop(); off.then((f) => f()).catch(() => {}); };
+    const stop = pollShown(() => { desktop.storage().then(setStorage).catch(() => {}); tick((n) => n + 1); }, 5000);
+    const off = listen('live', (e) => setSnap((s) => (s ? { ...s, live: e.payload } : s)));
+    const back = onShown((now) => { if (now) load(); });
+    return () => { stop(); back(); off.then((f) => f()).catch(() => {}); };
   }, []);
   const live = snap?.live || {};
   const s = snap?.settings || {};
@@ -131,8 +133,7 @@ export default function Overlay() {
 
   const load = async () => {
     try {
-      const list = await fetch('/api/clips').then((r) => r.json());
-      const recent = (Array.isArray(list) ? list : [])
+      const recent = (await api.library()).clips
         .filter((c) => c.kind === 'clip' || c.kind === 'trim')
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, 12);

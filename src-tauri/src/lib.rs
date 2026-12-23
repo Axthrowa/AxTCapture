@@ -66,10 +66,40 @@ fn snapshot(state: State<Engine>) -> AppSnapshot {
     snap
 }
 
-/// Durum yoklaması: klip/maç listesi olmadan ayarlar + canlı durum.
+/// Klip/maç listesi olmadan ayarlar + canlı durum. Sonraki değişiklikler `live` olayıyla gelir.
 #[tauri::command]
 fn status(state: State<Engine>) -> AppSnapshot {
     state.status()
+}
+
+/// FAZ S1 · Kurtarılan ya da kilitlenen kayıt dosyaları; okunan bildirim bir daha gelmez.
+#[tauri::command]
+fn storage_notices() -> Vec<engine::fs_atomic::StorageNotice> {
+    engine::fs_atomic::take_notices()
+}
+
+/// Canlı durumu, bir pencere görünürken ve yalnızca değiştiğinde arayüze iter.
+fn push_live(app: &tauri::AppHandle) {
+    let mut last = None;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let shown = app.webview_windows().values().any(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+        if let Some(live) = next_live(&mut last, shown.then(|| app.state::<Engine>().live())) {
+            let _ = app.emit("live", live);
+        }
+        if shown && engine::fs_atomic::has_notices() {
+            let _ = app.emit_to("main", "storage-notice", 0);
+        }
+    }
+}
+
+/// Gönderilecek durum. `now` boşsa (pencere yok ya da gizli) son gönderilen unutulur; pencere açılınca yeniden yollanır.
+fn next_live(last: &mut Option<models::LiveState>, now: Option<models::LiveState>) -> Option<models::LiveState> {
+    if *last == now {
+        return None;
+    }
+    last.clone_from(&now);
+    now
 }
 
 /// FAZ S1 · Okunamayan kayıt dosyasının üzerine yazılmasına kullanıcı onay verdi.
@@ -647,9 +677,7 @@ async fn list_gpus() -> Vec<String> {
 
 #[tauri::command]
 fn cycle_game(app: tauri::AppHandle) -> Result<String, String> {
-    let game = app.state::<Engine>().cycle_game()?;
-    let _ = app.emit("state", app.state::<Engine>().snapshot());
-    Ok(game)
+    app.state::<Engine>().cycle_game()
 }
 
 #[tauri::command]
@@ -920,7 +948,7 @@ async fn backup_restore(app: tauri::AppHandle, with_settings: bool) -> Result<Op
     if matches!(result, Ok(Some(_))) && with_settings {
         bind_shortcuts(&app);
     }
-    let _ = app.emit("state", app.state::<Engine>().snapshot());
+    let _ = app.emit("library-changed", 0);
     result
 }
 
@@ -1449,7 +1477,6 @@ fn run_action(app: &tauri::AppHandle, action: Action) {
         toast::show(&notice, good);
     }
     let _ = app.emit("notice", notice);
-    let _ = app.emit("state", engine.snapshot());
 }
 
 /// Kaplama penceresinin çalıştırabildiği komutlar (Overlay.jsx). Silme, klibi kimliğiyle çöpe taşır.
@@ -1745,6 +1772,7 @@ pub fn run() {
         backup_restore,
         relink_missing,
         status,
+        storage_notices,
         storage_allow_overwrite,
         sync_library,
         supercut,
@@ -1983,6 +2011,11 @@ pub fn run() {
                     let _ = matches_app.emit("library-changed", 0);
                 }
             });
+            let pusher = app.handle().clone();
+            std::thread::spawn(move || {
+                affinity::pin_background();
+                push_live(&pusher);
+            });
             let watcher = app.handle().clone();
             std::thread::spawn(move || {
                 affinity::pin_background();
@@ -1999,7 +2032,7 @@ pub fn run() {
                     if !attached.is_empty() {
                         let _ = watcher.emit("notice", "Maç demosu bulundu: tüm oyuncuların istatistikleri eklendi".to_string());
                         complete_missed(&watcher, &attached);
-                        let _ = watcher.emit("state", engine.snapshot());
+                        let _ = watcher.emit("library-changed", 0);
                     }
                     engine.trash_expire();
                     engine.fingerprint_backlog(5);
@@ -2209,6 +2242,17 @@ mod window_access_tests {
             assert!(!command_allowed("overlay", command), "{command}");
             assert!(!command_allowed("baska", command), "{command}");
         }
+    }
+
+    #[test]
+    fn live_state_is_sent_once_per_change_and_again_when_a_window_opens() {
+        let at = |seconds| models::LiveState { session_seconds: seconds, ..Default::default() };
+        let mut last = None;
+        assert_eq!(next_live(&mut last, Some(at(1))), Some(at(1)));
+        assert_eq!(next_live(&mut last, Some(at(1))), None);
+        assert_eq!(next_live(&mut last, Some(at(2))), Some(at(2)));
+        assert_eq!(next_live(&mut last, None), None);
+        assert_eq!(next_live(&mut last, Some(at(2))), Some(at(2)));
     }
 
     /// Kaplama yeni bir komut kullanmaya başlarsa listeye de eklenmeli; yoksa düğme sessizce çalışmaz.

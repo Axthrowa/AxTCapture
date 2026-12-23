@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { api } from '../../bridge';
 import { Row, Toggle, Choice } from '../../components/ui';
 import { CustomGamesRows } from './MedalExtras';
 import { ClipLengthRow, PageTitle, spanLabel } from './common';
@@ -12,11 +13,7 @@ export default function RecorderPanel({ opt, setOpt, formData, setFormData, buff
   const addGame = async () => {
     if (!gameProcess.trim()) return;
     const process = gameProcess.toLowerCase().endsWith('.exe') ? gameProcess.trim() : `${gameProcess.trim()}.exe`;
-    await fetch('/api/games/custom', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ process, name: gameName.trim() || process })
-    });
+    await api.addGame(process, gameName.trim() || process);
     // Ayarlar sayfası kaydedilince eski listeyle ezilmesin diye yerel kopyaya da ekle.
     const list = Array.isArray(opt.extraGames) ? opt.extraGames : [];
     if (!list.some((g) => g.process.toLowerCase() === process.toLowerCase())) setOpt({ extraGames: [...list, { process, name: gameName.trim() || process }] });

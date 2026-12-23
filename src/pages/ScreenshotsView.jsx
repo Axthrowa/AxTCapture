@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { api } from '../bridge';
+import { call } from '../lib/desktop';
 import { Camera, Download, Trash2, Maximize2, ExternalLink, Image as ImageIcon, Sparkles } from 'lucide-react';
 
 export default function ScreenshotsView({ onTakeScreenshot }) {
@@ -9,9 +11,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
 
   const fetchScreenshots = async () => {
     try {
-      const res = await fetch('/api/screenshots');
-      const data = await res.json();
-      setScreenshots(data || []);
+      setScreenshots((await api.library()).shots);
     } catch (e) {
       console.warn('Fetch screenshots error:', e.message);
     }
@@ -24,11 +24,8 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
   const handleSnap = async () => {
     setSnapping(true);
     try {
-      const res = await fetch('/api/screenshots', { method: 'POST' });
-      const data = await res.json();
-      if (data.screenshot) {
-        setScreenshots(prev => [data.screenshot, ...prev]);
-      }
+      const shot = await api.screenshot();
+      setScreenshots(prev => [shot, ...prev]);
     } catch (err) {
       console.error(err);
     } finally {
@@ -38,7 +35,7 @@ export default function ScreenshotsView({ onTakeScreenshot }) {
 
   const handleDelete = async (id) => {
     try {
-      await fetch(`/api/screenshots/${id}`, { method: 'DELETE' });
+      await call('delete_clip', { id });
       setScreenshots(prev => prev.filter(s => s.id !== id));
       if (selectedShot?.id === id) setSelectedShot(null);
     } catch (e) {

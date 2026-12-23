@@ -191,6 +191,10 @@ impl Engine {
     }
 
     /// Arayüzün durum yoklaması için hafif görüntü: klip ve maç listesi olmadan.
+    pub fn live(&self) -> LiveState {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn status(&self) -> AppSnapshot {
         AppSnapshot {
             settings: self.settings(),
@@ -201,7 +205,6 @@ impl Engine {
             ffmpeg_probe: crate::ffmpeg::probe(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             missing: Vec::new(),
-            storage: fs_atomic::take_notices(),
         }
     }
 
@@ -223,7 +226,6 @@ impl Engine {
             ffmpeg_probe: crate::ffmpeg::probe(),
             gsi: self.gsi.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             missing,
-            storage: Vec::new(),
         }
     }
 

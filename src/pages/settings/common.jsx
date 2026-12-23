@@ -1,6 +1,8 @@
 // Birden çok ayar sayfasında kullanılan sabitler ve satırlar ("Sık kullanılanlar" da bunları gösterir).
 import React, { useEffect, useState } from 'react';
+import { api } from '../../bridge';
 import { Row, Toggle, Choice } from '../../components/ui';
+import { call, desktop } from '../../lib/desktop';
 
 export const HOTKEYS = [
   'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
@@ -44,9 +46,9 @@ export function MonitorRow() {
   const [monitors, setMonitors] = useState([]);
   const [selected, setSelected] = useState('');
   useEffect(() => {
-    fetch('/api/monitors').then((res) => res.json()).then((data) => {
-      setMonitors(data.monitors || []);
-      setSelected(data.selectedId || '');
+    api.monitors().then((data) => {
+      setMonitors(data.monitors);
+      setSelected(data.selected?.id || '');
     }).catch(() => {});
   }, []);
   return (
@@ -55,7 +57,7 @@ export function MonitorRow() {
         value={selected}
         onChange={(monitorId) => {
           setSelected(monitorId);
-          fetch('/api/monitors/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ monitorId }) });
+          api.selectMonitor(monitors.find((m) => m.id === monitorId).index).catch(() => {});
         }}
         options={monitors.map((item) => ({ value: item.id, label: item.name || `Monitör ${item.index + 1}` }))}
       />
@@ -90,22 +92,12 @@ export function StartupRow({ opt, setOpt }) {
 export function FolderRow({ opt, setOpt }) {
   const handlePickFolder = async () => {
     try {
-      const res = await fetch('/api/folder/pick', { method: 'POST' }).then((r) => r.json());
-      if (res && res.folder) {
-        setOpt({ outputDir: res.folder });
-      }
+      const folder = await desktop.pickFolder();
+      if (folder) setOpt({ outputDir: folder });
     } catch {}
   };
 
-  const handleOpenFolder = async () => {
-    try {
-      await fetch('/api/folder/open', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: opt.outputDir || '' })
-      });
-    } catch {}
-  };
+  const handleOpenFolder = () => call('open_folder', { path: opt.outputDir || '' }).catch(() => {});
 
   return (
     <Row title="Kayıt klasörü" text="Kliplerin, uzun kayıtların ve ekran görüntülerinin saklanacağı ana dizin.">

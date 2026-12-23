@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bookmark {
     pub label: String,
@@ -1079,7 +1079,7 @@ pub struct WindowInfo {
     pub foreground: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveState {
     pub mode: String,
@@ -1114,7 +1114,7 @@ impl Default for LiveState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Scoreboard {
     pub game: String,
@@ -1128,7 +1128,7 @@ pub struct Scoreboard {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedItem {
     pub kind: String,
@@ -1208,8 +1208,6 @@ pub struct AppSnapshot {
     /// Dosyası diskte bulunmayan kliplerin kimlikleri (silinmiş/taşınmış; kütüphanede uyarı gösterilir).
     #[serde(default)]
     pub missing: Vec<String>,
-    /// FAZ S1 · Kurtarılan ya da kilitlenen kayıt dosyaları; yalnızca `status` yoklaması doldurur.
-    pub storage: Vec<crate::engine::fs_atomic::StorageNotice>,
 }
 
 #[cfg(test)]
