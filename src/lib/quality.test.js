@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { QUALITY_PRESETS, qualityWarnings } from './quality.js';
+import { encoderLabel, QUALITY_PRESETS, qualityWarnings } from './quality.js';
 
 const texts = (options) => qualityWarnings(options).map((w) => w.text);
 const lowRate = (options) => texts(options).some((t) => t.startsWith('Bit hızı'));
@@ -42,4 +42,10 @@ test('hazır ayarlar kendi bit hızından uyarmaz', () => {
 test('hazır ayarların kalitesi kayıt tarafındakiyle aynıdır', () => {
   const rust = readFileSync(new URL('../../src-tauri/src/models.rs', import.meta.url), 'utf8');
   for (const { id, cq } of QUALITY_PRESETS.filter((p) => p.cq)) assert.match(rust, new RegExp(`"${id}" => ${cq},`), id);
+});
+
+test('deneme sonucu kodlayıcı adıyla gösterilir', () => {
+  assert.equal(encoderLabel('hevc_nvenc'), 'GPU · NVIDIA HEVC (NVENC)');
+  assert.equal(encoderLabel('libx264'), 'CPU · Yazılım H.264');
+  assert.equal(encoderLabel('h264_mf'), 'CPU · Yazılım H.264');
 });

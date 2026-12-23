@@ -375,6 +375,9 @@ pub struct UserSettings {
     /// Yeni kurulumda kapalı; bu alanı taşımayan eski ayar dosyasında açık sayılır.
     #[serde(default = "yes")]
     pub capture_without_game: bool,
+    /// Kurulum sihirbazı bitirildi mi? Yalnızca yeni kurulumda hayır; bu alanı taşımayan eski dosyada evet.
+    #[serde(default = "yes")]
+    pub setup_done: bool,
     /// Ekran tabanlı olay algılayıcıları (şablon eşleme).
     #[serde(default)]
     pub screen_triggers: Vec<ScreenTrigger>,
@@ -1020,6 +1023,7 @@ impl Default for UserSettings {
             min_free_gb: min_free(),
             linked_dirs: Vec::new(),
             capture_without_game: false,
+            setup_done: true,
             screen_triggers: Vec::new(),
             hud_detect: true,
             pubg_hud_assist: false,

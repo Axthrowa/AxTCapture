@@ -1,5 +1,5 @@
 // Birden çok ayar sayfasında kullanılan sabitler ve satırlar ("Sık kullanılanlar" da bunları gösterir).
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Row, Toggle, Choice } from '../../components/ui';
 
 export const HOTKEYS = [
@@ -37,6 +37,35 @@ export function ClipLengthRow({ opt, setOpt, bufferSeconds }) {
     <Row title="Klip süresi" text={Number(opt.clipSeconds) > bufferSeconds ? `Bu süre tampondan uzun. Tampon şu an ${spanLabel(bufferSeconds)}; klip en fazla o kadar olur.` : 'Kısayolla alınan klibin uzunluğu. Tampondan uzun olamaz.'}>
       <Choice value={String(opt.clipSeconds)} onChange={(value) => setOpt({ clipSeconds: Number(value) })} options={CLIP_CHOICES.map((value) => ({ value, label: spanLabel(value) }))} />
     </Row>
+  );
+}
+
+export function MonitorRow() {
+  const [monitors, setMonitors] = useState([]);
+  const [selected, setSelected] = useState('');
+  useEffect(() => {
+    fetch('/api/monitors').then((res) => res.json()).then((data) => {
+      setMonitors(data.monitors || []);
+      setSelected(data.selectedId || '');
+    }).catch(() => {});
+  }, []);
+  return (
+    <Row title="Monitör seçimi">
+      <Choice
+        value={selected}
+        onChange={(monitorId) => {
+          setSelected(monitorId);
+          fetch('/api/monitors/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ monitorId }) });
+        }}
+        options={monitors.map((item) => ({ value: item.id, label: item.name || `Monitör ${item.index + 1}` }))}
+      />
+    </Row>
+  );
+}
+
+export function GameAudioRow({ opt, setOpt }) {
+  return (
+    <Row title="Oyun sesi" text="Yalnızca açık olan oyunun sesi."><Toggle checked={opt.audioGame !== false} onChange={(audioGame) => setOpt({ audioGame })} /></Row>
   );
 }
 

@@ -63,6 +63,8 @@ struct RangeRequest {
 static MATCH_HOLD: AtomicBool = AtomicBool::new(false);
 /// FAZ M1 · Full Match: tampon maç boyunca (uzun) tutulur.
 static MATCH_FULL: AtomicBool = AtomicBool::new(false);
+/// Deneme klibi alınırken oyun yokken de kaydedilir.
+static TRIAL: AtomicBool = AtomicBool::new(false);
 
 /// Oyun API'si olan kaynaklar: maç başı/sonu ve olay zamanı güvenilir.
 fn api_source(source: &str) -> bool {
@@ -404,6 +406,39 @@ impl Engine {
 
     pub fn save_clip(&self, seconds: u32) -> Result<Clip, String> {
         self.save_labeled(SystemTime::now(), seconds, 0, String::new(), "manual".into(), String::new())
+    }
+
+    /// Kurulum sihirbazının 5 saniyelik deneme klibi. Kayıtla aynı yoldan alınır; bitince kayıt eski haline döner.
+    pub fn trial_clip(&self) -> Result<Clip, String> {
+        let alive = self.worker_alive();
+        let (wanted, paused) = (self.replay_wanted.load(Ordering::Relaxed), self.paused.load(Ordering::Relaxed));
+        TRIAL.store(true, Ordering::SeqCst);
+        let clip = self.record_trial();
+        TRIAL.store(false, Ordering::SeqCst);
+        if alive {
+            self.replay_wanted.store(wanted, Ordering::Relaxed);
+        } else {
+            let _ = self.stop();
+        }
+        self.paused.store(paused, Ordering::Relaxed);
+        clip
+    }
+
+    fn record_trial(&self) -> Result<Clip, String> {
+        self.start_replay()?;
+        let started = Instant::now();
+        loop {
+            thread::sleep(Duration::from_millis(200));
+            let live = self.live.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            // Alt sınır: az önce kaydedilen ayarla hat yeniden kuruluyorsa eskisinin tamponu sayılmasın.
+            if live.buffer_seconds >= 5 && started.elapsed() > Duration::from_secs(6) {
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(40) {
+                return Err(format!("Kayıt başlamadı. {}", live.message));
+            }
+        }
+        self.save_labeled(SystemTime::now(), 5, 0, "Deneme klibi".into(), "manual".into(), String::new())
     }
 
     /// Sesli komutla alınan klip: kütüphanede "Sesli komut" olarak ayrılır.
@@ -1667,6 +1702,31 @@ mod live_tests {
         println!("shot {}", shot.path);
         engine.stop().unwrap();
         println!("final: {}", engine.snapshot().live.message);
+    }
+
+    /// Kurulum sihirbazının deneme klibi: varsayılan ayarla (oyun yokken kayıt kapalı) masaüstünden klip
+    /// alır, sonra kayıt eski haline döner. Gerçek ekran yakalar; `AXT_LIVE_TRIAL=<klasör>` verilmezse atlanır.
+    #[test]
+    fn trial_clip_records_without_a_game_and_leaves_no_trace() {
+        let Ok(dir) = std::env::var("AXT_LIVE_TRIAL") else { return };
+        let mut settings = UserSettings::default();
+        settings.output_dir = dir;
+        settings.allow_sounds = false;
+        let engine = Engine::for_test(settings);
+        let started = Instant::now();
+        let clip = engine.trial_clip().expect("deneme klibi");
+        println!("kapalıyken: {:.1} sn, {:?}", clip.duration_secs, started.elapsed());
+        assert!(clip.duration_secs > 4.0 && clip.duration_secs < 8.0, "süre {}", clip.duration_secs);
+        assert!(engine.snapshot().clips.iter().any(|c| c.id == clip.id), "kütüphanede");
+        assert!(!engine.worker_alive() && !engine.replay_enabled(), "kapalı kayıt kapalı kalır");
+
+        engine.start_replay().unwrap();
+        engine.trial_clip().expect("anlık tekrar açıkken");
+        assert!(engine.replay_enabled(), "açık kayıt açık kalır");
+        thread::sleep(Duration::from_secs(5));
+        println!("sonra: {}", engine.status().live.message);
+        assert_eq!(engine.status().live.buffer_seconds, 0, "masaüstü kaydı sürmemeli");
+        engine.stop().unwrap();
     }
 
     /// 2. paket: bağlı klasör, yedek disk, uygulama sesi, kamera hatasında kamerasız devam.

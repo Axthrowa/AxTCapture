@@ -46,7 +46,7 @@ const PASSTHROUGH = [
   "sharePrivacy", "shareExpiryDays", "autoUpload", "hudDetect", "pubgReplay",
   "matchHighlights", "matchSummary", "overlayHotkey", "linkHotkey", "discordPresenceId", "updateUrl", "compressAfterDays", "autoEdit", "voiceCommand", "voicePhrase",
   "autoCaptureEvents", "autoClipOffGames", "warThunderName", "minecraftName",
-  "autoBuffer", "autoSession", "micDevice", "extraGames", "matchFull", "trashDays", "notifyEvents",
+  "autoBuffer", "autoSession", "micDevice", "extraGames", "matchFull", "trashDays", "notifyEvents", "setupDone",
 ];
 
 function electronConfig(settings = {}) {
@@ -61,7 +61,6 @@ function electronConfig(settings = {}) {
       preRollSeconds: settings.preRollSeconds || 15,
       postRollSeconds: settings.postRollSeconds || 5,
     },
-    capture: { monitorId: "primary" },
     autoCapture: {
       cs2: {
         enabled: true,

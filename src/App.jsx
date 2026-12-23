@@ -11,6 +11,7 @@ import FullSessionView from './pages/FullSessionView';
 import Editor from './editor/Editor';
 import AlbumsView from './shell/AlbumsView';
 import FreeUpSpace from './shell/FreeUpSpace';
+import SetupWizard from './shell/SetupWizard';
 import TrashGrid from './shell/TrashGrid';
 import { relinkFlow } from './pages/settings/MedalExtras';
 import { HardDrive } from 'lucide-react';
@@ -48,6 +49,7 @@ export default function App() {
   const [meNames, setMeNames] = useState([]);
   const [drafts, setDrafts] = useState([]);
   const [freeUp, setFreeUp] = useState(false);
+  const [setupClosed, setSetupClosed] = useState(false);
   const [trashCount, setTrashCount] = useState(undefined);
   const trashDays = config?.clipOptions?.trashDays ?? 3;
   const [storage, setStorage] = useState(null);
@@ -274,6 +276,7 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
       if (data.error) return showNotification(data.error);
       setConfig(data);
       if (!silent) showNotification('✓ Ayarlar kaydedildi.');
+      return true;
     } catch (e) {
       console.error('[App] Save config error:', e.message);
     }
@@ -596,6 +599,17 @@ Bozuk dosya kenara alınıp (silinmez) boş kayıtla devam edilsin mi?`)) {
           onChanged={replaceClip}
           onNotify={showNotification}
           onOpenEditor={(clip, opts = {}) => openEditor({ clip, layout: opts.layout })}
+        />
+      )}
+      {config?.clipOptions?.setupDone === false && !setupClosed && (
+        <SetupWizard
+          config={config}
+          onSaveConfig={handleSaveConfig}
+          onClip={fetchData}
+          onClose={() => {
+            setSetupClosed(true);
+            handleSaveConfig({ ...config, clipOptions: { ...config.clipOptions, setupDone: true } }, { silent: true });
+          }}
         />
       )}
       {freeUp && (

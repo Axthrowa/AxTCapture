@@ -143,8 +143,9 @@ pub(super) fn settings_path() -> PathBuf {
     default_output_dir().join("settings.json")
 }
 
-/// Ayar dosyasını okur; yoksa oluşturur. "Oyun yokken kaydet" yeni kurulumda kapalıdır. Uygulamayı
-/// daha önce kullanmış birinin (veri klasörü duruyor) dosyası yoksa ya da okunamadıysa açık kalır.
+/// Ayar dosyasını okur; yoksa oluşturur. "Oyun yokken kaydet" yeni kurulumda kapalıdır ve kurulum
+/// sihirbazı açılır. Uygulamayı daha önce kullanmış birinin (veri klasörü duruyor) dosyası yoksa ya da
+/// okunamadıysa kayıt açık kalır, sihirbaz açılmaz.
 fn read_settings(path: &Path) -> UserSettings {
     let used_before = path.parent().is_some_and(Path::is_dir);
     let mut settings: UserSettings = fs_atomic::read_json_or_recover(path);
@@ -152,6 +153,7 @@ fn read_settings(path: &Path) -> UserSettings {
         settings.capture_without_game = true;
     } else if !path.exists() {
         settings.capture_without_game = used_before;
+        settings.setup_done = used_before;
         // Karar şimdi yazılır: bir sonraki açılışta klasör her durumda var olacak.
         if let Err(error) = fs_atomic::write_json(path, &settings) {
             eprintln!("[ayarlar] ilk kayıt yazılamadı: {error}");
@@ -204,6 +206,27 @@ pub(super) fn clear_dir(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kurulum sihirbazı yalnızca yeni kurulumda ve bitirilene kadar açılır.
+    #[test]
+    fn setup_wizard_is_only_for_new_installs() {
+        let root = std::env::temp_dir().join(format!("axt-setup-{}", uuid::Uuid::new_v4()));
+        let read = |name: &str| read_settings(&root.join(name).join("settings.json")).setup_done;
+        assert!(!read("yeni"), "ilk açılış");
+        assert!(!read("yeni"), "bitirilmeden kapatıldı, yine sorulur");
+
+        fs::create_dir_all(root.join("eski").join("clips")).unwrap();
+        assert!(read("eski") && read("eski"), "ayar kaydetmemiş eski kullanıcı");
+
+        let mut old = serde_json::to_value(UserSettings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("setupDone");
+        for (name, text) in [("guncellenen", old.to_string()), ("bozuk", "{bozuk".to_string())] {
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join("settings.json"), &text).unwrap();
+            assert!(read(name), "{name}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 
     /// Yeni kurulumda oyun yokken kayıt kapalıdır; uygulamayı kullananın ayarı sessizce değişmez.
     #[test]
