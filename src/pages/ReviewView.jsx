@@ -191,7 +191,7 @@ export default function ReviewView({ clip, onBack }) {
                   <ChevronLeft className="w-4 h-4" />
                 </button>
 
-                <button
+                <button aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
                   onClick={togglePlay}
                   className="p-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-on-brand shadow-lg shadow-brand-600/30 transition-transform active:scale-95"
                 >
@@ -233,7 +233,7 @@ export default function ReviewView({ clip, onBack }) {
 
               {/* Volume & Fullscreen */}
               <div className="flex items-center space-x-2">
-                <button
+                <button aria-label={isMuted ? 'Sesi aç' : 'Sesi kapat'}
                   onClick={() => {
                     if (videoRef.current) {
                       videoRef.current.muted = !isMuted;
@@ -269,7 +269,7 @@ export default function ReviewView({ clip, onBack }) {
               </div>
               <div className="flex justify-between items-center py-1.5 border-b border-gray-800">
                 <span className="text-gray-400">Headshot:</span>
-                <span className={`font-semibold font-mono ${clip.metadata?.headshot ? 'text-cyan-400' : 'text-gray-500'}`}>
+                <span className={`font-semibold font-mono ${clip.metadata?.headshot ? 'text-cyan-400' : 'text-gray-400'}`}>
                   {clip.metadata?.headshot ? 'EVET (%100)' : 'HAYIR'}
                 </span>
               </div>
@@ -281,7 +281,7 @@ export default function ReviewView({ clip, onBack }) {
                   {clipEvents.slice(0, 6).map((ev, i) => (
                     <button key={i} onClick={() => handleSeek(ev.timeSeconds ?? 0)} className="w-full flex items-center justify-between text-[11px] text-gray-300 hover:text-white">
                       <span className="truncate">{ev.title || ev.type}</span>
-                      <span className="font-mono text-gray-500">{`${Math.floor((ev.timeSeconds ?? 0) / 60)}:${String(Math.floor((ev.timeSeconds ?? 0) % 60)).padStart(2, '0')}`}</span>
+                      <span className="font-mono text-gray-400">{`${Math.floor((ev.timeSeconds ?? 0) / 60)}:${String(Math.floor((ev.timeSeconds ?? 0) % 60)).padStart(2, '0')}`}</span>
                     </button>
                   ))}
                 </div>

@@ -109,7 +109,7 @@ export default function SubtitlesPanel({ ctx }) {
           <Wand2 className="w-4 h-4" style={{ color: ACCENT }} />
           <div>
             <div className="text-[12px] font-bold" style={{ color: ACCENT }}>{modelReady ? 'Otomatik altyazı oluştur' : `Whisper ${model} modelini indir`}</div>
-            <div className="text-[10px] text-white/45">{modelReady ? 'Konuşmalar bu bilgisayarda (Whisper) yazıya dökülür' : 'Model bir kez indirilir; sonra internetsiz çalışır'}</div>
+            <div className="text-[10px] text-white/50">{modelReady ? 'Konuşmalar bu bilgisayarda (Whisper) yazıya dökülür' : 'Model bir kez indirilir; sonra internetsiz çalışır'}</div>
           </div>
         </button>
         <div className="grid grid-cols-2 gap-1.5">
@@ -119,7 +119,7 @@ export default function SubtitlesPanel({ ctx }) {
         {sourceTracks.length > 1 && (
           <Select value={src} onChange={setSource} options={[['all', 'Kaynak: tüm sesler'], ...sourceTracks.map((t) => [t.id, `Kaynak: ${t.name}`])]} />
         )}
-        <button onClick={() => setOpenAdv((v) => !v)} className="text-[10px] text-white/45 hover:text-white">{openAdv ? '▾' : '▸'} Gelişmiş ({MODELS.find((m) => m[0] === model)?.[1].split(' · ').slice(1).join(' · ')})</button>
+        <button onClick={() => setOpenAdv((v) => !v)} className="text-[10px] text-white/50 hover:text-white">{openAdv ? '▾' : '▸'} Gelişmiş ({MODELS.find((m) => m[0] === model)?.[1].split(' · ').slice(1).join(' · ')})</button>
         {openAdv && (
           <div className="rounded-lg bg-white/[0.035] p-2.5 space-y-2">
             <Toggle label="İngilizceye çevirerek yaz" value={translate} onChange={setTranslate} />
@@ -183,16 +183,16 @@ export default function SubtitlesPanel({ ctx }) {
           return (
             <div key={s.id} className={`group rounded-md p-2 ${active ? 'bg-white/10' : 'bg-white/[0.03]'} ${hit ? 'ring-1 ring-brand-400/60' : ''}`}>
               <div className="flex items-center gap-1">
-                <button onClick={() => { ctx.seek(s.start); ctx.select(s.id); }} title="Oynatma kafasını buraya taşı" className="text-[10px] font-mono text-white/45 hover:text-white w-10 text-left">{fmtTime(s.start).slice(0, 5)}</button>
+                <button onClick={() => { ctx.seek(s.start); ctx.select(s.id); }} title="Oynatma kafasını buraya taşı" className="text-[10px] font-mono text-white/50 hover:text-white w-10 text-left">{fmtTime(s.start).slice(0, 5)}</button>
                 <TimeBox value={s.start} onChange={(v) => ctx.timeSubtitle(s.id, v, s.start + s.duration)} />
-                <span className="text-[10px] text-white/30">→</span>
+                <span className="text-[10px] text-white/50">→</span>
                 <TimeBox value={s.start + s.duration} onChange={(v) => ctx.timeSubtitle(s.id, s.start, v)} />
                 <div className="flex-1" />
-                <button onClick={() => ctx.splitSubtitle(s.id)} title="İkiye böl" className="text-white/35 hover:text-white opacity-0 group-hover:opacity-100"><Scissors className="w-3 h-3" /></button>
-                <button onClick={() => ctx.mergeSubtitle(s.id)} disabled={i === subs.length - 1} title="Sonrakiyle birleştir" className="text-white/35 hover:text-white opacity-0 group-hover:opacity-100 disabled:hidden"><Merge className="w-3 h-3" /></button>
-                <button onClick={() => ctx.removeItem(s.id)} title="Sil" className="text-white/35 hover:text-red-400 opacity-0 group-hover:opacity-100"><Trash2 className="w-3 h-3" /></button>
+                <button onClick={() => ctx.splitSubtitle(s.id)} title="İkiye böl" className="text-white/50 hover:text-white opacity-0 group-hover:opacity-100"><Scissors className="w-3 h-3" /></button>
+                <button onClick={() => ctx.mergeSubtitle(s.id)} disabled={i === subs.length - 1} title="Sonrakiyle birleştir" className="text-white/50 hover:text-white opacity-0 group-hover:opacity-100 disabled:hidden"><Merge className="w-3 h-3" /></button>
+                <button onClick={() => ctx.removeItem(s.id)} title="Sil" className="text-white/50 hover:text-red-400 opacity-0 group-hover:opacity-100"><Trash2 className="w-3 h-3" /></button>
               </div>
-              <textarea
+              <textarea aria-label="Altyazı metni"
                 value={s.text.content}
                 rows={Math.min(3, s.text.content.split('\n').length)}
                 onKeyDown={(e) => e.stopPropagation()}

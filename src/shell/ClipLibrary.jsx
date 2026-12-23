@@ -64,7 +64,7 @@ function Filter({ icon: Icon, value, onChange, options, placeholder }) {
   return (
     <label className={`flex items-center gap-1.5 h-8 pl-2.5 pr-1 rounded-lg text-[12px] ${value ? 'bg-lime-400/15 text-lime-200' : 'bg-white/5 text-white/70'}`}>
       <Icon className="w-3.5 h-3.5" />
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="bg-transparent outline-none pr-1 max-w-[150px] cursor-pointer">
+      <select aria-label={placeholder} value={value} onChange={(e) => onChange(e.target.value)} className="bg-transparent outline-none pr-1 max-w-[150px] cursor-pointer">
         <option value="" className="bg-gray-900">{placeholder}</option>
         {options.map((option) => {
           const [val, label] = Array.isArray(option) ? option : [option, option];
@@ -84,7 +84,7 @@ function Chip({ on, onClick, label, count }) {
       onClick={onClick}
       className={`flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[12px] ${on ? 'bg-lime-400/15 text-lime-200' : 'bg-white/5 text-white/70 hover:text-white'}`}
     >
-      {label} <span className="text-[11px] text-white/40">{count}</span>
+      {label} <span className="text-[11px] text-white/50">{count}</span>
     </button>
   );
 }
@@ -126,7 +126,7 @@ export function Thumb({ clip, className = 'absolute inset-0 w-full h-full object
   useEffect(() => setFailed(false), [clip.thumbnailUrl]);
   if (clip.missing) {
     return (
-      <div className={`${className} flex flex-col items-center justify-center gap-1 bg-[#161618] text-white/35`}>
+      <div className={`${className} flex flex-col items-center justify-center gap-1 bg-[#161618] text-white/50`}>
         <FileX2 className={small ? 'w-4 h-4' : 'w-6 h-6'} />
         {!small && <span className="text-[11px] font-semibold">Dosya bulunamadı</span>}
       </div>
@@ -140,6 +140,11 @@ export function Thumb({ clip, className = 'absolute inset-0 w-full h-full object
     );
   }
   return <img src={clip.thumbnailUrl} alt="" className={className} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
+
+// Kartın tamamını kaplayan düğme: klavyeyle odaklanır, tıklaması karta ulaşır. Üstündeki düğmeler ondan sonra gelir.
+function OpenButton({ label, selected }) {
+  return <button type="button" data-open aria-label={label} aria-pressed={selected} className="axt-cover absolute inset-0 rounded-xl" />;
 }
 
 function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
@@ -173,6 +178,7 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
         {hover && !selecting && !clip.missing && clip.kind !== 'screenshot' && clip.videoUrl && (
           <video ref={videoRef} src={clip.videoUrl} autoPlay muted playsInline loop className="absolute inset-0 w-full h-full object-cover" />
         )}
+        <OpenButton label={`${clip.title} · aç`} selected={selecting ? selected : undefined} />
         {clip.kind !== 'screenshot' && (
           <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/70 text-[11px] font-semibold text-white">
             {formatClock(clip.duration)}
@@ -196,6 +202,7 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
           className={`absolute top-2 left-2 transition ${selected || selecting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
         />
         <button
+          title={clip.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
           onClick={(e) => {
             e.stopPropagation();
             onFavorite(clip);
@@ -210,7 +217,7 @@ function ClipCard({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
           {icon && <span className="mr-1">{icon}</span>}
           {clip.title}
         </p>
-        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-white/45 truncate">
+        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-white/50 truncate">
           <span className="w-4 h-4 rounded bg-white/10 flex items-center justify-center text-[8px] font-bold text-white/70 shrink-0">
             {(clip.game || '?').slice(0, 2).toUpperCase()}
           </span>
@@ -236,9 +243,10 @@ function ClipRow({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
   return (
     <div
       onClick={(e) => (selecting || e.ctrlKey || e.shiftKey ? onSelect(e) : onOpen(clip))}
-      className={`group flex items-center gap-3 px-2 py-1.5 rounded-xl cursor-pointer ${selected ? 'bg-lime-400/10 ring-1 ring-lime-400/60' : 'hover:bg-white/5'}`}
+      className={`group relative flex items-center gap-3 px-2 py-1.5 rounded-xl cursor-pointer ${selected ? 'bg-lime-400/10 ring-1 ring-lime-400/60' : 'hover:bg-white/5'}`}
     >
-      <SelectBox selected={selected} onToggle={onSelect} className={selected || selecting ? '' : 'opacity-0 group-hover:opacity-100'} />
+      <OpenButton label={`${clip.title} · aç`} selected={selecting ? selected : undefined} />
+      <SelectBox selected={selected} onToggle={onSelect} className={`relative ${selected || selecting ? '' : 'opacity-0 group-hover:opacity-100'}`} />
       <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-white/5 shrink-0">
         <Thumb clip={clip} className="w-full h-full object-cover" small />
         {clip.kind !== 'screenshot' && (
@@ -251,25 +259,26 @@ function ClipRow({ clip, onOpen, onFavorite, selected, selecting, onSelect }) {
           <span className="truncate">{clip.title}</span>
           <SourceBadge clip={clip} className="shrink-0" />
         </p>
-        <p className="text-[11px] text-white/45 truncate">
+        <p className="text-[11px] text-white/50 truncate">
           {clip.game}
           {clip.map ? ` · ${clip.map}` : ''}
           {clip.people?.length ? ` · ${clip.people.join(', ')}` : ''}
         </p>
       </div>
-      <span className="w-28 text-[11px] text-white/45 truncate hidden md:block">{(clip.hashtags || []).map((t) => `#${t}`).join(' ')}</span>
+      <span className="w-28 text-[11px] text-white/50 truncate hidden md:block">{(clip.hashtags || []).map((t) => `#${t}`).join(' ')}</span>
       <span className="w-16 text-right text-[12px] text-white/60 tabular-nums">{formatBytes(clip.sizeBytes)}</span>
-      <span className="w-28 text-right text-[12px] text-white/45 truncate">{timeAgo(clip.createdAt)}</span>
+      <span className="w-28 text-right text-[12px] text-white/50 truncate">{timeAgo(clip.createdAt)}</span>
       <button
+        title={clip.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
         onClick={(e) => {
           e.stopPropagation();
           onFavorite(clip);
         }}
-        className={`p-1.5 rounded-lg ${clip.favorite ? '' : 'opacity-0 group-hover:opacity-100'}`}
+        className={`relative p-1.5 rounded-lg ${clip.favorite ? '' : 'opacity-0 group-hover:opacity-100'}`}
       >
         <Star className={`w-3.5 h-3.5 ${clip.favorite ? 'text-yellow-300 fill-yellow-300' : 'text-white/60'}`} />
       </button>
-      <button onClick={copy} title="Dosya yolunu kopyala" className="p-1.5 rounded-lg opacity-0 group-hover:opacity-100 text-white/60 hover:text-white">
+      <button onClick={copy} title="Dosya yolunu kopyala" className="relative p-1.5 rounded-lg opacity-0 group-hover:opacity-100 text-white/60 hover:text-white">
         {copied ? <Check className="w-3.5 h-3.5 text-lime-400" /> : <Copy className="w-3.5 h-3.5" />}
       </button>
     </div>
@@ -310,7 +319,7 @@ function TopToday({ clips, onOpen }) {
       <div className="flex items-center gap-2 mb-2">
         <Sparkles className="w-4 h-4 text-lime-400" />
         <h2 className="text-[13px] font-bold text-white">Günün en iyi {best.length} klibi</h2>
-        <span className="text-[11px] text-white/40">olaylar, ses ve hareket yoğunluğuna göre</span>
+        <span className="text-[11px] text-white/50">olaylar, ses ve hareket yoğunluğuna göre</span>
       </div>
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
         {best.map((clip, i) => (
@@ -523,7 +532,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
           >
             Sil
           </button>
-          <button onClick={() => setConfirm(false)} className="h-8 px-3 rounded-lg bg-white/10">Vazgeç</button>
+          <button autoFocus onClick={() => setConfirm(false)} className="h-8 px-3 rounded-lg bg-white/10">Vazgeç</button>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -532,18 +541,19 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
             {tabs.map((t) => (
               <button
                 key={t.id}
+                aria-pressed={activeTab === t.id}
                 onClick={() => onTab(t.id)}
                 className={`h-8 px-3 rounded-lg text-[13px] font-bold ${activeTab === t.id ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white'}`}
               >
                 {t.label}
-                {t.count !== undefined && <span className="ml-1.5 text-[11px] font-normal text-white/40">{t.count}</span>}
+                {t.count !== undefined && <span className="ml-1.5 text-[11px] font-normal text-white/50">{t.count}</span>}
               </button>
             ))}
           </div>
         ) : (
           <>
             <h1 className="text-lg font-bold text-white mr-2">{title}</h1>
-            <span className="text-[12px] text-white/40 mr-3">{shown.length}</span>
+            <span className="text-[12px] text-white/50 mr-3">{shown.length}</span>
           </>
         )}
         {!children && (
@@ -554,6 +564,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
             <Filter icon={Hash} value={tag} onChange={setTag} options={tags} placeholder="Etiket" />
             <Filter icon={FolderOpen} value={album} onChange={setAlbum} options={albums} placeholder="Albüm" />
             <button
+              aria-pressed={onlyFav}
               onClick={() => setOnlyFav((v) => !v)}
               className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] ${onlyFav ? 'bg-yellow-300/15 text-yellow-200' : 'bg-white/5 text-white/70'}`}
             >
@@ -564,10 +575,10 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
             {toolbar}
             <Filter icon={ArrowDownUp} value={sort} onChange={(v) => setSort(v || 'date')} options={SORTS} placeholder="Sırala" />
             <div className="flex items-center rounded-lg bg-white/5 p-0.5">
-              <button onClick={() => setView('grid')} title="Izgara" className={`p-1.5 rounded-md ${view === 'grid' ? 'bg-white/15 text-white' : 'text-white/50'}`}>
+              <button aria-pressed={view === 'grid'} onClick={() => setView('grid')} title="Izgara" className={`p-1.5 rounded-md ${view === 'grid' ? 'bg-white/15 text-white' : 'text-white/50'}`}>
                 <LayoutGrid className="w-4 h-4" />
               </button>
-              <button onClick={() => setView('list')} title="Liste" className={`p-1.5 rounded-md ${view === 'list' ? 'bg-white/15 text-white' : 'text-white/50'}`}>
+              <button aria-pressed={view === 'list'} onClick={() => setView('list')} title="Liste" className={`p-1.5 rounded-md ${view === 'list' ? 'bg-white/15 text-white' : 'text-white/50'}`}>
                 <List className="w-4 h-4" />
               </button>
             </div>
@@ -588,7 +599,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
       {notice}
       {!children && !selecting && <TopToday clips={clips} onOpen={onOpen} />}
       {children || (shown.length === 0 ? (
-        <div className="py-24 text-center text-white/40 text-sm">
+        <div className="py-24 text-center text-white/50 text-sm">
           {clips.length > 0 ? 'Aramaya ve süzgeçlere uyan kayıt yok.' : empty || 'Henüz klip yok. Oyundayken klip kısayoluna bas.'}
         </div>
       ) : (
@@ -606,7 +617,7 @@ export default function ClipLibrary({ clips, search, onOpen, onFavorite, title =
 export function DraftGrid({ drafts, onOpen, onDelete }) {
   const [confirm, setConfirm] = useState(null);
   if (!drafts.length) {
-    return <div className="py-24 text-center text-white/40 text-sm">Henüz taslak yok. Düzenleyicide yaptığın projeler burada otomatik saklanır.</div>;
+    return <div className="py-24 text-center text-white/50 text-sm">Henüz taslak yok. Düzenleyicide yaptığın projeler burada otomatik saklanır.</div>;
   }
   return (
     <div className="grid gap-x-4 gap-y-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
@@ -618,6 +629,7 @@ export function DraftGrid({ drafts, onOpen, onDelete }) {
             ) : (
               <div className="absolute inset-0 flex items-center justify-center text-white/25"><Clapperboard className="w-8 h-8" /></div>
             )}
+            <OpenButton label={`${draft.name || 'Adsız proje'} · aç`} />
             <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/70 text-[10px] font-bold text-white">TASLAK</span>
             {draft.duration > 0 && (
               <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/70 text-[11px] font-semibold text-white">{formatClock(draft.duration)}</span>
@@ -635,7 +647,7 @@ export function DraftGrid({ drafts, onOpen, onDelete }) {
           </div>
           <div className="pt-2 px-0.5">
             <p className="text-[13px] font-semibold text-white truncate">{draft.name || 'Adsız proje'}</p>
-            <p className="text-[11px] text-white/45">
+            <p className="text-[11px] text-white/50">
               {draft.items} öğe · {timeAgo(draft.updatedAt)}
             </p>
             {confirm === draft.id && (

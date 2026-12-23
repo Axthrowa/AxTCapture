@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { call, clipSource, desktop, eventLabel, fileUrl, formatBytes, formatClock, longDate } from '../lib/desktop';
 import { useHold } from '../lib/useHold';
+import { useFocusTrap } from '../components/ui';
+import { slideKey } from '../lib/keys';
 import ShareMenu from './ShareMenu';
 import { useTrackMixer } from './trackMixer';
 import { MarkerIcon, laneMarkers, markerStyle, releaseVideo } from './eventMarkers';
@@ -61,18 +63,19 @@ function AddInput({ placeholder, options, onAdd, onClose, prefix }) {
         </datalist>
       </div>
       <button onClick={submit} className="h-8 px-2.5 rounded-lg bg-lime-400 text-black text-[12px] font-bold">Ekle</button>
-      <button onClick={onClose} className="h-8 px-2 rounded-lg bg-white/10 text-white/70"><X className="w-3.5 h-3.5" /></button>
+      <button aria-label="Vazgeç" onClick={onClose} className="h-8 px-2 rounded-lg bg-white/10 text-white/70"><X className="w-3.5 h-3.5" /></button>
     </div>
   );
 }
 
 function Pill({ children, onRemove, muted, onClick, title }) {
+  const Tag = onClick ? 'button' : 'span';
   return (
-    <span
+    <Tag
       title={title}
       onClick={onClick}
       className={`group inline-flex items-center gap-1.5 h-7 pl-1.5 pr-2 rounded-full text-[12px] font-semibold ${
-        muted ? 'bg-white/5 text-white/45 hover:bg-white/10 hover:text-white cursor-pointer' : 'bg-white/10 text-white'
+        muted ? 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white cursor-pointer' : 'bg-white/10 text-white'
       }`}
     >
       {children}
@@ -82,12 +85,13 @@ function Pill({ children, onRemove, muted, onClick, title }) {
             e.stopPropagation();
             onRemove();
           }}
+          title="Kaldır"
           className="opacity-50 hover:opacity-100"
         >
           <X className="w-3 h-3" />
         </button>
       )}
-    </span>
+    </Tag>
   );
 }
 
@@ -119,6 +123,23 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
     };
   });
   const [start, end] = trim;
+  // Klavye: oklar yarım saniye, PageUp/PageDown beş saniye kaydırır.
+  const slider = (label, value, min, max, set) => ({
+    role: 'slider',
+    tabIndex: 0,
+    'aria-label': label,
+    'aria-valuemin': min,
+    'aria-valuemax': max,
+    'aria-valuenow': value,
+    'aria-valuetext': `${value.toFixed(1)} sn`,
+    onKeyDown: (e) => {
+      const next = slideKey(e.key, value, { min, max, step: 0.5, page: 5 });
+      if (next === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      set(next);
+    },
+  });
   const placed = laneMarkers(clip.markers || [], duration);
   const lanes = placed.reduce((n, p) => Math.max(n, p.lane + 1), 0);
   return (
@@ -170,6 +191,9 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
         {['start', 'end'].map((side) => (
           <div
             key={side}
+            {...(side === 'start'
+              ? slider('Kırpma başlangıcı', start, 0, Math.max(0, end - 0.5), (t) => { setTrim([t, end]); onSeek(t); })
+              : slider('Kırpma bitişi', end, Math.min(duration, start + 0.5), duration, (t) => setTrim([start, t])))}
             onPointerDown={(e) => {
               e.stopPropagation();
               drag.current = side;
@@ -194,7 +218,7 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
             <MarkerIcon marker={m} size={18} dim={time + 0.1 < m.seconds} />
           </button>
         ))}
-        <div className="absolute -top-3 -bottom-1 w-0.5 -ml-px bg-lime-400 pointer-events-none" style={{ left: pct(time) }}>
+        <div {...slider('Oynatma konumu', time, 0, duration, onSeek)} className="absolute -top-3 -bottom-1 w-0.5 -ml-px bg-lime-400 pointer-events-none" style={{ left: pct(time) }}>
           <span className="absolute -top-1 -left-[5px] w-3 h-3 rounded-sm bg-lime-400" />
         </div>
       </div>
@@ -204,6 +228,8 @@ function Timeline({ clip, duration, time, onSeek, trim, setTrim, reel }) {
 
 export default function ClipViewer({ clip, index, total, startAt = 0, onClose, onNavigate, onDelete, onChanged, onOpenEditor, onNotify }) {
   const videoRef = useRef(null);
+  const box = useRef(null);
+  useFocusTrap(box);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(clip.duration || 0);
@@ -285,7 +311,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
       else if (e.key === 'ArrowRight') onNavigate(1);
       else if (e.key === 'Escape') onClose();
       else if (e.key === 'Delete') setConfirmDelete(true);
-      else if (e.key === ' ' && videoRef.current) {
+      else if (e.key === ' ' && videoRef.current && !e.target?.closest?.('button')) {
         e.preventDefault();
         videoRef.current.paused ? videoRef.current.play() : videoRef.current.pause();
       } else return;
@@ -318,13 +344,13 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
   const sourceLabel = { 'takım': 'Takım arkadaşı', 'lobi': 'Lobi', 'rakip': 'Rakip', 'maç': 'Aynı maç', 'arkadaş': 'Arkadaş' };
 
   return (
-    <div className="fixed inset-0 z-[60] flex bg-black/85 backdrop-blur-sm" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={box} role="dialog" aria-modal="true" aria-label={clip.title} tabIndex={-1} className="fixed inset-0 z-[60] flex bg-black/85 backdrop-blur-sm outline-none" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       {/* Sol: oynatıcı ve zaman çizgisi */}
       <div className="flex-1 min-w-0 flex flex-col items-center justify-center px-14 py-6 relative" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-        <button disabled={index <= 0} onClick={() => onNavigate(-1)} className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full text-white/70 hover:text-white hover:bg-white/10 disabled:opacity-20">
+        <button aria-label="Önceki klip" disabled={index <= 0} onClick={() => onNavigate(-1)} className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full text-white/70 hover:text-white hover:bg-white/10 disabled:opacity-20">
           <ChevronLeft className="w-7 h-7" />
         </button>
-        <button disabled={index >= total - 1} onClick={() => onNavigate(1)} className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full text-white/70 hover:text-white hover:bg-white/10 disabled:opacity-20">
+        <button aria-label="Sonraki klip" disabled={index >= total - 1} onClick={() => onNavigate(1)} className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full text-white/70 hover:text-white hover:bg-white/10 disabled:opacity-20">
           <ChevronRight className="w-7 h-7" />
         </button>
 
@@ -334,7 +360,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
               <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center px-8">
                 <div className="text-[15px] font-bold text-white">Klip dosyası bulunamadı</div>
                 <p className="text-[12px] text-white/50 max-w-md break-all">{clip.path}</p>
-                <p className="text-[12px] text-white/40 max-w-md">Dosya silinmiş, taşınmış ya da bağlı olduğu disk takılı değil. Kütüphane kaydını kaldırabilirsin; diskte hiçbir şey silinmez.</p>
+                <p className="text-[12px] text-white/50 max-w-md">Dosya silinmiş, taşınmış ya da bağlı olduğu disk takılı değil. Kütüphane kaydını kaldırabilirsin; diskte hiçbir şey silinmez.</p>
                 <button onClick={() => onDelete(clip)} className="h-9 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-[12px] font-bold text-white">Kütüphaneden kaldır</button>
               </div>
             ) : isShot ? (
@@ -380,17 +406,17 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                     ))}
                   </div>
                   <div className="flex items-center gap-3 text-white">
-                    <button onClick={() => (playing ? videoRef.current.pause() : videoRef.current.play())}>
+                    <button aria-label={playing ? 'Duraklat' : 'Oynat'} onClick={() => (playing ? videoRef.current.pause() : videoRef.current.play())}>
                       {playing ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white" />}
                     </button>
                     <span className="text-[12px] font-semibold tabular-nums">{formatClock(time)} / {formatClock(duration)}</span>
-                    <button onClick={() => {
+                    <button aria-label={muted ? 'Sesi aç' : 'Sesi kapat'} onClick={() => {
                       videoRef.current.muted = !muted;
                       setMuted(!muted);
                     }}>
                       {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                     </button>
-                    <input type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={(e) => {
+                    <input aria-label="Ses düzeyi" type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={(e) => {
                       const v = Number(e.target.value);
                       videoRef.current.volume = v;
                       videoRef.current.muted = v === 0;
@@ -399,12 +425,12 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                     }} className="w-20 accent-lime-400" />
                     {mixer.tracks.length > 1 && (
                       <div className="relative">
-                        <button onClick={() => setTracksOpen((o) => !o)} title="Ses izleri" className={`text-[11px] font-bold px-2 h-6 rounded ${mixer.active ? 'bg-lime-400 text-black' : 'bg-white/15 text-white'}`}>
+                        <button aria-expanded={tracksOpen} onClick={() => setTracksOpen((o) => !o)} title="Ses izleri" className={`text-[11px] font-bold px-2 h-6 rounded ${mixer.active ? 'bg-lime-400 text-black' : 'bg-white/15 text-white'}`}>
                           İzler {mixer.active ? `${mixer.tracks.length - mixer.off.size}/${mixer.tracks.length}` : ''}
                         </button>
                         {tracksOpen && (
                           <div className="absolute bottom-8 left-0 z-20 w-44 rounded-lg bg-[#16161a] border border-white/10 p-2 space-y-1 shadow-xl">
-                            <div className="text-[10px] text-white/45 px-1 pb-1">Duymak istediğin sesler</div>
+                            <div className="text-[10px] text-white/50 px-1 pb-1">Duymak istediğin sesler</div>
                             {mixer.tracks.map((t) => (
                               <label key={t.index} className="flex items-center gap-2 px-1 py-1 rounded hover:bg-white/5 cursor-pointer text-[12px]">
                                 <input type="checkbox" className="accent-lime-400" checked={!mixer.off.has(t.index)} onChange={() => mixer.toggle(t.index)} />
@@ -417,7 +443,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                     )}
                     <div className="flex-1" />
                     <img src={logo} alt="AxT" draggable={false} className="w-5 h-5 rounded opacity-80" />
-                    <button onClick={() => videoRef.current?.requestFullscreen?.()}>
+                    <button aria-label="Tam ekran" onClick={() => videoRef.current?.requestFullscreen?.()}>
                       <Maximize className="w-4 h-4" />
                     </button>
                   </div>
@@ -452,7 +478,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                   <span className="flex items-center gap-2 text-[12px] text-white/80">
                     {clip.external ? 'Kütüphaneden kaldırılsın mı? (dosya silinmez)' : 'Silinsin mi?'}
                     <button onClick={() => onDelete(clip)} className="h-8 px-3 rounded-lg bg-red-500 text-white font-bold">Sil</button>
-                    <button onClick={() => setConfirmDelete(false)} className="h-8 px-3 rounded-lg bg-white/10 text-white">Vazgeç</button>
+                    <button autoFocus={true} onClick={() => setConfirmDelete(false)} className="h-8 px-3 rounded-lg bg-white/10 text-white">Vazgeç</button>
                   </span>
                 ) : (
                   <button onClick={() => setConfirmDelete(true)} className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-white/60 hover:text-red-300 hover:bg-red-500/10 text-[12px]">
@@ -474,12 +500,12 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
         <div className="flex items-center justify-between px-5 pt-4">
           <div className="flex gap-5 text-[13px] font-semibold">
             {[['details', 'Ayrıntılar'], ['notes', 'Notlar']].map(([id, label]) => (
-              <button key={id} onClick={() => setTab(id)} className={`pb-2 border-b-2 ${tab === id ? 'text-white border-white' : 'text-white/50 border-transparent hover:text-white'}`}>
+              <button aria-pressed={tab === id} key={id} onClick={() => setTab(id)} className={`pb-2 border-b-2 ${tab === id ? 'text-white border-white' : 'text-white/50 border-transparent hover:text-white'}`}>
                 {label}
               </button>
             ))}
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white">
+          <button aria-label="Kapat" onClick={onClose} className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -494,7 +520,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
             />
           ) : (
             <>
-              <textarea
+              <textarea aria-label="Klip başlığı"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 onBlur={() => title.trim() && title !== clip.title && update({ title })}
@@ -541,7 +567,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                   ))}
                 </div>
                 {suggested.length === 0 && tagged.length === 0 && (
-                  <p className="text-[11px] text-white/35">
+                  <p className="text-[11px] text-white/50">
                     Maçtaki oyuncular burada önerilir (CS2'de izlediğin takım arkadaşları, LoL oyuncu listesi, Steam'de birlikte oynadıkların).
                   </p>
                 )}
@@ -613,10 +639,10 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
               <Section title="DOSYA KONUMU">
                 <button onClick={() => desktop.reveal(clip.path)} className="flex items-center gap-2 text-[13px] font-semibold text-white hover:text-lime-300">
                   <Monitor className="w-4 h-4" /> Cihazda
-                  <span className="text-white/45 font-normal">· {formatBytes(clip.sizeBytes)}</span>
+                  <span className="text-white/50 font-normal">· {formatBytes(clip.sizeBytes)}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
-                <p className="text-[11px] text-white/35 break-all">{clip.path}</p>
+                <p className="text-[11px] text-white/50 break-all">{clip.path}</p>
               </Section>
 
               {(clip.markers || []).length > 0 && (
@@ -626,7 +652,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
                       <button key={i} onClick={() => seek(Math.max(0, m.seconds - 1.5))} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left">
                         <MarkerIcon marker={m} size={18} />
                         <span className="text-[12px] text-white/80 flex-1 truncate">{m.label}</span>
-                        <span className="text-[11px] text-white/40 tabular-nums">{formatClock(m.seconds)}</span>
+                        <span className="text-[11px] text-white/50 tabular-nums">{formatClock(m.seconds)}</span>
                       </button>
                     ))}
                   </div>
@@ -636,7 +662,7 @@ export default function ClipViewer({ clip, index, total, startAt = 0, onClose, o
           )}
         </div>
         {clip.people?.length > 0 && (
-          <div className="px-5 py-3 border-t border-white/5 text-[11px] text-white/40 flex items-center gap-1.5">
+          <div className="px-5 py-3 border-t border-white/5 text-[11px] text-white/50 flex items-center gap-1.5">
             <Check className="w-3.5 h-3.5 text-lime-400" />
             {clip.people.length} kişi etiketli
           </div>

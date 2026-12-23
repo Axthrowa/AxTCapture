@@ -44,7 +44,7 @@ export default function QualityPanel({ opt, setOpt, formData, setVideo, applyPre
           </Row>
           <Row title="En yüksek bit hızı" text="NVIDIA kodlayıcıda kayıt sabit kalitede yapılır; bu değer yalnızca üst sınırdır. Sakin sahneler çok daha az yer kaplar, hızlı sahnelerde bu sınıra kadar çıkar.">
             <div className="flex items-center gap-3">
-              <input type="range" min="3" max="100" value={mbps} onChange={(e) => setVideo({ bitrate: `${e.target.value}M` })} className="w-48 accent-brand-500" />
+              <input aria-label="Bit hızı (Mbps)" type="range" min="3" max="100" value={mbps} onChange={(e) => setVideo({ bitrate: `${e.target.value}M` })} className="w-48 accent-brand-500" />
               <span className="w-16 text-right font-mono text-xs text-brand-300">{mbps} Mbps</span>
             </div>
           </Row>

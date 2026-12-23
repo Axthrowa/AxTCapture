@@ -245,7 +245,7 @@ export default function SettingsView({ config, onSaveConfig, onFreeUp }) {
           <span className="text-lg font-bold">Ayarlar</span>
         </div>
         <div className="relative mb-3">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-gray-500" />
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-gray-400" />
           <input
             type="search"
             value={query}
@@ -268,7 +268,7 @@ export default function SettingsView({ config, onSaveConfig, onFreeUp }) {
         </div>
         {NAV.map(([group, items]) => (
           <div key={group} className="mb-4">
-            {group && <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">{group}</div>}
+            {group && <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-400">{group}</div>}
             {items.filter(([id]) => advanced || id === section || !ADVANCED_SECTIONS.includes(id)).map(([id, label]) => (
               <button
                 key={id}

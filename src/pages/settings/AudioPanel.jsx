@@ -20,7 +20,7 @@ export default function AudioPanel({ opt, setOpt }) {
       <Row title="Bas-konuş" text="Mikrofon yalnızca bu tuş basılıyken kayda girer.">
         <div className="flex items-center gap-2">
           <Toggle checked={opt.pushToTalk} onChange={(pushToTalk) => setOpt({ pushToTalk })} />
-          <input value={opt.pttHotkey || 'V'} onChange={(e) => setOpt({ pttHotkey: e.target.value.toUpperCase().slice(0, 6) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+          <input aria-label="Bas-konuş tuşu" value={opt.pttHotkey || 'V'} onChange={(e) => setOpt({ pttHotkey: e.target.value.toUpperCase().slice(0, 6) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
         </div>
       </Row>
       <Row title="Tek kanal (mono) mikrofon" text="Mikrofon sesi tek kulaktan geliyorsa (XLR / ses kartı tek kanal) iki kulağa da verir."><Toggle checked={opt.monoMic} onChange={(monoMic) => setOpt({ monoMic })} /></Row>

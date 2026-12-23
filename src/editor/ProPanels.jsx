@@ -30,7 +30,7 @@ export function RampSection({ item, commit }) {
       </div>
       {ramp && (
         <div className="space-y-2 pt-1">
-          <div className="text-[10px] text-white/45">Kaynak aralığı korunur; süre eğriye göre değişir. Noktaların hızını ayarla:</div>
+          <div className="text-[10px] text-white/50">Kaynak aralığı korunur; süre eğriye göre değişir. Noktaların hızını ayarla:</div>
           {ramp.map((r, i) => (
             <Slider key={i} label={`${r.t.toFixed(2)} sn`} value={r.v} min={0.1} max={8} step={0.05} onChange={(v) => setPoint(i, v)} suffix="x" />
           ))}
@@ -161,7 +161,7 @@ export function AudioExtras({ item, commit, ctx }) {
         <Slider label="Perde (yarım ton)" value={fx.pitch || 0} min={-12} max={12} step={1} def={0} onChange={(v) => setFx({ pitch: v }, 'p')} />
         <Slider label="Denge (sol ↔ sağ)" value={fx.pan || 0} min={-1} max={1} step={0.05} def={0} onChange={(v) => setFx({ pan: v }, 'pan')} />
         <Toggle label="Mono" value={!!fx.mono} onChange={(v) => setFx({ mono: v })} />
-        <div className="text-[10px] text-white/40">EQ, telsiz, yankı, denge ve mono önizlemede duyulur; gürültü azaltma, dengeleme, perde ve robot/kalın/ince ses dışa aktarmada uygulanır.</div>
+        <div className="text-[10px] text-white/50">EQ, telsiz, yankı, denge ve mono önizlemede duyulur; gürültü azaltma, dengeleme, perde ve robot/kalın/ince ses dışa aktarmada uygulanır.</div>
       </Section>
       <Section title="Müzik">
         <Slider label="Konuşmada kıs (ducking)" value={Math.round((item.duck || 0) * 100)} min={0} max={100} step={1} def={0} suffix="%"
@@ -174,7 +174,7 @@ export function AudioExtras({ item, commit, ctx }) {
             <Scissors className="w-3.5 h-3.5" /> Vuruşlara göre kes
           </button>
         </div>
-        {item.bpm > 0 && <div className="text-[10px] text-white/45">{item.bpm} BPM · {item.beats.length} vuruş</div>}
+        {item.bpm > 0 && <div className="text-[10px] text-white/50">{item.bpm} BPM · {item.beats.length} vuruş</div>}
         <button onClick={() => ctx.fitAudioToVideo(item.id)} disabled={item.type !== 'audio'} className={`${btn} w-full`} title="Kısaysa döngüye alır, uzunsa kırpar; sonda yavaşça kapatır">
           Videonun uzunluğuna sığdır
         </button>

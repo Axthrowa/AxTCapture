@@ -337,7 +337,7 @@ export default function TelestratorCanvas({ videoRef, isPaused }) {
           </button>
           <button
             onClick={() => setVisible(!visible)}
-            className={`p-1.5 rounded-lg transition-colors ${visible ? 'text-brand-400' : 'text-gray-500'}`}
+            className={`p-1.5 rounded-lg transition-colors ${visible ? 'text-brand-400' : 'text-gray-400'}`}
             title={visible ? 'Çizimleri Gizle' : 'Çizimleri Göster'}
           >
             {visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}

@@ -19,7 +19,7 @@ function JobRow({ job }) {
   const active = running(job);
   return (
     <li className="flex items-center gap-3 border-b border-white/10 py-3 last:border-0">
-      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-brand-400' : 'text-white/40'}`} />
+      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-brand-400' : 'text-white/50'}`} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-3 text-[12px]">
           <span className="truncate font-semibold" title={job.title}>{job.title}</span>

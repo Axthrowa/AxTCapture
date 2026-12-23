@@ -93,7 +93,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
     <div className="flex gap-5 py-4">
       <div className="w-56 shrink-0 space-y-2">
         <label className="flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5">
-          <Search className="w-3.5 h-3.5 text-gray-500" />
+          <Search className="w-3.5 h-3.5 text-gray-400" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Oyun ara" className="bg-transparent outline-none text-xs text-white w-full" />
         </label>
         <div className="max-h-[420px] overflow-y-auto space-y-0.5 pr-1">
@@ -113,7 +113,7 @@ export function GameProfilesPanel({ opt, setOpt }) {
         </div>
         <div className="flex gap-1.5">
           <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Başka oyun adı" className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white" />
-          <button
+          <button aria-label="Oyunu ekle"
             onClick={() => {
               const name = custom.trim();
               if (!name) return;
@@ -203,9 +203,9 @@ export function GameProfilesPanel({ opt, setOpt }) {
           </Row>
           <Row title="Olay öncesi / sonrası" text="Otomatik kliplerde olaydan önce ve sonra kaç saniye alınsın (0 = varsayılan).">
             <div className="flex items-center gap-2 text-xs text-gray-400">
-              <input type="number" min="0" max="120" value={profile.preRollSeconds || 0} onChange={(e) => save({ preRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+              <input aria-label="Olaydan önce (saniye)" type="number" min="0" max="120" value={profile.preRollSeconds || 0} onChange={(e) => save({ preRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               sn önce
-              <input type="number" min="0" max="30" value={profile.postRollSeconds || 0} onChange={(e) => save({ postRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+              <input aria-label="Olaydan sonra (saniye)" type="number" min="0" max="30" value={profile.postRollSeconds || 0} onChange={(e) => save({ postRollSeconds: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
               sn sonra
             </div>
           </Row>
@@ -251,7 +251,7 @@ export function AudioMixPanel({ opt, setOpt }) {
             <Row key={app.exe} title={app.exe} text="Uygulama kayıt başladığında açık olmalı.">
               <div className="flex items-center gap-2">
                 <Slider value={app.volume ?? 100} onChange={(v) => setOpt({ audioApps: list.map((a, i) => (i === index ? { ...a, volume: v } : a)) })} />
-                <button onClick={() => setOpt({ audioApps: list.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800">
+                <button aria-label="Uygulamayı kaldır" onClick={() => setOpt({ audioApps: list.filter((_, i) => i !== index) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -264,7 +264,7 @@ export function AudioMixPanel({ opt, setOpt }) {
                 onChange={setPick}
                 options={[['', 'Uygulama seç'], ...apps.filter((a) => !list.some((l) => l.exe === a.exe)).map((a) => [a.exe, a.exe])]}
               />
-              <Button onClick={refresh}><RefreshCw className="w-3.5 h-3.5" /></Button>
+              <Button title="Listeyi yenile" onClick={refresh}><RefreshCw className="w-3.5 h-3.5" /></Button>
               <Button
                 tone="primary"
                 onClick={() => {
@@ -332,7 +332,7 @@ export function WebcamPanel({ opt, setOpt }) {
           <Row title="Cihaz">
             <div className="flex items-center gap-2">
               <Choice value={opt.webcamDevice || ''} onChange={(webcamDevice) => setOpt({ webcamDevice })} options={[['', 'Kamera seç'], ...devices.map((d) => [d, d])]} />
-              <Button onClick={refresh}><RefreshCw className="w-3.5 h-3.5" /></Button>
+              <Button title="Listeyi yenile" onClick={refresh}><RefreshCw className="w-3.5 h-3.5" /></Button>
               <Button onClick={takePreview}><Camera className="w-3.5 h-3.5" /> {busy ? 'Alınıyor…' : 'Önizle'}</Button>
             </div>
           </Row>
@@ -390,7 +390,7 @@ export function FfmpegRow({ opt, setOpt }) {
     <Row title="FFmpeg klasörü" text="Boş bırakılırsa uygulamayla gelen FFmpeg kullanılır. Kendi derlemeni (ör. x264 içeren GPL sürümü) kullanmak için ffmpeg.exe ve ffprobe.exe'nin bulunduğu klasörü seç.">
       <div className="flex items-center gap-2">
         <input value={opt.ffmpegDir || ''} onChange={(e) => setOpt({ ffmpegDir: e.target.value })} placeholder="Paketli FFmpeg" className="w-56 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
-        <Button onClick={async () => { const f = await pick(); if (f) setOpt({ ffmpegDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
+        <Button title="Klasör seç" onClick={async () => { const f = await pick(); if (f) setOpt({ ffmpegDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
       </div>
     </Row>
   );
@@ -404,13 +404,13 @@ export function StoragePanel({ opt, setOpt }) {
       <Row title="Yedek klasör (disk dolarsa)" text={`Kayıt diskinde ${opt.minFreeGb ?? 5} GB'tan az yer kalırsa klipler buraya yazılır.`}>
         <div className="flex items-center gap-2">
           <input value={opt.fallbackDir || ''} onChange={(e) => setOpt({ fallbackDir: e.target.value })} placeholder="Ör. D:\\Klipler" className="w-56 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
-          <Button onClick={async () => { const f = await pick(); if (f) setOpt({ fallbackDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
-          <input type="number" min="1" max="500" value={opt.minFreeGb ?? 5} onChange={(e) => setOpt({ minFreeGb: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+          <Button title="Klasör seç" onClick={async () => { const f = await pick(); if (f) setOpt({ fallbackDir: f }); }}><FolderOpen className="w-3.5 h-3.5" /></Button>
+          <input aria-label="Boş alan sınırı (GB)" type="number" min="1" max="500" value={opt.minFreeGb ?? 5} onChange={(e) => setOpt({ minFreeGb: Number(e.target.value) })} className="w-16 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
           <span className="text-xs text-gray-400">GB</span>
         </div>
       </Row>
       <Row title="Eski klipleri sıkıştır" text="Bu süreden eski klipler gece (02:00-07:00) ve oyun kapalıyken AV1 ya da HEVC ile yeniden kodlanır; genelde yarı yarıya yer kazandırır. Yeni dosya doğrulanmadan eskisi değiştirilmez. Harici klasörlerdeki videolara dokunulmaz.">
-        <select
+        <select aria-label="Eski klipleri sıkıştır"
           value={String(opt.compressAfterDays ?? 0)}
           onChange={(e) => setOpt({ compressAfterDays: Number(e.target.value) })}
           className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
@@ -427,7 +427,7 @@ export function StoragePanel({ opt, setOpt }) {
           {linked.map((dir) => (
             <div key={dir} className="flex items-center gap-2">
               <span className="max-w-[260px] truncate rounded-lg bg-gray-900 px-2 py-1.5 text-xs text-gray-300" title={dir}>{dir}</span>
-              <button onClick={() => setOpt({ linkedDirs: linked.filter((d) => d !== dir) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800"><X className="w-3.5 h-3.5" /></button>
+              <button aria-label="Klasörü kaldır" onClick={() => setOpt({ linkedDirs: linked.filter((d) => d !== dir) })} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800"><X className="w-3.5 h-3.5" /></button>
             </div>
           ))}
           <div className="flex items-center gap-2">

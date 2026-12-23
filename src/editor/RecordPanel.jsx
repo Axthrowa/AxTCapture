@@ -204,7 +204,7 @@ export default function RecordPanel({ ctx }) {
         </div>
       )}
       <div className="flex flex-col items-center gap-1.5">
-        <button onClick={rec ? stop : start} disabled={count > 0} className="w-14 h-14 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center disabled:opacity-60">
+        <button aria-label={rec ? 'Kaydı durdur' : 'Kaydı başlat'} onClick={rec ? stop : start} disabled={count > 0} className="w-14 h-14 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center disabled:opacity-60">
           {rec ? <Square className="w-5 h-5 fill-red-500 text-red-500" /> : <span className="w-5 h-5 rounded-full bg-red-500" />}
         </button>
         <div className="text-[12px] text-white/50">{rec ? 'Kaydı durdur' : count > 0 ? 'Hazırlan…' : 'Kaydı başlat'}</div>
@@ -226,7 +226,7 @@ export default function RecordPanel({ ctx }) {
           <div className="flex items-start gap-1.5 text-[10px] text-amber-200/80"><Headphones className="w-3.5 h-3.5 shrink-0 mt-px" /> Kulaklık tak: hoparlörden çalan video sesi mikrofona girer.</div>
         )}
       </div>
-      <div className="text-[10px] text-white/35 text-center">
+      <div className="text-[10px] text-white/50 text-center">
         {mode === 'mic' ? 'Kayıt oynatma kafasının olduğu yerden başlar ve "Seslendirme" izine eklenir. Aynı yerden tekrar kaydedersen yeni çekim olur; öncekiler sessize alınır.'
           : mode === 'camera' ? 'Kamera kaydı en üst ize, sağ alt köşeye resim içinde resim olarak eklenir.' : 'Ekran kaydı oynatma kafasına, en üst ize eklenir.'}
       </div>
@@ -237,12 +237,12 @@ export default function RecordPanel({ ctx }) {
           <div className="text-[11px] font-bold text-white/70">Çekimler</div>
           {takes.map(([g, list]) => (
             <div key={g} className="rounded-lg bg-white/[0.04] p-2 space-y-1">
-              <div className="text-[10px] text-white/45">{fmt(list[0].start)} konumundan · {list.length} çekim</div>
+              <div className="text-[10px] text-white/50">{fmt(list[0].start)} konumundan · {list.length} çekim</div>
               {list.map((it) => (
                 <div key={it.id} className="flex items-center gap-2 h-7">
                   <button onClick={() => ctx.pickTake(it.id)} title="Bu çekimi kullan" className={`w-5 h-5 rounded-full flex items-center justify-center ${it.muted ? 'ring-1 ring-white/30' : 'bg-brand-400 text-black'}`}>{!it.muted && <Check className="w-3 h-3" />}</button>
                   <button onClick={() => ctx.select(it.id)} className="flex-1 text-left text-[12px] truncate">Çekim {it.take || 1} · {fmt(it.duration)}</button>
-                  <button onClick={() => ctx.removeItem?.(it.id)} title="Çekimi sil" className="text-white/40 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+                  <button onClick={() => ctx.removeItem?.(it.id)} title="Çekimi sil" className="text-white/50 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
               ))}
             </div>

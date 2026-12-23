@@ -117,11 +117,11 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
           <>
             <div className="space-y-1">
               <div className="text-[11px] text-white/60">Başlık</div>
-              <input value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.stopPropagation()} className="w-full h-9 rounded-md bg-black/40 border border-white/10 px-3 text-[13px] outline-none" />
+              <input aria-label="Başlık" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.stopPropagation()} className="w-full h-9 rounded-md bg-black/40 border border-white/10 px-3 text-[13px] outline-none" />
             </div>
             <div className="space-y-1">
               <div className="text-[11px] text-white/60">Hazır ayar</div>
-              <select
+              <select aria-label="Çıktı ayarı"
                 value={preset}
                 onChange={(e) => {
                   const pr = PRESETS.find((x) => x.id === e.target.value);
@@ -146,8 +146,8 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               {(format === 'mp4' || format === 'webm') && (
                 <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
                   Hedef boyut
-                  <input value={targetMb} onChange={(e) => setTargetMb(num(e.target.value, 0, 4000))} onKeyDown={(e) => e.stopPropagation()} className="w-16 h-7 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
-                  MB <span className="text-white/35">(0 = sınırsız)</span>
+                  <input aria-label="Hedef boyut (MB)" value={targetMb} onChange={(e) => setTargetMb(num(e.target.value, 0, 4000))} onKeyDown={(e) => e.stopPropagation()} className="w-16 h-7 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  MB <span className="text-white/50">(0 = sınırsız)</span>
                 </div>
               )}
               {format === 'mp4' && targetMb === 0 && audioTrackCount > 0 && (
@@ -160,7 +160,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
                 <div className="pt-1 space-y-1">
                   <div className="text-[11px] text-white/60">Altyazılar ({subs.length})</div>
                   <Segmented value={subMode} onChange={setSubMode} options={[['burn', 'Videoya göm'], ['soft', 'Ayrı iz'], ['both', 'İkisi']]} />
-                  {subMode !== 'burn' && <div className="text-[10px] text-white/40">Ayrı iz: oynatıcıda açılıp kapatılabilen altyazı ({separateTracks && targetMb === 0 ? 'MKV' : 'MP4'} içinde).</div>}
+                  {subMode !== 'burn' && <div className="text-[10px] text-white/50">Ayrı iz: oynatıcıda açılıp kapatılabilen altyazı ({separateTracks && targetMb === 0 ? 'MKV' : 'MP4'} içinde).</div>}
                 </div>
               )}
               {format === 'gif' && (
@@ -172,9 +172,9 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               <Segmented value={res} onChange={setRes} options={[...RESOLUTIONS.map((r) => [r.short, r.label]), ['custom', 'Özel']]} />
               {res === 'custom' && (
                 <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
-                  <input value={custom.w} onChange={(e) => setCustom({ ...custom, w: e.target.value })} onBlur={() => setCustom({ ...custom, w: num(custom.w, 16, 7680) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  <input aria-label="Genişlik" value={custom.w} onChange={(e) => setCustom({ ...custom, w: e.target.value })} onBlur={() => setCustom({ ...custom, w: num(custom.w, 16, 7680) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
                   ×
-                  <input value={custom.h} onChange={(e) => setCustom({ ...custom, h: e.target.value })} onBlur={() => setCustom({ ...custom, h: num(custom.h, 16, 7680) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  <input aria-label="Yükseklik" value={custom.h} onChange={(e) => setCustom({ ...custom, h: e.target.value })} onBlur={() => setCustom({ ...custom, h: num(custom.h, 16, 7680) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
                   <span>piksel</span>
                 </div>
               )}
@@ -188,9 +188,9 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               <Segmented value={rangeMode} onChange={setRangeMode} options={[['all', 'Tüm proje'], ...(selectionRange ? [['selection', selectionLabel]] : []), ['custom', 'Özel']]} />
               {rangeMode === 'custom' && (
                 <div className="flex items-center gap-2 pt-1 text-[11px] text-white/60">
-                  <input value={customRange.start} onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })} onBlur={() => setCustomRange({ ...customRange, start: num(customRange.start, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  <input aria-label="Başlangıç (saniye)" value={customRange.start} onChange={(e) => setCustomRange({ ...customRange, start: e.target.value })} onBlur={() => setCustomRange({ ...customRange, start: num(customRange.start, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
                   –
-                  <input value={customRange.end} onChange={(e) => setCustomRange({ ...customRange, end: e.target.value })} onBlur={() => setCustomRange({ ...customRange, end: num(customRange.end, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
+                  <input aria-label="Bitiş (saniye)" value={customRange.end} onChange={(e) => setCustomRange({ ...customRange, end: e.target.value })} onBlur={() => setCustomRange({ ...customRange, end: num(customRange.end, 0, total) })} onKeyDown={(e) => e.stopPropagation()} className="w-20 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] outline-none" />
                   <span>saniye</span>
                 </div>
               )}
@@ -199,7 +199,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
               <div className="text-[11px] text-white/60">Kalite</div>
               <Segmented value={quality} onChange={setQuality} options={[['medium', 'Orta'], ['high', 'Yüksek'], ['max', 'En yüksek']]} />
             </div>
-            <div className="text-[11px] text-white/45">
+            <div className="text-[11px] text-white/50">
               {size.w}×{size.h} · {fmtTime(dur)} · {format === 'mp4' && separateTracks && targetMb === 0 && audioTrackCount > 0 ? 'H.264 + çok izli AAC (MKV)' : format === 'mp4' ? 'H.264 + AAC (MP4)' : format === 'webm' ? 'VP9 + Opus (WebM)' : format === 'gif' ? `GIF ${gifWidth}px · 15 FPS` : format.toUpperCase()}
               {targetMb > 0 && (format === 'mp4' || format === 'webm') ? ` · en fazla ${targetMb} MB` : ''}
             </div>
@@ -213,7 +213,7 @@ export default function RenderDialog({ project, onClose, onDone, defaultGame, se
             <div className="h-2 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full bg-brand-400 transition-[width]" style={{ width: `${Math.round(pct * 100)}%` }} />
             </div>
-            <div className="flex justify-between text-[11px] text-white/45 font-mono">
+            <div className="flex justify-between text-[11px] text-white/50 font-mono">
               <span>{state.frame != null ? `${state.frame} / ${state.frames} kare` : ''}</span>
               <span>{state.eta != null ? `~${Math.ceil(state.eta)} sn kaldı` : `${Math.round(pct * 100)}%`}</span>
             </div>

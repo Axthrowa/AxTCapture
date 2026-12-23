@@ -148,16 +148,16 @@ export default function MontageWizard({ clips, preselected = [], onClose, onBuil
         <div className="grid grid-cols-2 gap-4 text-[11px] text-white/60">
           <div className="space-y-1">
             <div>Klip başına süre: {length} sn</div>
-            <input type="range" min="2" max="10" step="0.5" value={length} onChange={(e) => setLength(Number(e.target.value))} className="w-full accent-lime-400" />
+            <input aria-label="Klip başına süre (saniye)" type="range" min="2" max="10" step="0.5" value={length} onChange={(e) => setLength(Number(e.target.value))} className="w-full accent-lime-400" />
           </div>
           <div className="space-y-1">
             <div>Geçiş</div>
             <div className="flex gap-2">
-              <select value={transition} onChange={(e) => setTransition(e.target.value)} className="flex-1 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none">
+              <select aria-label="Geçiş" value={transition} onChange={(e) => setTransition(e.target.value)} className="flex-1 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none">
                 <option value="">Yok (kesme)</option>
                 {TRANSITIONS.map((tr) => <option key={tr.id} value={tr.id}>{tr.name}</option>)}
               </select>
-              <input type="number" min="0.1" max="2" step="0.1" value={transDur} onChange={(e) => setTransDur(Number(e.target.value))} className="w-16 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none" />
+              <input aria-label="Geçiş süresi (saniye)" type="number" min="0.1" max="2" step="0.1" value={transDur} onChange={(e) => setTransDur(Number(e.target.value))} className="w-16 h-8 rounded-md bg-black/40 border border-white/10 px-2 text-[12px] text-white outline-none" />
             </div>
           </div>
           <div className="space-y-1">

@@ -28,7 +28,7 @@ export default function AppearancePanel() {
         </div>
         <span className="font-mono text-lg font-bold text-brand-300">%{Math.round(scale * 100)}</span>
       </div>
-      <input
+      <input aria-label="Arayüz boyutu"
         type="range"
         min="80"
         max="175"

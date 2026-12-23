@@ -40,3 +40,6 @@ scripts/probe.log
 
 # Yerel betik günlükleri
 scripts/*.log
+
+# Yerel sürüm çıktıları
+cikti/

@@ -11,7 +11,7 @@ export default function StoragePage({ opt, setOpt, onFreeUp }) {
       <FolderRow opt={opt} setOpt={setOpt} />
       <StorageLimitRow opt={opt} setOpt={setOpt} />
       <Row title="Şu kadar gün sonra sil" text="Bundan eski klipler, depolama sınırı dolmasa da silinir (favoriler ve albümdekiler korunur). Depolama sınırı “Yok” ise hiçbir klip kendiliğinden silinmez.">
-        <input type="number" min="1" value={opt.storageDays} onChange={(e) => setOpt({ storageDays: Number(e.target.value) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
+        <input aria-label="Gün sınırı" type="number" min="1" value={opt.storageDays} onChange={(e) => setOpt({ storageDays: Number(e.target.value) })} className="w-20 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-xs text-white" />
       </Row>
       <Row title="Yalnızca uzun kayıtları sil" text="Boyut ve gün sınırı yalnızca uzun kayıtlara uygulanır; klipler kalır.">
         <Toggle checked={opt.onlySessions} onChange={(onlySessions) => setOpt({ onlySessions })} />

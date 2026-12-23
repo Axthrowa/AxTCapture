@@ -75,7 +75,7 @@ function OverlayPreview({ opt, setOpt }) {
 
       {/* Ekran Görünümü ve Sürükle-Bırak */}
       <div ref={frame} className="relative aspect-video overflow-hidden rounded-xl border border-gray-700 bg-[radial-gradient(circle_at_30%_20%,#26262b,#0b0b0d_70%)] shadow-inner">
-        <div className="pointer-events-none absolute left-4 top-4 text-[11px] font-semibold uppercase tracking-wider text-gray-500">Oyun / Video Ekranı</div>
+        <div className="pointer-events-none absolute left-4 top-4 text-[11px] font-semibold uppercase tracking-wider text-gray-400">Oyun / Video Ekranı</div>
         {pieces.map((piece) => (
           <div
             key={piece.id}
@@ -114,7 +114,7 @@ function OverlayPreview({ opt, setOpt }) {
                       <span>{label}</span>
                       <span>%{opt[key] ?? base}</span>
                     </div>
-                    <input
+                    <input aria-label={label}
                       type="range"
                       min="0"
                       max="95"
@@ -183,8 +183,8 @@ export default function OverlaysPanel({ opt, setOpt }) {
         <div className="flex flex-col gap-2 items-end">
           <Toggle checked={opt.overlayKeyboard !== false} onChange={(overlayKeyboard) => setOpt({ overlayKeyboard })} />
           <div className="flex items-center gap-2 text-[10px] text-gray-400">
-            X: <input type="range" min="0" max="100" value={opt.overlayKeyX ?? 4} onChange={(e) => setOpt({ overlayKeyX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
-            Y: <input type="range" min="0" max="100" value={opt.overlayKeyY ?? 70} onChange={(e) => setOpt({ overlayKeyY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+            X: <input aria-label="Klavye, yatay konum" type="range" min="0" max="100" value={opt.overlayKeyX ?? 4} onChange={(e) => setOpt({ overlayKeyX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+            Y: <input aria-label="Klavye, dikey konum" type="range" min="0" max="100" value={opt.overlayKeyY ?? 70} onChange={(e) => setOpt({ overlayKeyY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
           </div>
         </div>
       </Row>
@@ -192,8 +192,8 @@ export default function OverlaysPanel({ opt, setOpt }) {
         <div className="flex flex-col gap-2 items-end">
           <Toggle checked={opt.overlayMouse !== false} onChange={(overlayMouse) => setOpt({ overlayMouse })} />
           <div className="flex items-center gap-2 text-[10px] text-gray-400">
-            X: <input type="range" min="0" max="100" value={opt.overlayMouseX ?? 26} onChange={(e) => setOpt({ overlayMouseX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
-            Y: <input type="range" min="0" max="100" value={opt.overlayMouseY ?? 66} onChange={(e) => setOpt({ overlayMouseY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+            X: <input aria-label="Fare, yatay konum" type="range" min="0" max="100" value={opt.overlayMouseX ?? 26} onChange={(e) => setOpt({ overlayMouseX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+            Y: <input aria-label="Fare, dikey konum" type="range" min="0" max="100" value={opt.overlayMouseY ?? 66} onChange={(e) => setOpt({ overlayMouseY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
           </div>
         </div>
       </Row>
@@ -201,8 +201,8 @@ export default function OverlaysPanel({ opt, setOpt }) {
         <div className="flex flex-col gap-2 items-end">
           <Toggle checked={opt.overlayPad !== false} onChange={(overlayPad) => setOpt({ overlayPad })} />
           <div className="flex items-center gap-2 text-[10px] text-gray-400">
-            X: <input type="range" min="0" max="100" value={opt.overlayPadX ?? 74} onChange={(e) => setOpt({ overlayPadX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
-            Y: <input type="range" min="0" max="100" value={opt.overlayPadY ?? 64} onChange={(e) => setOpt({ overlayPadY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+            X: <input aria-label="Oyun kolu, yatay konum" type="range" min="0" max="100" value={opt.overlayPadX ?? 74} onChange={(e) => setOpt({ overlayPadX: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
+            Y: <input aria-label="Oyun kolu, dikey konum" type="range" min="0" max="100" value={opt.overlayPadY ?? 64} onChange={(e) => setOpt({ overlayPadY: Number(e.target.value) })} className="w-16 accent-brand-500 h-1 bg-gray-800" />
           </div>
         </div>
       </Row>

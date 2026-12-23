@@ -90,7 +90,7 @@ export default function VfxPanel({ ctx, AnimTile }) {
         </div>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        <div className="text-[10px] text-white/40">
+        <div className="text-[10px] text-white/50">
           {toItem ? `Tıkla: "${sel.name}" öğesine uygular` : 'Tıkla: oynatma kafasına VFX katmanı ekler · Sürükle: bir öğenin üzerine bırak'} · Üzerine gel: önizle
         </div>
 
@@ -107,7 +107,7 @@ export default function VfxPanel({ ctx, AnimTile }) {
               </div>
             )}
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-white/40 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-white/50 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Efekt ara"
                 className="w-full h-8 rounded-md bg-black/40 border border-white/10 pl-8 pr-2 text-[12px] text-white outline-none focus:border-white/30" />
             </div>
@@ -129,7 +129,7 @@ export default function VfxPanel({ ctx, AnimTile }) {
                   <button onClick={() => apply({ preset: pr })} draggable onDragStart={drag({ kind: 'preset', preset: pr })}
                     className="w-full h-16 rounded-md bg-gradient-to-br from-white/[0.08] to-white/[0.02] ring-1 ring-white/10 hover:ring-white/40 p-2 text-left">
                     <div className="text-[12px] font-bold truncate">{pr.name}</div>
-                    <div className="text-[10px] text-white/45 truncate">{pr.effects.map((e) => EFFECT_MAP[e[0]]?.name).filter(Boolean).join(' + ')}{pr.text ? ' + yazı' : ''}</div>
+                    <div className="text-[10px] text-white/50 truncate">{pr.effects.map((e) => EFFECT_MAP[e[0]]?.name).filter(Boolean).join(' + ')}{pr.text ? ' + yazı' : ''}</div>
                   </button>
                 </Hover>
               ))}
@@ -142,9 +142,9 @@ export default function VfxPanel({ ctx, AnimTile }) {
                   <Hover key={pr.id} onEnter={preview({ preset: pr })} onLeave={unpreview}>
                     <button onClick={() => apply({ preset: pr })} className="w-full h-14 rounded-md bg-white/[0.05] ring-1 ring-white/10 hover:ring-white/40 p-2 text-left">
                       <div className="text-[12px] font-bold truncate pr-5">{pr.name}</div>
-                      <div className="text-[10px] text-white/45 truncate">{pr.effects.length} efekt</div>
+                      <div className="text-[10px] text-white/50 truncate">{pr.effects.length} efekt</div>
                     </button>
-                    <button title="Sil" onClick={() => ctx.deleteVfxPreset(pr.id)} className="absolute top-1.5 right-1.5 text-white/40 hover:text-red-400 opacity-0 group-hover/vfx:opacity-100"><Trash2 className="w-3.5 h-3.5" /></button>
+                    <button title="Sil" onClick={() => ctx.deleteVfxPreset(pr.id)} className="absolute top-1.5 right-1.5 text-white/50 hover:text-red-400 opacity-0 group-hover/vfx:opacity-100"><Trash2 className="w-3.5 h-3.5" /></button>
                   </Hover>
                 ))}
               </div>

@@ -61,8 +61,17 @@ export default function ShareMenu({ clip, onChanged, onNotify }) {
   };
 
   return (
-    <div ref={box} className="relative">
-      <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-lime-400 hover:bg-lime-300 text-[12px] font-bold text-black">
+    <div
+      ref={box}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !open) return;
+        e.stopPropagation();
+        setOpen(false);
+        box.current.querySelector('button').focus();
+      }}
+    >
+      <button aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-lime-400 hover:bg-lime-300 text-[12px] font-bold text-black">
         <Share2 className="w-3.5 h-3.5" /> Paylaş
       </button>
       {open && (
@@ -108,10 +117,10 @@ export default function ShareMenu({ clip, onChanged, onNotify }) {
             {clip.shareUrl ? (
               <>
                 <div className="flex items-center gap-1.5">
-                  <input readOnly value={clip.shareUrl} className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-black/40 text-[11px] text-white/80 outline-none" onFocus={(e) => e.target.select()} />
-                  <button onClick={copyLink} className="h-8 px-2 rounded-lg bg-white/10 hover:bg-white/15">{copied ? <Check className="w-3.5 h-3.5 text-lime-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
+                  <input aria-label="Paylaşım bağlantısı" readOnly value={clip.shareUrl} className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-black/40 text-[11px] text-white/80 outline-none" onFocus={(e) => e.target.select()} />
+                  <button autoFocus aria-label="Bağlantıyı kopyala" onClick={copyLink} className="h-8 px-2 rounded-lg bg-white/10 hover:bg-white/15">{copied ? <Check className="w-3.5 h-3.5 text-lime-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
                 </div>
-                <p className="text-[11px] text-white/45">
+                <p className="text-[11px] text-white/50">
                   {(PRIVACY.find(([v]) => v === clip.sharePrivacy) || [null, ''])[1]} · {expiryText(clip)}
                 </p>
                 {clip.shareKey && clip.shareLinkExpires && (
@@ -126,10 +135,10 @@ export default function ShareMenu({ clip, onChanged, onNotify }) {
             ) : (
               <>
                 <div className="flex gap-2">
-                  <select value={privacy} onChange={(e) => setPrivacy(e.target.value)} className="flex-1 h-8 rounded-lg bg-black/40 px-2 outline-none">
+                  <select aria-label="Kimler görebilir" value={privacy} onChange={(e) => setPrivacy(e.target.value)} className="flex-1 h-8 rounded-lg bg-black/40 px-2 outline-none">
                     {PRIVACY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
-                  <select value={expiry} onChange={(e) => setExpiry(Number(e.target.value))} className="h-8 rounded-lg bg-black/40 px-2 outline-none">
+                  <select aria-label="Bağlantı süresi" value={expiry} onChange={(e) => setExpiry(Number(e.target.value))} className="h-8 rounded-lg bg-black/40 px-2 outline-none">
                     {EXPIRY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
                 </div>

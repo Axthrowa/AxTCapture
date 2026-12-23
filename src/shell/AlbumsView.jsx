@@ -21,10 +21,10 @@ function SideItem({ active, icon: Icon, cover, label, count, onClick, onDrop }) 
       className={`w-full flex items-center gap-2.5 px-2 h-11 rounded-lg text-left transition ${active ? 'bg-white/10' : 'hover:bg-white/[0.05]'} ${over ? 'ring-2 ring-brand-400' : ''}`}
     >
       <div className="relative w-12 h-7 rounded overflow-hidden bg-white/5 shrink-0 flex items-center justify-center">
-        {cover ? <Thumb clip={cover} small /> : <Icon className="w-3.5 h-3.5 text-white/40" />}
+        {cover ? <Thumb clip={cover} small /> : <Icon className="w-3.5 h-3.5 text-white/50" />}
       </div>
       <div className="flex-1 min-w-0 text-[12px] font-semibold truncate">{label}</div>
-      <span className="text-[11px] text-white/40 tabular-nums">{count}</span>
+      <span className="text-[11px] text-white/50 tabular-nums">{count}</span>
     </button>
   );
 }
@@ -32,7 +32,7 @@ function SideItem({ active, icon: Icon, cover, label, count, onClick, onDrop }) 
 function Group({ title, children }) {
   return (
     <div className="space-y-0.5">
-      <div className="px-2 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wide text-white/35">{title}</div>
+      <div className="px-2 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wide text-white/50">{title}</div>
       {children}
     </div>
   );
@@ -134,10 +134,10 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
         <div className="px-2 pt-2 pb-2 text-[15px] font-bold flex items-center gap-2"><Album className="w-4 h-4 text-brand-400" /> Albümler</div>
         <form onSubmit={(e) => { e.preventDefault(); create(); }} className="flex gap-1 px-1 pb-1">
           <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Yeni albüm adı" className="flex-1 min-w-0 h-8 rounded-md bg-white/[0.05] border border-white/10 px-2 text-[12px] outline-none focus:border-white/30" />
-          <button disabled={!newName.trim()} className="w-8 h-8 rounded-md bg-brand-400 text-black flex items-center justify-center disabled:opacity-40"><Plus className="w-4 h-4" /></button>
+          <button aria-label="Albümü oluştur" disabled={!newName.trim()} className="w-8 h-8 rounded-md bg-brand-400 text-black flex items-center justify-center disabled:opacity-40"><Plus className="w-4 h-4" /></button>
         </form>
         <Group title="Albümlerim">
-          {albums.length === 0 && <div className="px-2 py-2 text-[11px] text-white/35">Henüz albüm yok. Bir ad yazıp + ile oluştur; klipleri buraya sürükleyebilirsin.</div>}
+          {albums.length === 0 && <div className="px-2 py-2 text-[11px] text-white/50">Henüz albüm yok. Bir ad yazıp + ile oluştur; klipleri buraya sürükleyebilirsin.</div>}
           {albums.map((a) => (
             <SideItem key={a.name} icon={Album} cover={byId.get(a.coverClipId)} label={a.name} count={a.clipIds.filter((id) => byId.has(id)).length}
               active={sel?.kind === 'album' && sel.key === a.name} onClick={() => setSel({ kind: 'album', key: a.name })}
@@ -172,18 +172,18 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
       </aside>
 
       <section className="flex-1 min-w-0 overflow-y-auto p-6">
-        {!current && <div className="text-[13px] text-white/40">Soldan bir albüm seç.</div>}
+        {!current && <div className="text-[13px] text-white/50">Soldan bir albüm seç.</div>}
         {current && (
           <>
             <div className="flex items-center gap-3 mb-5">
               {renaming !== null ? (
                 <form onSubmit={(e) => { e.preventDefault(); const n = renaming.trim(); setRenaming(null); if (n && n !== current.title) apply(desktop.albumRename(current.title, n), 'Albüm yeniden adlandırıldı').then(() => setSel({ kind: 'album', key: n })); }}>
-                  <input autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)} onBlur={() => setRenaming(null)} className="h-9 w-72 rounded-md bg-white/[0.06] border border-white/15 px-2 text-[18px] font-bold outline-none" />
+                  <input aria-label="Albüm adı" autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)} onBlur={() => setRenaming(null)} className="h-9 w-72 rounded-md bg-white/[0.06] border border-white/15 px-2 text-[18px] font-bold outline-none" />
                 </form>
               ) : (
                 <h1 className="text-[22px] font-bold truncate">{current.title}</h1>
               )}
-              <span className="text-[12px] text-white/40">{list.length} klip</span>
+              <span className="text-[12px] text-white/50">{list.length} klip</span>
               <div className="flex-1" />
               {isAlbum && (
                 <>
@@ -199,7 +199,7 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
                   className="w-8 h-8 rounded-md bg-white/10 hover:bg-red-500/30 flex items-center justify-center"><Trash2 className="w-3.5 h-3.5" /></button>
               )}
             </div>
-            {list.length === 0 && <div className="text-[13px] text-white/40">{isAlbum ? 'Bu albüm boş. "Klip ekle" ile ya da Klipler sayfasında seçip "Albüme ekle" ile doldur.' : 'Klip yok.'}</div>}
+            {list.length === 0 && <div className="text-[13px] text-white/50">{isAlbum ? 'Bu albüm boş. "Klip ekle" ile ya da Klipler sayfasında seçip "Albüme ekle" ile doldur.' : 'Klip yok.'}</div>}
             <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
               {list.map((c) => (
                 <div
@@ -218,7 +218,7 @@ export default function AlbumsView({ clips, meNames = [], onOpen, onMontage, not
                       {isAlbum && current.album.coverClipId === c.id && <span className="absolute top-1.5 left-1.5 px-1.5 h-5 rounded bg-brand-400 text-black text-[10px] font-bold flex items-center">KAPAK</span>}
                     </div>
                     <div className="mt-1.5 text-[13px] font-semibold truncate">{eventIcon(c)} {c.title}</div>
-                    <div className="text-[11px] text-white/40 truncate">{c.game}</div>
+                    <div className="text-[11px] text-white/50 truncate">{c.game}</div>
                   </button>
                   {isAlbum && (
                     <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover:opacity-100">

@@ -124,7 +124,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
               </label>
             );
           })}
-          <p className="text-[11px] text-gray-500">CS2, Dota 2, LoL ve Rocket League gibi resmi maç verisi olan oyunlarda geçerli; diskte 12 GB'tan fazla boş yer gerekir. Oyun başına değiştirmek için: Oyun Ayarları → Maç yakalama.</p>
+          <p className="text-[11px] text-gray-400">CS2, Dota 2, LoL ve Rocket League gibi resmi maç verisi olan oyunlarda geçerli; diskte 12 GB'tan fazla boş yer gerekir. Oyun başına değiştirmek için: Oyun Ayarları → Maç yakalama.</p>
           <label className="flex items-start gap-2 text-xs text-gray-300">
             <input type="checkbox" className="mt-0.5" checked={opt.eventFallbackSession !== false} onChange={(e) => setOpt({ eventFallbackSession: e.target.checked })} />
             <span>Olay kaynağı 3 dakika susarsa (maç vurgusu veya tüm maç) uzun kayda geç ve haber ver. Pencere algısı kaynak sayılmaz.</span>
@@ -146,7 +146,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
             <option value="zoom">Kill anında yakınlaştırma</option>
             <option value="slowmo_zoom">Ağır çekim + yakınlaştırma</option>
           </select>
-          <span className="text-gray-500">Otomatik kliplerin düzenlenmiş kopyası ayrıca kaydedilir; asıl klip olduğu gibi kalır.</span>
+          <span className="text-gray-400">Otomatik kliplerin düzenlenmiş kopyası ayrıca kaydedilir; asıl klip olduğu gibi kalır.</span>
         </label>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -186,7 +186,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
             })}
           </div>
           <div className="flex items-center gap-2">
-            <select value={clipId} onChange={(e) => setClipId(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white">
+            <select aria-label="Klip" value={clipId} onChange={(e) => setClipId(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs text-white">
               {pubgClips.length === 0 && <option value="">PUBG klibin yok</option>}
               {pubgClips.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
             </select>
@@ -199,7 +199,7 @@ export default function CompetitivePanel({ opt, setOpt, onTeach }) {
 
         {TEACH_PRESETS.map(({ hint, ...preset }) => (
           <Card key={preset.game} title={preset.game} method={taught(preset.game) ? 'Öğretildi' : 'Bir kez öğret'} ok={taught(preset.game)} events="Öldürme (öğrettiğin bildirim)">
-            <p className="text-[11px] text-gray-500">
+            <p className="text-[11px] text-gray-400">
               Resmi verisi yok. {hint} “Öğret”e bas, bildirimi bu oyundan bir klibinde göster. Klibin yoksa bildirim ekrandayken F7 ile ekran görüntüsü al.
             </p>
             <button onClick={() => onTeach?.(preset)} className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-on-brand">

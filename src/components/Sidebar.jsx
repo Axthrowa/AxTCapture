@@ -45,7 +45,7 @@ export default function Sidebar({ activeTab, onSelectTab, clipsCount = 0 }) {
       <div className="space-y-5 px-3">
         {navSections.map((sec, sIdx) => (
           <div key={sIdx} className="space-y-1">
-            <p className="px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1.5">
+            <p className="px-3 text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
               {sec.title}
             </p>
             {sec.items.map((item) => {
@@ -62,7 +62,7 @@ export default function Sidebar({ activeTab, onSelectTab, clipsCount = 0 }) {
                   }`}
                 >
                   <div className="flex items-center space-x-2.5">
-                    <Icon className={`w-4 h-4 transition-transform group-hover:scale-110 ${isActive ? 'text-brand-400' : 'text-gray-500'}`} />
+                    <Icon className={`w-4 h-4 transition-transform group-hover:scale-110 ${isActive ? 'text-brand-400' : 'text-gray-400'}`} />
                     <span className="tracking-tight">{item.label}</span>
                   </div>
                   {item.badge !== undefined && item.badge > 0 && (
@@ -94,7 +94,7 @@ export default function Sidebar({ activeTab, onSelectTab, clipsCount = 0 }) {
       </div>
 
       {/* Footer Info */}
-      <div className="px-5 pt-3 text-xs text-gray-500 space-y-1 border-t border-gray-800/60">
+      <div className="px-5 pt-3 text-xs text-gray-400 space-y-1 border-t border-gray-800/60">
         <div className="flex items-center justify-between font-mono text-[10px]">
           <span>EDITION</span>
           <span className="text-cyan-400 font-semibold">ESPORTS PRO</span>

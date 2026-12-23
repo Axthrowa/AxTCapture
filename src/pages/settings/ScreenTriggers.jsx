@@ -198,18 +198,18 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
             <>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {shots.slice(0, 20).map((shot) => (
-                  <button key={shot.id} onClick={() => setDraft({ ...draft, shot })} className={`shrink-0 w-28 aspect-video rounded-md overflow-hidden ring-2 ${draft.shot?.id === shot.id ? 'ring-lime-400' : 'ring-transparent'}`}>
+                  <button aria-label={shot.title} key={shot.id} onClick={() => setDraft({ ...draft, shot })} className={`shrink-0 w-28 aspect-video rounded-md overflow-hidden ring-2 ${draft.shot?.id === shot.id ? 'ring-lime-400' : 'ring-transparent'}`}>
                     <img src={shot.thumbnailUrl || fileUrl(shot.path)} alt="" className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>
               {draft.shot && <RegionPicker src={draft.shot.thumbnailUrl || fileUrl(draft.shot.path)} region={draft.region} onChange={(region) => setDraft({ ...draft, region })} />}
               <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-                <select value={draft.game} onChange={(e) => setDraft({ ...draft, game: e.target.value })} className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white">
+                <select aria-label="Oyun" value={draft.game} onChange={(e) => setDraft({ ...draft, game: e.target.value })} className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white">
                   <option value="">Oyun</option>
                   {games.map((g) => <option key={g} value={g}>{g}</option>)}
                 </select>
-                <select value={draft.event} onChange={(e) => setDraft({ ...draft, event: e.target.value })} className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white">
+                <select aria-label="Olay" value={draft.event} onChange={(e) => setDraft({ ...draft, event: e.target.value })} className="rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white">
                   {choicesFor(draft.game).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
                 <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Klip başlığı (ör. Eleme)" className="w-40 rounded-lg border border-gray-700 bg-gray-950 px-2 py-2 text-white" />
@@ -219,7 +219,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
                   <span className="font-mono text-brand-300">%{Math.round(draft.threshold * 100)}</span>
                 </label>
                 <div className="flex-1" />
-                <button onClick={() => setDraft(null)} className="rounded-lg bg-gray-800 px-3 py-2 text-white"><X className="w-3.5 h-3.5" /></button>
+                <button aria-label="Vazgeç" onClick={() => setDraft(null)} className="rounded-lg bg-gray-800 px-3 py-2 text-white"><X className="w-3.5 h-3.5" /></button>
                 <button onClick={save} disabled={busy} className="rounded-lg bg-brand-600 px-3 py-2 font-semibold text-on-brand disabled:opacity-50">
                   {busy ? 'Kaydediliyor…' : 'Algılayıcıyı ekle'}
                 </button>
@@ -234,7 +234,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
           <Crosshair className="w-4 h-4 text-lime-400" />
           <img src={fileUrl(t.template)} alt="" className="h-6 max-w-[120px] rounded object-contain bg-black" />
           <span className="font-semibold text-white">{t.label}</span>
-          <span className="text-gray-500">{t.game} · {labelFor(t.game, t.event)}</span>
+          <span className="text-gray-400">{t.game} · {labelFor(t.game, t.event)}</span>
           <div className="flex-1" />
           <label className="flex items-center gap-1.5">
             Eşik
@@ -254,7 +254,7 @@ export default function ScreenTriggersPanel({ opt, setOpt, preset }) {
           </button>
           {testing[t.id] && <span className="text-[11px] text-gray-400">{testing[t.id]}</span>}
           <input type="checkbox" checked={t.enabled !== false} onChange={(e) => update(t.id, { enabled: e.target.checked })} className="h-4 w-4 accent-brand-500" title="Açık" />
-          <button onClick={() => setOpt({ screenTriggers: triggers.filter((x) => x.id !== t.id) })} className="p-1 text-gray-400 hover:text-red-400">
+          <button aria-label="Algılayıcıyı sil" onClick={() => setOpt({ screenTriggers: triggers.filter((x) => x.id !== t.id) })} className="p-1 text-gray-400 hover:text-red-400">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>

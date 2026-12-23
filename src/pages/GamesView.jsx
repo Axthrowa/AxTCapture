@@ -254,7 +254,7 @@ export default function GamesView({ activeGame, hotkeys }) {
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-white truncate">{cand.name}</div>
-                    <code className="text-[11px] text-gray-500 font-mono block truncate mt-0.5">
+                    <code className="text-[11px] text-gray-400 font-mono block truncate mt-0.5">
                       {cand.process}
                     </code>
                     {cand.isEngineRecognized && (
@@ -320,7 +320,7 @@ export default function GamesView({ activeGame, hotkeys }) {
             </div>
             <div>
               <label className="text-[11px] font-bold text-gray-400 uppercase block mb-1">Kategori</label>
-              <select
+              <select aria-label="Tür"
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value)}
                 className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-brand-500"
@@ -361,7 +361,7 @@ export default function GamesView({ activeGame, hotkeys }) {
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           {/* Search Box */}
           <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Oyun adı veya .exe ara (Örn: CS2, Valorant, GTA, Delta Force)..."
@@ -401,7 +401,7 @@ export default function GamesView({ activeGame, hotkeys }) {
                   <h3 className="text-xs font-bold text-white group-hover:text-brand-400 transition-colors line-clamp-1">
                     {game.name}
                   </h3>
-                  <code className="text-[11px] text-gray-500 font-mono block mt-0.5 line-clamp-1" title={game.processes.join(', ')}>
+                  <code className="text-[11px] text-gray-400 font-mono block mt-0.5 line-clamp-1" title={game.processes.join(', ')}>
                     {game.processes[0]}{game.processes.length > 1 ? ` +${game.processes.length - 1}` : ''}
                   </code>
                 </div>
@@ -410,14 +410,14 @@ export default function GamesView({ activeGame, hotkeys }) {
                 </span>
               </div>
 
-              <div className="pt-2 border-t border-gray-800/60 flex items-center justify-between text-[10px] text-gray-500">
+              <div className="pt-2 border-t border-gray-800/60 flex items-center justify-between text-[10px] text-gray-400">
                 {isAuto(game.name) ? (
                   <span className="flex items-center space-x-1 text-lime-300 font-medium">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Otomatik klip · {SOURCE_LABEL[autoInfo(game.name).source] || 'destekleniyor'}</span>
                   </span>
                 ) : (
-                  <span className="text-gray-500">Klip kısayolu · öğretince otomatik klip</span>
+                  <span className="text-gray-400">Klip kısayolu · öğretince otomatik klip</span>
                 )}
               </div>
             </div>
