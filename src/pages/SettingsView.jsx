@@ -78,7 +78,6 @@ export default function SettingsView({ config, onSaveConfig, onFreeUp }) {
       preRollSeconds: config?.buffer?.preRollSeconds || 15,
       postRollSeconds: config?.buffer?.postRollSeconds || 5
     },
-    capture: { monitorId: config?.capture?.monitorId || 'primary' },
     autoCapture: config?.autoCapture || {
       cs2: { kill: true, death: true, assist: true, ace: true },
       lol: { kill: true, death: true, dragon: true, baron: true, ace: true }

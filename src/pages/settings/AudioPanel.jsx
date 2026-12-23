@@ -2,13 +2,13 @@ import React from 'react';
 import { Row, Toggle } from '../../components/ui';
 import { MicPanel } from './MedalExtras';
 import { AudioMixPanel } from './RecorderExtras';
-import { MicRow, PageTitle } from './common';
+import { GameAudioRow, MicRow, PageTitle } from './common';
 
 export default function AudioPanel({ opt, setOpt }) {
   return (
     <>
       <PageTitle title="Ses" text="Seçilen kaynaklar ayrı ses izi olarak kayda yazılır. Oyun ve Discord kendi işlemlerinin sesidir. Masaüstü, hoparlördeki diğer sestir." />
-      <Row title="Oyun sesi" text="Yalnızca açık olan oyunun sesi."><Toggle checked={opt.audioGame !== false} onChange={(audioGame) => setOpt({ audioGame })} /></Row>
+      <GameAudioRow opt={opt} setOpt={setOpt} />
       <Row title="Masaüstü sesi" text="Oyun işlemi dışında hoparlörden gelen masaüstü sesi."><Toggle checked={opt.audioDesktop} onChange={(audioDesktop) => setOpt({ audioDesktop })} /></Row>
       <Row title="Discord" text="Discord.exe sesi ayrı iz olarak."><Toggle checked={opt.audioDiscord} onChange={(audioDiscord) => setOpt({ audioDiscord })} /></Row>
       <MicRow opt={opt} setOpt={setOpt} />

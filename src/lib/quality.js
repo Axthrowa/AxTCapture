@@ -9,6 +9,25 @@ export const QUALITY_PRESETS = [
   { id: 'custom', label: 'Özel', hint: '2160p\'ye kadar, 144 FPS, 100 Mbps', resolution: null },
 ];
 
+export const ENCODERS = [
+  ['', 'Otomatik (önerilen)'],
+  ['hevc_nvenc', 'GPU · NVIDIA HEVC (NVENC)'],
+  ['h264_nvenc', 'GPU · NVIDIA H.264 (NVENC)'],
+  ['av1_nvenc', 'GPU · NVIDIA AV1 (NVENC)'],
+  ['av1_amf', 'GPU · AMD AV1 (AMF)'],
+  ['hevc_amf', 'GPU · AMD HEVC (AMF)'],
+  ['h264_amf', 'GPU · AMD H.264 (AMF)'],
+  ['av1_qsv', 'GPU · Intel AV1 (QSV)'],
+  ['hevc_qsv', 'GPU · Intel HEVC (QSV)'],
+  ['h264_qsv', 'GPU · Intel H.264 (QSV)'],
+  ['libx264', 'CPU · Yazılım H.264'],
+];
+
+const isSoftware = (encoder) => encoder === 'libx264' || encoder === 'h264_mf';
+
+/** Kayıtta kullanılan kodlayıcının ekrandaki adı. */
+export const encoderLabel = (encoder) => ENCODERS.find(([id]) => id === (isSoftware(encoder) ? 'libx264' : encoder))?.[1] || encoder;
+
 const BASE = 1920 * 1080 * 60;
 
 // Bit hızı üst sınırı için piksel başına bit: [altında görüntü bloklaşır (VMAF 85), hareketli sahnede yeten].
@@ -20,7 +39,7 @@ export function qualityWarnings({ resolution = '1920x1080', fps = 60, mbps = 30,
   const [w, h] = String(resolution).split('x').map(Number);
   const rate = (w || 1920) * (h || 1080) * (Number(fps) || 60);
   const out = [];
-  const software = encoder === 'libx264' || encoder === 'h264_mf';
+  const software = isSoftware(encoder);
   if (software && rate > BASE * 1.01) {
     out.push({ level: 'bad', text: 'Yazılım (CPU) kodlayıcı 1080p60 üstünde oyunu yavaşlatır. GPU kodlayıcı seç ya da kaliteyi düşür.' });
   } else if (software) {

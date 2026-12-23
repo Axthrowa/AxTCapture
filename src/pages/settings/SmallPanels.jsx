@@ -1,29 +1,14 @@
 // Birkaç satırlık ayar sayfaları.
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Row, Toggle, Choice } from '../../components/ui';
 import { StoredSecret } from './SharePanel';
-import { HOTKEY_OR_OFF, NotifyRow, PageTitle } from './common';
+import { HOTKEY_OR_OFF, MonitorRow, NotifyRow, PageTitle } from './common';
 
-export function ScreenPanel({ opt, setOpt, formData, setFormData }) {
-  const [monitors, setMonitors] = useState([]);
-  useEffect(() => {
-    fetch('/api/monitors').then((res) => res.json()).then((data) => {
-      if (data.monitors) setMonitors(data.monitors);
-    }).catch(() => {});
-  }, []);
+export function ScreenPanel({ opt, setOpt }) {
   return (
     <>
       <PageTitle title="Ekran kaydı" text="Kaydedilecek monitör ve açılışta kayıt." />
-      <Row title="Monitör seçimi">
-        <Choice
-          value={formData.capture.monitorId || monitors.find((item) => item.isPrimary)?.id || monitors[0]?.id || ''}
-          onChange={(monitorId) => {
-            setFormData({ ...formData, capture: { monitorId } });
-            fetch('/api/monitors/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ monitorId }) });
-          }}
-          options={monitors.map((item) => ({ value: item.id, label: item.name || `Monitor ${item.index + 1}` }))}
-        />
-      </Row>
+      <MonitorRow />
       <Row title="Uygulama açılınca ekran kaydı" text="Kayıt modu “Uzun kayıt” ise uygulama açılınca uzun kayıt başlar. Klip alma açıksa anlık tekrar zaten kendiliğinden başlar.">
         <Toggle checked={opt.recordOnStart} onChange={(recordOnStart) => setOpt({ recordOnStart })} />
       </Row>

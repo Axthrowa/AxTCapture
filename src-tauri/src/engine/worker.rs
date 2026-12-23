@@ -115,6 +115,13 @@ pub(super) fn waits_for_game(user: &UserSettings, target: &WindowInfo, picked: b
     !user.capture_without_game && !target.known && !picked
 }
 
+/// Çalışan hat (`current` penceresi, masaüstünde 0) kapanıp `next` için yeniden mi kurulmalı?
+/// Kendiliğinden açılan oturum sürerken yalnızca oyun penceresi kapanınca taşınır (oturum orada biter).
+pub(super) fn leaves_target(current: u64, next: &WindowInfo, lost: bool, idle_now: bool, in_session: bool) -> bool {
+    let moving = if in_session { lost } else { next.known || lost || idle_now };
+    moving && (next.hwnd != current || idle_now)
+}
+
 pub(super) fn encoder_label(encoder: &str) -> &'static str {
     match encoder {
         "av1_nvenc" => "NVENC AV1",
@@ -293,6 +300,7 @@ pub(super) fn capture_worker(
         // yedek klasör) kaydedilen ayarları hemen görsün. Çalışan hat bundan etkilenmez; onu
         // yeniden kurmak capture_key değişince gelen Restart'ın işi.
         user = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        user.capture_without_game |= TRIAL.load(Ordering::SeqCst);
 
         // Disk dolmadan dur: dolu diskte hem kayıt hem oyunun kendisi yazamaz.
         if disk_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(5)) {
@@ -359,9 +367,7 @@ pub(super) fn capture_worker(
             let next = pick_target(&user, wanted);
             let lost = current != 0 && !capture::window_alive(current);
             let idle_now = waits_for_game(&user, &next, capture::window_alive(wanted));
-            // Kendiliğinden açılan oturum sürerken yalnızca oyun penceresi kapanınca hat taşınır (oturum orada biter).
-            let moving = if session.is_some() { lost } else { next.known || lost || idle_now };
-            if next.hwnd != current && moving {
+            if leaves_target(current, &next, lost, idle_now, session.is_some()) {
                 pipeline = None;
                 retry_at = Instant::now();
             }
@@ -710,6 +716,19 @@ mod tests {
         assert!(!waits_for_game(&user, &WindowInfo { known: true, ..desktop.clone() }, false));
         user.capture_without_game = true;
         assert!(!waits_for_game(&user, &desktop, false));
+    }
+
+    /// "Oyun yokken de kaydet" kapatılınca süren masaüstü kaydı da durmalı.
+    #[test]
+    fn desktop_capture_stops_once_it_is_no_longer_wanted() {
+        let desktop = desktop_target();
+        let game = WindowInfo { hwnd: 7, known: true, ..desktop.clone() };
+        assert!(leaves_target(0, &desktop, false, true, false), "masaüstü artık istenmiyor");
+        assert!(!leaves_target(0, &desktop, false, false, false), "masaüstü kaydı sürer");
+        assert!(!leaves_target(0, &desktop, false, true, true), "uzun kayıt kesilmez");
+        assert!(leaves_target(0, &game, false, false, false), "oyun açıldı");
+        assert!(!leaves_target(7, &game, false, false, false), "aynı oyun");
+        assert!(leaves_target(7, &desktop, true, false, true), "oyun kapandı");
     }
 
     /// Olay birkaç saniye sonra fark edilse de klibin başı tamponda bulunmalı.

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { call } from '../../lib/desktop';
 import { Row, Choice } from '../../components/ui';
 import { PerfPanel } from './MedalExtras';
-import { QUALITY_PRESETS } from '../../lib/quality';
+import { ENCODERS, QUALITY_PRESETS } from '../../lib/quality';
 import { PageTitle } from './common';
 
 const RESOLUTIONS = [
@@ -54,19 +54,7 @@ export default function QualityPanel({ opt, setOpt, formData, setVideo, applyPre
         </>
       )}
       <Row title="Kodlayıcı" text="GPU kodlayıcılar oyunu yavaşlatmaz; yazılım (CPU) kodlayıcı yalnızca GPU yoksa önerilir.">
-        <Choice value={formData.video.encoder} onChange={(encoder) => setVideo({ encoder })} options={[
-          { value: '', label: 'Otomatik (önerilen)' },
-          { value: 'hevc_nvenc', label: 'GPU · NVIDIA HEVC (NVENC)' },
-          { value: 'h264_nvenc', label: 'GPU · NVIDIA H.264 (NVENC)' },
-          { value: 'av1_nvenc', label: 'GPU · NVIDIA AV1 (NVENC)' },
-          { value: 'av1_amf', label: 'GPU · AMD AV1 (AMF)' },
-          { value: 'hevc_amf', label: 'GPU · AMD HEVC (AMF)' },
-          { value: 'h264_amf', label: 'GPU · AMD H.264 (AMF)' },
-          { value: 'av1_qsv', label: 'GPU · Intel AV1 (QSV)' },
-          { value: 'hevc_qsv', label: 'GPU · Intel HEVC (QSV)' },
-          { value: 'h264_qsv', label: 'GPU · Intel H.264 (QSV)' },
-          { value: 'libx264', label: 'CPU · Yazılım H.264' }
-        ]} />
+        <Choice value={formData.video.encoder} onChange={(encoder) => setVideo({ encoder })} options={ENCODERS} />
       </Row>
       <Row title="GPU" text={gpus.length > 1 ? 'Birden fazla NVIDIA kartı var; NVENC hangisinde çalışsın.' : gpus.length ? 'Tek NVIDIA kartı bulundu.' : 'NVIDIA kartı bulunamadı; bu seçim kullanılmaz.'}>
         <Choice

@@ -187,6 +187,13 @@ async fn save_instant_clip(app: tauri::AppHandle, seconds: u32) -> Result<Clip, 
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn trial_clip(app: tauri::AppHandle) -> Result<Clip, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().trial_clip())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Maç olaylarından klipler: kapalı olaylar ve anlık algılayıcının zaten kliplediği anlar atlanır.
 fn pubg_saves(engine: &Engine, settings: &UserSettings, found: &pubg_replay::ReplayMatch) -> Vec<Clip> {
     const GAME: &str = "PUBG: BATTLEGROUNDS";
@@ -1666,6 +1673,7 @@ pub fn run() {
         set_replay,
         stop_capture,
         save_instant_clip,
+        trial_clip,
         add_bookmark,
         take_screenshot,
         trim_clip,
